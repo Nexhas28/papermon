@@ -290,12 +290,22 @@ local function pose(m,g,gid,px,py,dir,phase,flip,opts,dx,dy,mounted,support,seat
     end
 end
 
+-- A renderer may ask for a larger box: renderer:drawSize(facing) -> w,h.
+local function boxSize(a)
+    local r=a.renderer
+    if not (r and r.drawSize) then return 48,48 end
+    local ok,w,h=pcall(r.drawSize,r,a.facing)
+    if not (ok and tonumber(w) and tonumber(h)) then return 48,48 end
+    w=math.min(128,math.max(48,math.ceil(w)))
+    return w+w%2,math.min(128,math.max(48,math.ceil(h)))
+end
 local function custom(m,g,a,grid)
-    local u,v=slot(48,48)
+    local w,h=boxSize(a)
+    local u,v=slot(w,h)
     if not u then return end
-    local cx,cy=a.x+8-u-24,a.y+16-v-48
+    local cx,cy=a.x+8-u-w/2,a.y+16-v-h
     lg.setColor(1,1,1,1)
-    lg.setScissor(u,v,48,48)
+    lg.setScissor(u,v,w,h)
     if a.renderer then a.renderer:draw(a.x,a.y,cx,cy,a.facing,a.walkPhase or 0,false)
     else a:draw(cx,cy) end
     lg.setScissor()
@@ -303,9 +313,9 @@ local function custom(m,g,a,grid)
     local support=grid:actorSurface(a.x/16,a.y/16)
     local hidden=a.hideReflection or a.eventObject and a.eventObject.hideReflection
     -- Custom renderers supply a centred pose but no readable source sheet.
-    m:actorQuad(x,support+.02,z,u,v,48,48,sx,sy,actorKind(hidden),0,support)
+    m:actorQuad(x,support+.02,z,u,v,w,h,sx,sy,actorKind(hidden),0,support)
     if not grid.outdoor then
-        g:contactShadow(grid,x,z,1,support,0,{u=u,v=v,w=48,h=48})
+        g:contactShadow(grid,x,z,1,support,0,{u=u,v=v,w=w,h=h})
     end
 end
 
@@ -506,14 +516,14 @@ local function groundEffects(m,g,cx,cy,grid)
 end
 
 local function attachedEffects(m,ctx,grid)
-    -- Without transient effects or hot springs, the host only collects
-    -- grass covers and jump shadows, already drawn by the 3D field.
+    -- Collected every frame: mods add upright actors here (a renderer, no draw).
     for i=#effects,1,-1 do effects[i]=nil end
-    if not grid.springs and Effects._anims and #Effects._anims==0 then return end
     Effects.collectActors(effects,ctx.cam.x,ctx.cam.y)
     for _,a in ipairs(effects) do
         local blades=a.kind=="field_effect_grass" or a.kind=="field_effect_npc_grass"
-        if a.kind=="field_effect_hot_springs" then
+        if a.renderer and not a.draw then
+            custom(m,g,a,grid)
+        elseif a.kind=="field_effect_hot_springs" then
             local x,z=a.x/16,a.y/16
             local cell=grid:at(math.floor(x+.5),math.floor(z+.5))
             ripples(m,x+.5,z+.57,cell and cell.plate)
