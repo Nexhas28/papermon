@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.10.6
+
+- Fixed black squares that could cover the 3D world on some Android phones. (@Nexhas28)
+- Shadows no longer flicker or linger when characters move on Android. (@Nexhas28)
+- Fixed colored streaks and gaps along the edges of water on Android. (@Nexhas28)
+- Android phones can draw the world faster while keeping waterfalls, fountains and reflections intact. (@Nexhas28)
+- Walking and camera movement look smoother on Android screens that support 90 Hz or 120 Hz. (@Nexhas28)
+
 ## 1.10.5
 
 - The 3D world is no longer upside down on iPhone and iPad. (@bryanthaboi)
