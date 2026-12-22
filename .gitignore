@@ -1,0 +1,22 @@
+.DS_Store
+__pycache__/
+*.py[cod]
+.venv/
+.env
+.env.*
+*.log
+
+# Game data and saves never belong in this repository
+*.gba
+*.gb
+*.gbc
+*.sav
+*.srm
+*.state*
+*.love
+
+# Local Gen1Recomp checkout, scratch files and packages
+/.local/
+/build/
+/dist/
+*.zip

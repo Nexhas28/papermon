@@ -1,0 +1,55 @@
+-- A world-aligned sun map is valid while the camera remains inside its guard band.
+local Sunmap={}
+
+-- Diffuse office lighting softens tall partitions. Two overlapping
+-- kernels avoid stripes from sparse taps, without blurring the floor
+-- texture or the separate contact stamps. Steps are in map cells.
+function Sunmap.floorFilter(grid,extent)
+    if grid.officeWall then return .112/extent,.193/extent,.48 end
+    return .062/extent,nil,0
+end
+
+-- Keep the inactive shadow set only while its geometry can be reused.
+-- A room and its outdoor district may both be live at the same time.
+function Sunmap.prune(target,retains,release)
+    if not target.maps or target.last and retains(target.last.grid) then return end
+    release(target.maps)
+    target.maps,target.last=nil,nil
+end
+
+function Sunmap.cached(last,grid,centre,slope,extent,margin)
+    return last and last.grid==grid and last.extent==extent
+        and last.slope[1]==slope[1] and last.slope[2]==slope[2]
+        and math.abs(last.centre[1]-centre[1])<=margin and math.abs(last.centre[2]-centre[2])<=margin
+end
+function Sunmap.reusable(last,grid,now,centre,slope,extent)
+    if not Sunmap.cached(last,grid,centre,slope,extent,.25) then return false end
+    if now-last.time<1/15 then return true end
+    -- At the normal refresh boundary only an exact match is reusable.
+    -- A small pan must still settle on the new texel-aligned centre.
+    return grid.still and last.paintVersion==grid.paintVersion
+        and last.centre[1]==centre[1] and last.centre[2]==centre[2]
+end
+
+-- Bias the first shadow window toward the patch interior. Centering it
+-- on a map entrance wastes half the coverage outside the town.
+function Sunmap.origin(grid,centre,margin,texel,last)
+    -- Once scrolling, keep a full margin ahead in either direction.
+    if last and last.grid==grid then return centre end
+    local reach=math.floor(margin*.65/texel)*texel
+    local function axis(camera,mid)
+        local delta=mid-camera
+        if math.abs(delta)<=margin then return mid end
+        return camera+(delta<0 and -reach or reach)
+    end
+    return {axis(centre[1],grid.cx),axis(centre[2],grid.cz)}
+end
+
+-- The compact actor pass follows the camera. Map its UVs back to the
+-- stationary scenery texture at the same world units per texel.
+function Sunmap.window(last,centre,scale)
+    local offset=.5*(1-scale)
+    return {offset+(centre[1]-last.centre[1])/last.extent,
+        offset+(centre[2]-last.centre[2])/last.extent,scale}
+end
+return Sunmap

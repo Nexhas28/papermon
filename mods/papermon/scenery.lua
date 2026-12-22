@@ -1,0 +1,521 @@
+-- Single-writer patch builder. Keep the current patch visible while a
+-- neighboring one is assembled over several frames. Never suspend inside
+-- a draw pass or with a modified graphics state. Swaps are atomic.
+local _,module=...
+local Grid,Mesh,Terrain=module("grid"),module("mesh"),module("terrain")
+local Camera=module("camera")
+local Idle=module("idle")
+local Instances=module("instances")
+local Gates=module("gates")
+local Water=module("water")
+local Tiles=require("src.core.game3.tileset_native")
+local World=require("src.core.game3.map")
+local now=love.timer.getTime
+local active,resource,spare,pending,lastDef
+local room,roomMesh
+local officeDepth
+local recycled,held,indices
+-- Rock this far beyond a streamed patch still supports the ridges in it.
+local S={footing=8}
+local margin=7.4
+local function distance(g,x,z)
+    return math.max(0,math.abs(x-g.cx)-(g.extraX or 0),math.abs(z-g.cz)-(g.extraZ or 0))
+end
+
+local function intact(g)
+    if g.layout~=g.def.midLayout or g.revision~=g.layout._revision then return false end
+    for l,rev in pairs(g.connections) do
+        if (l._revision or 0)~=rev then return false end
+    end
+    if g.fringe then
+        for layout,rev in pairs(g.fringe) do
+            if (layout._revision or 0)~=rev then return false end
+        end
+    end
+    for pair,ts in pairs(g.sources) do
+        local current=Tiles._pairs[g.hostPairs and g.hostPairs[pair] or pair]
+        if current and current~=ts then return false end
+        -- A prepared batch retains its texture when the host evicts
+        -- a distant source. A batch in progress must finish with it live.
+        if not ts.image and not g.painted then return false end
+    end
+    return true
+end
+local function valid(g,def,rx,rz,world)
+    if not g or g.def~=def or g.officeDepth~=officeDepth then return false end
+    if not g.whole and (g.rx~=rx or g.rz~=rz) then return false end
+    world=world or World.world
+    if g.world~=world then
+        local count=0
+        for _,entry in ipairs(world or {}) do
+            local l=entry.def and entry.def.midLayout
+            if l then
+                if g.connections[l]==nil or g.offsets[l]~=Grid.key(entry.ox,entry.oy) then return false end
+                count=count+1
+            end
+        end
+        for _ in pairs(g.connections) do count=count-1 end
+        if count~=0 then return false end
+        g.world=world
+    end
+    return intact(g)
+end
+
+-- Keep the existing field through the first frame of a route change.
+-- Both layouts must agree on the translation, all captured tile revisions
+-- must still match, and the camera must be inside the normal patch margin.
+local function crossing(g,def,x,z,rx,rz)
+    if not g or not g.outdoor or g.def==def or g.rx~=rx or g.rz~=rz then return end
+    local l=def.midLayout
+    if not l or not g.offsets[l] or not intact(g) then return end
+    for _,n in ipairs(World.world or {}) do
+        if n.def==g.def and g.offsets[l]==Grid.key(-n.ox,-n.oy) then
+            local dx,dz=-n.ox,-n.oy
+            return distance(g,x+dx,z+dz),dx,dz
+        end
+    end
+end
+-- Plan a single field for contiguous towns and routes. The host already
+-- supplies their layouts in camera-relative coordinates, including the
+-- next town beyond a short route. Favor a nearby exit, otherwise add
+-- the cheapest link first. Reserve the remaining space for the next town.
+local function district(def,rx,rz,px,pz)
+    local l=def.midLayout
+    local left,top,right,bottom=0,0,l.width,l.height
+    local cx,cz,hx,hz
+    for hop=1,2 do
+        local best=math.huge
+        local a,b,c,d
+        for _,n in ipairs(World.world or {}) do
+            local other=n.def and n.def.midLayout
+            if other and (tonumber(n.def.mapType) or 1)<=3 then
+                local x,z=n.ox,n.oy
+                local u,v=x+other.width,z+other.height
+                local across=(x==right or u==left) and z<bottom and v>top
+                local along=(z==bottom or v==top) and x<right and u>left
+                if across or along then
+                    local x0,z0=math.min(left,x),math.min(top,z)
+                    local x1,z1=math.max(right,u),math.max(bottom,v)
+                    local w,h=math.ceil((x1-x0)/2),math.ceil((z1-z0)/2)
+                    local cells=(2*(rx+w-10)+1)*(2*(rz+h-10)+1)
+                    local gap=math.max(x-px,px-u,z-pz,pz-v,0)
+                    local score=hop==1 and (gap<margin and gap or cells) or -other.width*other.height
+                    if cells<=11700 and score<best and w>=10 and h>=10 then
+                        best,a,b,c,d=score,x0,z0,x1,z1
+                        cx,cz,hx,hz=x0+w,z0+h,w,h
+                    end
+                end
+            end
+        end
+        if not a then break end
+        left,top,right,bottom=a,b,c,d
+    end
+    -- Reserve the approaches to the other exits too. Grow all sides
+    -- evenly, including the sampling border in the allocation budget.
+    local west,east,north,south=0,0,0,0
+    for _,n in ipairs(World.world or {}) do
+        local other=n.def and n.def.midLayout
+        if other and (tonumber(n.def.mapType) or 1)<=3 then
+            local x,z=n.ox,n.oy
+            local u,v=x+other.width,z+other.height
+            if z<bottom and v>top then
+                if u==left then west=math.max(west,other.width) end
+                if x==right then east=math.max(east,other.width) end
+            end
+            if x<right and u>left then
+                if v==top then north=math.max(north,other.height) end
+                if z==bottom then south=math.max(south,other.height) end
+            end
+        end
+    end
+    for reach=2,math.min(40,math.max(west,east,north,south)),2 do
+        local x0,z0=left-math.min(reach,west),top-math.min(reach,north)
+        local x1,z1=right+math.min(reach,east),bottom+math.min(reach,south)
+        local w,h=math.ceil((x1-x0)/2),math.ceil((z1-z0)/2)
+        if w>70 or h>70 or (2*(rx+w-10)+1)*(2*(rz+h-10)+1)>19500 then break end
+        if w<10 or h<10 then break end
+        cx,cz,hx,hz=x0+w,z0+h,w,h
+    end
+    return cx,cz,hx,hz
+end
+local function geometry(g,interior)
+    local m=Mesh.new(g.texture,g.x0,g.z0)
+    if not interior then
+        m.recycled=recycled
+        -- The GPU has copied the index map. Give its array to just this
+        -- writer, clearing the tail even if the new patch is smaller.
+        if indices then
+            m.indices,indices=indices,nil
+            for i=1,#m.indices do m.indices[i]=nil end
+        end
+    end
+    Terrain.draw(m,g)
+    if m.hasGlass or #m.indices>768 then m:partition(g,8,S.compact) end
+    g:prepareContact()
+    if not S.compact then Water.prepare(g) end
+    g.still=Idle.room(g,m)
+    return m
+end
+local function construct(def,x,z,rx,rz,checkpoint,interior,maps)
+    local started=not checkpoint and now()
+    -- Budget the actual padded grid. A 48x40 town on the Brick needs
+    -- 87x81 cells; larger layouts still stream as the camera moves.
+    local extraX,extraZ=0,0
+    local inset=0
+    if S.compact and (tonumber(def.mapType) or 1)<=3 then
+        local layout=def.midLayout
+        local cx,cz=math.floor(layout.width/2),math.floor(layout.height/2)
+        local padX,padZ=math.max(0,cx-5),math.max(0,cz-5)
+        local cells=(2*(rx+padX)+1)*(2*(rz+padZ)+1)
+        if cells<=8000 and math.abs(x-cx)<=cx and math.abs(z-cz)<=cz then
+            local mx,mz,hx,hz
+            if not checkpoint then mx,mz,hx,hz=district(def,rx,rz,x,z) end
+            if mx then
+                -- Leave 14/15 cells beyond the playable area at Brick scale.
+                x,z,extraX,extraZ,inset=mx,mz,hx-5,hz-5,5
+            else
+                extraX,extraZ=padX,padZ
+                x,z=cx,cz
+            end
+        end
+    end
+    -- A resident town never swaps its patch, so it needs no wider survey.
+    local outdoor=(tonumber(def.mapType) or 1)<=3
+    local wide=outdoor and extraX+extraZ==0 and S.footing or nil
+    -- Use the same connection reach for initial and streamed patches.
+    -- Short routes can put several more layouts inside the camera bounds.
+    local fringe
+    if maps and World.computeWorld and outdoor then
+        local l=def.midLayout
+        local reachX=rx+extraX-inset+(wide or 0)-math.min(x,l.width-1-x)
+        local reachZ=rz+extraZ-inset+(wide or 0)-math.min(z,l.height-1-z)
+        -- The two far shores of a lake can be four connections apart.
+        fringe=World.computeWorld(maps,World.current,4,math.max(0,reachX),math.max(0,reachZ))
+        Gates.extend(fringe,maps,World.current,def)
+    end
+    if checkpoint and extraX+extraZ>0 then
+        -- The first checkpoint publishes the grid to pending checks, which
+        -- need the camera reach and padding rather than the padded build.
+        local inner=checkpoint
+        checkpoint=function(g,force)
+            if not g.extraX then g.rx,g.rz,g.extraX,g.extraZ,g.resident=rx,rz,extraX,extraZ,true end
+            return inner(g,force)
+        end
+    end
+    local g=Grid.new(def,x,z,rx+extraX-inset,rz+extraZ-inset,checkpoint,S.compact,fringe,inset>0,maps,nil,wide)
+    if not g then return end
+    g.officeDepth=officeDepth
+    if extraX+extraZ>0 then
+        g.rx,g.rz,g.extraX,g.extraZ=rx,rz,extraX,extraZ
+        g.resident=true
+    end
+    -- All procedural variation follows the connected world, not the
+    -- changing local map origin underneath a seamless scroll.
+    g.originX,g.originZ=0,0
+    if active and active.outdoor and g.outdoor then
+        if active.def==def then
+            g.originX,g.originZ=active.originX,active.originZ
+        else
+            for _,entry in ipairs(active.world or {}) do
+                if entry.def==def then
+                    g.originX=active.originX+entry.ox
+                    g.originZ=active.originZ+entry.oy
+                    break
+                end
+            end
+        end
+    end
+
+    -- Streaming errors are handled by cancel(). Synchronous builds have
+    -- no pending job to retire their grid if a generator fails.
+    local m
+    if checkpoint then
+        m=geometry(g,interior)
+    else
+        local ok,result=pcall(geometry,g,interior)
+        if not ok then g:release();error(result,0) end
+        m=result
+    end
+    -- Only the inactive buffer may be written across checkpoints.
+    if checkpoint then
+        checkpoint(g)
+        m.prepared=assert(m:upload(spare,g),"empty field mesh")
+        if Instances.stage then Instances.stage(g) end
+        if g.stage then g:stage() end
+    else
+        g.buildTime=now()-started
+    end
+    g.checkpoint=nil
+    return g,m
+end
+local function start(def,x,z,rx,rz,maps)
+    local job={elapsed=0}
+    local function checkpoint(g,force)
+        job.grid=g
+        if job.untilTime~=math.huge and (force or now()>=job.untilTime) then
+            -- Don't redirect a job after a sheet wait or its final upload.
+            if force then
+                job.locked=true
+                if not g.sampled then job.waited=true end
+            end
+            coroutine.yield()
+        end
+        return job.untilTime~=math.huge
+    end
+    job.thread=coroutine.create(function() return construct(def,x,z,rx,rz,checkpoint,false,maps) end)
+    pending=job
+end
+local function cancel()
+    if pending and pending.grid then pending.grid:release() end
+    pending=nil
+end
+local function upload(g,m)
+    Instances.upload(g)
+    if m.prepared then
+        resource:setTexture(nil)
+        if spare and spare~=m.prepared then spare:release() end
+        g.pendingMesh=nil
+        spare=resource
+        return m.prepared
+    end
+    return assert(m:upload(resource),"empty field mesh")
+end
+local function commit(g,m,world)
+    if not g then return false end
+    -- Epochs can change between the last coroutine checkpoint and
+    -- upload. A rejected patch must not disturb any currently bound mesh.
+    if not valid(g,g.def,g.rx,g.rz,world) then g:release(); return false end
+    -- Instance streams and immediate uploads reuse active allocations.
+    -- A failure can leave either half-updated even if the old camera is
+    -- requested next. Discard all affected data before the native fallback.
+    local ok,mesh=pcall(upload,g,m)
+    if not ok then
+        local old=active
+        if resource then resource:release() end
+        if spare then spare:release() end
+        active,resource,spare=nil,nil,nil
+        recycled,held,indices=nil,nil,nil
+        Instances.discard()
+        if old then old:release() end
+        g:release()
+        error(mesh,0)
+    end
+    if active then active:release() end
+    active,resource=g,mesh
+    -- Only streaming patches need a pool. A resident town or a room
+    -- overlooking a second grid keeps any live triangles via its cells.
+    if g.resident or g.whole or g.overlook then
+        recycled,held,indices=nil,nil,nil
+    else
+        recycled,held=m:recycle(held)
+        -- Bound the spare array to about 1 MiB of index slots.
+        indices=#m.indices<=131072 and m.indices or nil
+    end
+    return true
+end
+-- A pending grid staged before a display reset lost its atlas and mask.
+local function paint(g,force)
+    g:paint(force or g.stale)
+    g.stale=nil
+end
+local function mobileBudget(dist,limit,x,z,budget,cost)
+    -- Four ticks per tile on a bike can become two draws per tile under
+    -- load. Allow longer slices at that pace or after a sheet delay.
+    local speed=math.max(math.abs(x-pending.x),math.abs(z-pending.z))
+    local cap=math.max(.008,math.min(.022,speed*(pending.waited and .064 or .056)))
+    local estimate=math.max(.072,active.buildTime)
+    -- Around a corner the distance to the old centre can stay constant.
+    -- Leave time for the next patch to catch up on the new axis.
+    if speed>0 and dist==pending.distance and pending.elapsed+.008>=active.buildTime then
+        return cap
+    elseif speed>.25 then
+        return math.max(budget,math.min(cap,math.max(cost,2*estimate)*speed/4))
+    elseif pending.waited then
+        return math.max(budget,math.min(cap,math.max(cost,2*active.buildTime)*speed/6))
+    end
+    -- Aim to finish ordinary builds within four tiles. While the previous
+    -- estimate holds, give the CPU another tile and a half on slower devices.
+    if pending.elapsed<=active.buildTime then
+        cap=math.min(cap,math.max(.010,active.buildTime*speed/5.5))
+    end
+    local lead=math.max(1,math.min(4,limit-dist-2))
+    return math.max(.0015,math.min(cap,math.max(estimate,pending.elapsed+.012)*speed/lead))
+end
+local function advance(dist,limit,x,z,world)
+    -- Keep the normal budget near the centre. Spend a little more on
+    -- each approach frame instead of deferring the backlog to the edge.
+    local budget=S.compact and .0032 or .00112+math.max(0,dist-3)*.00056
+    -- Pace the build at the camera's speed. Reserve at least 20 ms for
+    -- stitching and upload, plus time lost waiting for a connected sheet.
+    if not S.compact then
+        if not pending.distance then pending.lead=math.max(2,math.min(4,limit-dist))
+        else
+            local cost=math.max(active.buildTime,pending.elapsed*2,pending.elapsed+.020)
+            if pending.waited then cost=cost+active.buildTime end
+            if limit>margin then
+                budget=mobileBudget(dist,limit,x,z,budget,cost)
+            else
+                budget=math.max(budget,math.min(.006,cost*(dist-pending.distance)/(pending.lead or 4)))
+            end
+        end
+    end
+    pending.distance,pending.x,pending.z=dist,x,z
+    local started=now()
+    pending.untilTime=dist>=limit and math.huge or started+budget
+    local ok,g,m=coroutine.resume(pending.thread)
+    if not ok then cancel(); error(g) end
+    pending.elapsed=pending.elapsed+(now()-started)
+    if coroutine.status(pending.thread)=="dead" then
+        if g then g.buildTime=pending.elapsed end
+        pending=nil
+        commit(g,m,world)
+    end
+end
+-- A cached interior borrows the local shadow targets while the outdoor
+-- field stays resident.
+function S.retains(g)
+    return g==active or g==room
+end
+-- Never defer patch streaming or display an image from before a map edit.
+function S.canReuse(def)
+    if lastDef~=def then return false end
+    local g=room and room.def==def and room or active
+    return not pending and g and g.def==def and g.world==World.world and intact(g)
+end
+local function uploadRoom(g,m)
+    Instances.upload(g,true)
+    return assert(m:upload(),"empty room mesh")
+end
+local function releaseRoom()
+    if not room then return end
+    roomMesh:release()
+    Instances.releasePrivate(room)
+    room:release()
+    room,roomMesh=nil,nil
+end
+function S.acquire(def,x,z,width,height,force,maps,requestedDepth)
+    -- The camera pitch changes the baked furniture. Key both the room
+    -- cache and streamed grids by the requested projection.
+    officeDepth=requestedDepth
+    local entering=lastDef~=def
+    -- An inactive atlas can miss both halves of a host animation swap.
+    -- Replay its retained batches once, even if the image handle matches.
+    if entering and room and lastDef==room.def then force=true end
+    lastDef=def
+    local rx=math.ceil(width*.73)+13
+    local rz=math.max(22,math.ceil(height*1.22)+11)
+    -- Dense phone patches can take hundreds of milliseconds. Give them
+    -- seven more tiles of travel. Tall screens already have spare rows, so
+    -- keep a full tile past the actor and shadow guard at the deadline.
+    local pad=S.mobile and (tonumber(def.mapType) or 1)<=6 and 7 or 0
+    local limit,safe=margin+pad,6+pad
+    if pad>0 then
+        rx=rx+pad
+        rz=math.min(rz+pad,math.ceil(Camera.depthReach(height)+limit+1))
+    end
+    local cx,cz=math.floor(x+.5),math.floor(z+.5)
+    -- Keep the outdoor patch and its instance streams untouched during
+    -- a visit indoors. Bound the second slot to a single small room.
+    local l=def.midLayout
+    if tonumber(def.mapType)==8 and l.width<2*rx and l.height<2*rz and not Grid.coastal(def)
+            and (S.compact or Grid.smallRoom(l)) then
+        cancel()
+        if not valid(room,def,rx,rz) then
+            local g,m=construct(def,cx,cz,rx,rz,nil,true,maps)
+            if not g then return end
+            local ok,mesh=pcall(uploadRoom,g,m)
+            if not ok then
+                Instances.releasePrivate(g)
+                g:release()
+                error(mesh,0)
+            end
+            releaseRoom()
+            room,roomMesh=g,mesh
+        end
+        room:paint(force or entering)
+        return room,roomMesh
+    end
+    if force and pending and pending.grid then pending.grid.stale=true end
+    if not valid(active,def,rx,rz) then
+        local dist,dx,dz=crossing(active,def,x,z,rx,rz)
+        if dist then
+            -- The host loads the map and its actors on the crossing frame.
+            -- Leave that frame free of patch work when coverage permits.
+            if entering and dist<=safe or S.compact and active.resident and dist<safe then
+                if S.compact and active.resident then cancel() end
+                paint(active,force)
+                return active,resource,active:relative(dx,dz)
+            end
+            -- A sampled patch can finish in the old coordinate space.
+            -- Restarting it at the boundary can lose the entire lead.
+            local g=pending and pending.grid
+            if g and g.sampled and g.def==active.def and g.world==active.world and intact(g)
+                    and distance(g,x+dx,z+dz)<=math.min(dist,safe) then
+                advance(dist,limit,x+dx,z+dz,active.world)
+            else
+                if g and (not valid(g,def,rx,rz) or distance(g,x,z)>safe) then cancel() end
+                if not pending then start(def,cx,cz,rx,rz,maps) end
+                advance(dist,limit,x,z)
+            end
+            if active.def~=def then
+                if distance(active,x+dx,z+dz)>=limit then return end
+                paint(active,force)
+                return active,resource,active:relative(dx,dz)
+            end
+        else
+            -- A warp, tile edit, changed palette source or resized viewport
+            -- must be reflected in the frame that requested it.
+            cancel()
+            if not commit(construct(def,cx,cz,rx,rz,nil,false,maps)) then return end
+        end
+    elseif not active.whole then
+        local dist=distance(active,x,z)
+        local stride=pad>0 and 9 or 5
+        if pending then
+            local g=pending.grid
+            if not valid(g,def,rx,rz) or distance(g,x,z)>math.min(dist,safe) then
+                cancel()
+            elseif pad>0 and dist==pending.distance and dist<=stride and not pending.locked then
+                -- With only two draws per tile, a sharp turn can leave no
+                -- time for a second patch. Redirect once if the target is
+                -- already behind us. Allow half a tile for rounding.
+                local dx,dz=x-pending.x,z-pending.z
+                local speed=math.max(math.abs(dx),math.abs(dz))
+                if speed>.25 and dx*(g.cx-x)+dz*(g.cz-z)<=0 then
+                    local ahead=(dist-.5)/speed
+                    cancel()
+                    start(def,math.floor(x+dx*ahead+.5),math.floor(z+dz*ahead+.5),rx,rz,maps)
+                    pending.locked=true
+                end
+            end
+        end
+        if dist>=limit and not pending then
+            if not commit(construct(def,cx,cz,rx,rz,nil,false,maps)) then return end
+        else
+            -- Begin just past the midpoint. A reversal keeps the nearer
+            -- patch instead of swapping backwards and rebuilding again.
+            if not pending and dist>=(active.resident and 6 or stride*.5+.25) then
+                local ahead=math.max(0,stride/dist-1)
+                local dx,dz=x-active.cx,z-active.cz
+                -- On a long stride, projecting a sideways offset after a
+                -- turn can consume half the next patch's lead immediately.
+                if pad>0 then
+                    if math.abs(dx)<dist then dx=0 end
+                    if math.abs(dz)<dist then dz=0 end
+                end
+                start(def,math.floor(x+dx*ahead+.5),math.floor(z+dz*ahead+.5),rx,rz,maps)
+            end
+            if pending then advance(dist,limit,x,z) end
+        end
+    end
+    paint(active,force)
+    return active,resource
+end
+function S.disposeField(release)
+    cancel()
+    releaseRoom()
+    release(resource,spare)
+    if active then active:release() end
+    recycled,held,indices=nil,nil,nil
+end
+return S

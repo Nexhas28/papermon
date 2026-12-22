@@ -1,0 +1,56 @@
+# Papermon
+
+[![Watch the Papermon launch trailer](docs/images/trailer.jpg)](https://github.com/Nexhas28/papermon/releases/download/v1.10.4/Papermon-Launch-Trailer.mp4)
+
+**[Download Papermon 1.10.4](https://github.com/Nexhas28/papermon/releases/latest)** · [Watch the trailer](https://github.com/Nexhas28/papermon/releases/download/v1.10.4/Papermon-Launch-Trailer.mp4) · [Read the guide](docs/Papermon%20Guide.md)
+
+Papermon is an HD-2D field renderer for FireRed in [Gen1Recomp](https://github.com/bryanthaboi/gen1recomp). It turns the maps, tiles and sprites from your own import into a 3D field with connected streets, furnished interiors, animated water, shadows and depth of field. Press **F7** to cycle the views: 3D, Original, HGSS and Off.
+
+It also includes a Crystal preview covering the upstairs bedroom in New Bark Town and Route 29.
+
+## Screenshots
+
+| | |
+| --- | --- |
+| ![Celadon Department Store](docs/images/celadon-city.jpg) | ![Cinnabar Island](docs/images/cinnabar-island.jpg) |
+| ![Viridian City Gym](docs/images/viridian-city.jpg) | ![Crossing a bridge over open water](docs/images/bridge.jpg) |
+| ![Inside a Pokémon Center](docs/images/pokemon-center.jpg) | ![Professor Oak's lab](docs/images/oaks-lab.jpg) |
+
+### Three views
+
+| 3D | Original | HGSS |
+| --- | --- | --- |
+| ![Pallet Town in the 3D view](docs/images/pallet-town-3d.jpg) | ![Pallet Town in the Original view](docs/images/pallet-town-original.jpg) | ![Pallet Town in the HGSS view](docs/images/pallet-town-hgss.jpg) |
+
+## Install
+
+1. Open **Mods** in the Gen1Recomp launcher.
+2. Download `Papermon-1.10.4.zip` from the [latest release](https://github.com/Nexhas28/papermon/releases/latest). Drop it onto the launcher and enable **Papermon** for FireRed.
+3. Start the game and press **F7** to choose a view.
+
+Papermon needs an up-to-date Gen1Recomp build and your own game import. No ROM or game data is included. The [guide](docs/Papermon%20Guide.md) covers requirements, controls and compatibility.
+
+## Build from source
+
+| Directory | Contents |
+| --- | --- |
+| [mods/papermon](mods/papermon/) | The installable mod |
+| [tools](tools/) | Packaging script and test loader |
+| [tests](tests/) | Regression tests that run without game data |
+| [docs](docs/) | Player guide and [geometry library reference](docs/Geometry.md) |
+
+`make check` runs the linter and tests. It needs LuaJIT, Luacheck and Python 3.
+
+`make pack GEN1RECOMP=/path/to/gen1recomp` validates the mod with Gen1Recomp's modkit and writes one ZIP for all platforms to `dist/`.
+
+## License
+
+Copyright (C) 2026 Nexhas28. Released under the [GNU GPL version 3](LICENSE) with a [required attribution term](ATTRIBUTION.md).
+
+You may study, modify and build on this mod. If you share a copy or anything based on it, you must release it under the same license with its source, keep the notices, and visibly credit "Based on Nexhas28's Papermon" with a link to this repository.
+
+## Credits
+
+Based on the Pokemon Gen 1 Recompilation Project by BOIS CLUB GAMES, LLC (https://github.com/bryanthaboi/gen1recomp)
+
+Pokémon and all related names and content belong to Nintendo, Creatures Inc. and GAME FREAK inc. This is an unofficial fan project and is not affiliated with them. It contains no ROM data.

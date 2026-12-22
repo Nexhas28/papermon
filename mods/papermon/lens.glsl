@@ -1,0 +1,203 @@
+extern vec2 pixel;
+extern vec2 gameSize;
+extern float flashRadius;
+extern float strength;
+extern float lensScale;
+extern float dusk;
+extern float outdoors;
+extern Image haze;
+extern Image atmosphere;
+extern vec2 volumeSize;
+extern float mist;
+extern highp Image geometry;
+extern Image revealed;
+extern float inverseDistance;
+extern bool hasDepth;
+extern vec4 subject;
+extern vec4 cutout;
+extern vec3 probeFeet;
+extern vec3 probeMiddle;
+extern vec3 probeHead;
+extern vec3 probeCrown;
+
+// Invert the depth projection used by light.glsl after the homogeneous
+// divide. A surface behind the subject is out of focus even on its row.
+float distanceAt(vec2 uv) {
+    highp float z=2.*Texel(geometry,uv).r-1.;
+    if (z>.9999) return -28.;
+    return z/(z*inverseDistance-.018);
+}
+float obstacle(vec3 samplePoint) {
+    return smoothstep(.12,.48,distanceAt(samplePoint.xy)-samplePoint.z);
+}
+
+// Gather only illumination from the current depth layer. An object
+// in the foreground must not darken an unrelated surface behind it.
+vec2 lightingAt(vec2 uv,float depth,float defocus) {
+    if(mist<.5 || depth< -23.) return vec2(0.);
+    // Read texel centres so the depth test precedes any interpolation
+    // between an actor and the floor. The weights sum to four.
+    vec2 cell=uv*volumeSize;
+    const int taps=4;
+    vec2 start=floor(cell-.5)-.5;
+    vec3 total=vec3(0.);
+    float hazeLight=0.;
+    for (int j=0;j<taps;j++) {
+        for (int i=0;i<taps;i++) {
+            vec2 at=start+vec2(float(i),float(j));
+            vec3 q=Texel(atmosphere,at/volumeSize).rgb;
+            float distance=abs((q.b-.5)*32.-depth);
+            vec2 weight=max(vec2(0.),1.-.5*abs(at-cell));
+            float affinity=1.-smoothstep(.079,.306,distance);
+            float w=weight.x*weight.y;
+            total+=vec3(q.rg,1.)*(affinity*w);
+            hazeLight+=q.r*w;
+        }
+    }
+    // A blurred silhouette needs the surrounding haze too. Fall back
+    // to the same four phases where none resolve a thin foreground edge.
+    float air=mix(.25*hazeLight,total.x/max(total.z,.001),min(1.,total.z)*(1.-defocus));
+    return vec2(air,total.y/max(total.z,1.));
+}
+
+#ifdef RESOLVE_EDGES
+// Rasterizing a slanted outline leaves stair steps exactly one screen pixel
+// tall. Sprites and tiles are enlarged, so their own corners are taller.
+// Blend only the first kind and leave the pixel art and its outlines alone.
+float gap(vec3 a,vec3 b) {
+    vec3 d=abs(a-b);
+    return max(d.r,max(d.g,d.b));
+}
+// Follow a level run of the outline, averaging two pixels per tap. x is the
+// distance to the first pixel past its end, or zero while it carries on.
+// y is one if the far surface crosses into this row there.
+vec2 runEnd(Image tex,vec2 at,vec2 across,vec3 axis,float base,float d) {
+    float near=dot(Texel(tex,at).rgb,axis)-base;
+    float far=dot(Texel(tex,at+across).rgb,axis)-base;
+    if (near<.25 && far>.75) return vec2(0.);
+    return vec2(d+(near>.75 || far<.25 ? -.5 : .5),step(.4,near));
+}
+// Share of this pixel that belongs to the surface on the other side.
+float overlap(Image tex,vec2 uv,vec2 across,vec2 along,vec3 here,vec3 there,vec3 behind,float contrast) {
+    vec3 axis=there-here;
+    axis/=dot(axis,axis);
+    float base=dot(here,axis);
+    // Terrain texels already fade over one pixel. Don't soften them twice.
+    if (dot(behind,axis)-base<-.25 || dot(Texel(tex,uv+2.*across).rgb,axis)-base>1.25) return 0.;
+    vec2 a=vec2(0.),b=vec2(0.);
+    float d=1.5;
+    const int reach=8;
+    for (int i=0;i<reach;i++) {
+        if (a.x==0.) a=runEnd(tex,uv+along*d,across,axis,base,d);
+        if (b.x==0.) b=runEnd(tex,uv-along*d,across,axis,base,d);
+        if (a.x*b.x>0.) break;
+        // Only the row that gains coverage at the nearer end blends.
+        if (a.x+b.x>0. && a.y+b.y<.5) return 0.;
+        d+=2.;
+    }
+    if (a.x+b.x==0.) return 0.;
+    if (a.x==0.) a.x=d;
+    if (b.x==0.) b.x=d;
+    float side=a.x<b.x || (a.x==b.x && a.y>b.y) ? 1. : -1.;
+    vec2 end=side>0. ? a : b;
+    if (end.y<.5) return 0.;
+    // Past a true step the far surface fills this row and our own surface
+    // continues one pixel back. Artwork is still the far colour there.
+    vec2 past=uv+along*(side*end.x);
+    vec3 back=Texel(tex,past-across).rgb;
+    float alike=.35*contrast;
+    if (gap(Texel(tex,past).rgb,there)>alike || min(gap(back,here),gap(back,behind))>alike) return 0.;
+    float run=a.x+b.x-1.;
+    // A level eave can turn into a steep gable at this step.
+    if (gap(Texel(tex,past-across+along*(side*min(6.,.5*run))).rgb,there)<alike) run=min(run,3.);
+    // Area under a line falling from half a pixel to zero at mid-run.
+    float left=.5*run-(end.x-1.);
+    return left>=1. ? .5-(end.x-.5)/run : left>0. ? left*left/(2.*run) : 0.;
+}
+vec3 resolveEdge(Image tex,vec2 uv,vec3 here,float visible) {
+    vec2 dx=vec2(pixel.x,0.),dy=vec2(0.,pixel.y);
+    vec3 n=Texel(tex,uv-dy).rgb,s=Texel(tex,uv+dy).rgb;
+    vec3 w=Texel(tex,uv-dx).rgb,e=Texel(tex,uv+dx).rgb;
+    vec4 d=vec4(gap(here,n),gap(here,s),gap(here,w),gap(here,e));
+    vec2 most=max(d.xz,d.yw);
+    float least=.03/visible;
+    if (max(most.x,most.y)<least) return here;
+    bool up=d.x>d.y,west=d.z>d.w;
+    vec3 v=up ? n : s,h=west ? w : e;
+    float a=most.x<least ? 0. : overlap(tex,uv,up ? -dy : dy,dx,here,v,up ? s : n,most.x);
+    float b=most.y<least ? 0. : overlap(tex,uv,west ? -dx : dx,dy,here,h,west ? e : w,most.y);
+    return a>b ? mix(here,v,a) : mix(here,h,b);
+}
+#endif
+
+vec4 effect(vec4 color, Image tex, vec2 uv, vec2 here) {
+    // Outside the Flash circle the final field is fully black. Reject
+    // those pixels before the depth, blur and sixteen lighting samples.
+    float visibility=1.;
+    if (flashRadius>=0.) {
+        float range=length((uv-.5)*gameSize);
+        visibility=1.-smoothstep(max(0.,flashRadius-1.6),flashRadius+.001,range);
+        if (visibility==0.) return vec4(0.,0.,0.,1.);
+    }
+    vec2 delta=uv-vec2(.5,.53);
+    vec3 sharp=Texel(tex,uv).rgb;
+    vec3 blur=Texel(haze,uv).rgb;
+    vec2 offset=(uv/pixel-subject.xy)/subject.z;
+    float radius=length(offset*vec2(1.09,.94));
+    float z=hasDepth ? distanceAt(uv)-subject.w : delta.y*14.;
+    // The fallback already measures screen distance. Keep lighting and
+    // occlusion in world units even when the focus band widens.
+    float focusDistance=abs(z)*(hasDepth ? lensScale : 1.);
+    float coc=smoothstep(1.86,6.65,focusDistance)*(.46+.47*outdoors);
+    float defocus=min(1.,coc*strength);
+#ifdef RESOLVE_EDGES
+    // Below two screen pixels per map pixel, art and steps look the same.
+    if (subject.z>=32.) sharp=resolveEdge(tex,uv,sharp,1.-defocus);
+#endif
+    vec2 light=lightingAt(uv,z+subject.w,defocus);
+    sharp*=1.-light.y*vec3(1.,.945,.84);
+    vec3 c=mix(sharp,blur,defocus);
+
+    // Keep the entire footprint visible when an object masks the actor.
+    // Composite the small alternate view only where the depth probes
+    // actually detect a foreground obstruction. Avoid alpha stippling.
+    if (cutout.z>0. && radius<1.78) {
+        // A low object can cover the toes naturally. Open a sight line
+        // only if it also reaches the body, head or top of the hat.
+        float cover=1.;
+        float density=.74;
+        if (hasDepth) {
+            float feet=obstacle(probeFeet),mid=obstacle(probeMiddle);
+            float head=obstacle(probeHead),top=obstacle(probeCrown);
+            cover=max(mid*mix(.87,1.,feet),max(head,top));
+            density=smoothstep(.7,3.8,feet+mid+head+top);
+        }
+        vec2 localUV=(uv/pixel-cutout.xy)/cutout.z;
+        vec4 layer=Texel(revealed,localUV);
+        // A broad roof should show the ground at the trainer's feet.
+        // Leave a thin beam translucent across the silhouette to keep
+        // the depth ordering obvious while walking underneath it.
+        vec2 d=vec2(.048*subject.z/cutout.z,0.);
+        float rim=max(max(Texel(revealed,localUV+d).a,Texel(revealed,localUV-d).a),
+                      max(Texel(revealed,localUV+d.yx).a,Texel(revealed,localUV-d.yx).a));
+        float surround=mix(.43,.85,density)*(1.-smoothstep(.56,1.61,radius));
+        float opacity=mix(.78+.17*density,.66,cutout.w);
+        float window=max(surround*(1.-.52*cutout.w)+.078*rim,layer.a*opacity);
+        c=mix(c,layer.rgb,min(.967,window)*smoothstep(.025,.73,cover));
+    }
+    float bright=smoothstep(.70,1.,dot(blur,vec3(.28,.61,.11)));
+    c+=blur*bright*(.053+.029*outdoors)*strength;
+    float vig=dot(delta*vec2(1.04,.91),delta);
+    c*=1.006-(.31+.20*outdoors)*vig;
+    c=(c-.41)*1.046+.41;
+    c=mix(vec3(dot(c,vec3(.23,.66,.11))),c,.953);
+    c+=vec3(.009,.020,.034)*max(0.,1.-c.g*1.9);
+    float air=light.x;
+    vec3 glowColour=mix(vec3(1.,.945,.703),vec3(1.,.654,.348),dusk);
+    c+=glowColour*air*(.37+.27*dusk)*(1.-c*.77);
+    float peak=max(c.r,max(c.g,c.b));
+    if (peak>.887) {
+        c*=(.887+.111*(1.-exp(-(peak-.887)*8.92)))/peak;
+    }
+    return vec4(c*visibility,1.);
+}

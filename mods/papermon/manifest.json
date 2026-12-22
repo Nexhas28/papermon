@@ -1,0 +1,13 @@
+{
+  "id": "papermon",
+  "name": "Papermon • HD-2D",
+  "version": "1.10.4",
+  "github": "Nexhas28/papermon",
+  "api": 2,
+  "entry": "main.lua",
+  "games": ["firered", "crystal"],
+  "profile": "content",
+  "category": "GRAPHICS",
+  "permissions": ["engine_internals"],
+  "description": "Builds a 3D FireRed field from your imported tiles and sprites, with connected streets, furnished interiors, animated water, shadows and depth of field. F7 cycles 3D, Original, HGSS and Off. Includes a Crystal preview of the player’s upstairs bedroom and Route 29, where F7 cycles 3D, HGSS and Off."
+}

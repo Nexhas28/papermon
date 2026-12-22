@@ -1,0 +1,40 @@
+# Papermon 1.10.4 guide
+
+## Install
+
+You need an up-to-date [Gen1Recomp](https://github.com/bryanthaboi/gen1recomp) build with the Gen 3 world rendering hook, and your own FireRed import. Papermon was checked with Gen1Recomp 0.4.13. The original 0.2.62 application bundle lacks the hook.
+
+1. Open **Mods** in the Gen1Recomp launcher. If an older Papermon is installed, remove that version first.
+2. Drop `Papermon-1.10.4.zip` onto the launcher. Enable **Papermon** for **FireRed**. Its engine permission gives the renderer access to the live layout, textures, actor poses and field effects.
+3. Launch FireRed. If a second world renderer takes precedence, switch it off.
+
+The same ZIP works on every platform Gen1Recomp supports. It includes the Lua source, shaders and a manifest. Gen1Recomp gets the game data from your import.
+
+## Controls
+
+Press **F7** during free movement to cycle views. Some Mac keyboards use **Fn + F7**. Gen1Recomp remembers the setting.
+
+| View | Appearance |
+| --- | --- |
+| 3D | Daylight, soft focus, shadows and a tilted perspective camera |
+| Original | Centred parallel view with square office floor tiles and full-height office desks |
+| HGSS | Offset orthographic view with daylight |
+| Off | Gen1Recomp’s original field |
+
+The 3D camera tilts 41.32° from overhead and uses a 16.18° vertical field of view. Objects near the bottom of the screen appear larger than distant ones. All three views follow the player indoors, even when the entire room fits on screen.
+
+3D remains the default. Press F7 once from 3D to reach Original.
+
+Use the host’s normal controls. Defaults include arrows or WASD to walk, Z to confirm, X to cancel and Escape for Start. Switch to **Off** to compare in place.
+
+## What changes
+
+Papermon builds the field as you move. It reads tile artwork, neighboring tiles, collision and behavior data to separate the ground from structures and objects. It uses FireRed’s original pixels for surface textures and upright animated characters. Hidden faces, trim, thickness and lighting are inferred. Some uncommon details remain painted on surfaces.
+
+Buildings share wall edges. Rails connect around turns. Furniture exposes the floor underneath, and the healing animation follows the machine. The camera can see through a small area of an obstruction when it covers the trainer. The field stays continuous as a connected route changes its coordinate system.
+
+Gen1Recomp still runs the story, movement rules, menus, dialogue, battles and saving. The mod leaves battle scenes in the host’s original presentation. Other ROM revisions, custom tilesets, different graphics drivers and combinations with other renderers have not been verified.
+
+## Crystal preview
+
+With imported Crystal data, enable Papermon and visit the upstairs bedroom in New Bark Town or head west to Route 29. F7 cycles 3D, HGSS and Off. The preview covers only these two maps. The host draws everything else and still handles NPCs, pickups, movement and encounters.

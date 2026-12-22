@@ -1,0 +1,146 @@
+-- Copyright (C) 2026 Nexhas28. Licensed under GPLv3 with a required
+-- attribution term under Section 7(b). See LICENSE and ATTRIBUTION.md.
+-- This notice covers every file in this folder.
+local mod = ...
+local imports = {}
+local function module(name)
+    local cached = imports[name]
+    if cached then return cached end
+    local src = assert(mod:read(name .. ".lua"))
+    local exports = assert(load(src, "@papermon/"..name..".lua"))(mod, module)
+    imports[name] = exports
+    return exports
+end
+
+local gen2=mod.generation==2
+local field
+-- Invalidation can be followed by a full rebuild before the next Lua
+-- collection. Retire only objects owned by the discarded modules.
+local function release(...)
+    for _,object in pairs({...}) do
+        if object then object:release() end
+    end
+end
+local function dispose(imported)
+    for _,part in pairs(imported) do
+        if type(part)=="table" and rawget(part,"disposeField") then
+            part.disposeField(release)
+        end
+    end
+end
+local failed={}
+local function active()
+    return love and love.graphics and love.graphics.isActive()
+end
+local function hasDepth()
+    return love.graphics.getCanvasFormats().depth24 == true
+end
+local ownsField=not gen2 and not not (active() and hasDepth())
+local function available()
+    -- Ownership outlives a depth buffer loss. The host blanks a claimed
+    -- frame if its owner becomes unavailable, bypassing our native draw.
+    return active() and (gen2 or ownsField or hasDepth())
+end
+-- Warp destinations are final by the time the opening animation begins.
+-- Only request one if this field is actually drawn during the transition.
+local destination
+if not gen2 and mod.events then
+    mod.events:on("player.warped",function(event) destination=event.toMap end)
+    mod.events:on("map.entered",function(event)
+        destination=nil
+        if imports.grid then imports.grid.arrived(event.mapId) end
+    end)
+end
+local function scene(ctx)
+    local fx=module("fieldfx")
+    field=field or module("renderer")
+    if destination then
+        local id=destination
+        destination=nil
+        module("grid").prefetch(id,ctx.game.data.maps[id])
+    end
+    local canvas=field.render(ctx)
+    if canvas then return fx.finish(ctx,canvas) end
+end
+-- The host saves the position in this list, not the name.
+local levels = gen2 and {"OFF","3D","HGSS"} or {"OFF","3D","Original","HGSS"}
+local Pipelines = require("src.render.Pipelines")
+local lastLevel, toastText, toastUntil
+
+local function invalidate()
+    destination=nil
+    local discarded=imports
+    field,imports,failed=nil,{},{}
+    dispose(discarded)
+end
+
+-- Some hosts exit or return to the launcher without invalidating pipelines.
+mod.hooks:wrap("core.quit_to_launcher",function(nextQuit)
+    invalidate()
+    return nextQuit()
+end)
+
+mod.content.render_pipelines:register("papermon:hd", {
+    label = "PAPERMON", levels = levels,
+    priority = 35, hotkey = "f7", defaultLevel = 1,
+    gen3 = not gen2, actors = "mod",
+    -- The host otherwise switches to a flat field at the start of
+    -- every encounter. Only claim ownership on capable hardware.
+    ownsField = ownsField, available = available,
+    drawWorld = function(ctx)
+        if gen2 then return module("johto").render(ctx) end
+        if ctx.generation ~= 3 then return end
+        if ownsField and not hasDepth() then return module("fieldfx").native(ctx) end
+        local ok,result=pcall(scene,ctx)
+        if ok and result then return result end
+        if not ok and not failed[result] then
+            failed[result]=true
+            print("[papermon] Native field fallback: "..tostring(result))
+        end
+        return module("fieldfx").native(ctx)
+    end,
+    invalidate = invalidate
+})
+
+if not gen2 then
+    -- frameZones runs after the UI pass and before the host blits both layers.
+    mod.hooks:wrap("render.zones",function(nextZones)
+        if imports.fieldfx then imports.fieldfx.finishUI() end
+        return nextZones()
+    end)
+end
+
+mod.hooks:wrap("render.hud", function(nextHud, _, view)
+    nextHud()
+    local level = Pipelines.level("papermon:hd")
+    if lastLevel == nil then
+        lastLevel = level
+    elseif level ~= lastLevel then
+        lastLevel = level
+        toastText = "PAPERMON: " .. (levels[(level or 0) + 1] or tostring(level))
+        toastUntil = love.timer.getTime() + 1.8
+    end
+    if not toastUntil then return end
+    local remaining = toastUntil - love.timer.getTime()
+    if remaining <= 0 then toastUntil = nil; return end
+    local G = love.graphics
+    local alpha = math.min(1, remaining / 0.4)
+    local font = G.getFont()
+    local tw = font:getWidth(toastText)
+    local th = font:getHeight()
+    local pw, ph = tw + 24, th + 12
+    local x = math.floor((view.width - pw) * 0.5)
+    local y = math.max(12, math.floor(view.height * 0.03))
+    G.push("all")
+    G.origin()
+    G.setScissor()
+    G.setShader()
+    G.setBlendMode("alpha")
+    G.setColor(0.08, 0.10, 0.14, 0.84 * alpha)
+    G.rectangle("fill", x, y, pw, ph, 6, 6)
+    G.setColor(0.88, 0.92, 0.98, 0.25 * alpha)
+    G.rectangle("line", x, y, pw, ph, 6, 6)
+    G.setColor(0.96, 0.98, 1.0, alpha)
+    G.print(toastText, x + 12, y + 6)
+    G.pop()
+end, -90)

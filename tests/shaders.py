@@ -1,0 +1,309 @@
+"""Check LÖVE shader stages and shared uniforms on OpenGL ES."""
+from ctypes import c_float
+from math import floor
+from pathlib import Path
+import re
+import shutil
+import subprocess
+from tempfile import TemporaryDirectory
+
+
+def check_air_contact():
+    # Opposite taps must pick equally distant texels, even when a pixel
+    # in the quarter-size lighting pass falls between two depth samples.
+    source = Path("mods/papermon/air.glsl").read_text()
+    body = "".join(source.partition("vec4 effect(")[2].split())
+    assert "highpvec2sampleUV=(floor(uv*viewSize)+.5)/viewSize;" in body
+    assert "plane=(sampleUV-" in body and "Texel(geometry,sampleUV)" in body
+    assert "contact(sampleUV," in body
+
+    def f(x):
+        return c_float(x).value
+
+    def taps(size, pixel, step, snap=True):
+        uv = f((pixel + .5) / ((size + 3) // 4))
+        if snap:
+            uv = f((floor(f(uv * size)) + .5) / size)
+        return tuple(floor(f(f(uv + f(d / size)) * size)) for d in (-step, 0, step))
+
+    # Pixel 7 Pro. The original tap repeated the centre row on a flat floor.
+    assert taps(1036, 153, 1, False) == (613, 613, 614)
+    for size in (1036, 478, 1507, 696, 2340, 1080):
+        for pixel in range(3, (size + 3) // 4 - 3):
+            for step in (1, 2, 4, 8):
+                lo, mid, hi = taps(size, pixel, step)
+                assert lo == mid - step and hi == mid + step, (size, pixel, step, lo, mid, hi)
+
+
+def check_water_lighting(source):
+    # The compact effect once forced ripples and reef foam to an opaque,
+    # lit white surface instead of drawing their animated cutouts.
+    body = "".join(source.split())
+    compact = body.partition("#ifdefCOMPACTexternImagecontactMask;")[2].partition("#elseexternvec2sheetSize;")[0]
+    effect = compact.partition("vec4effect(")[2]
+    mark = compact.partition("vec4waterMark(floatk){")[2].partition("externImageao;")[0]
+    assert effect and mark, "Draw compact ripples and reef foam with waterMark"
+    assert "boolmark=k==13.||k==18.;" in effect and "px=mark?waterMark(k):" in effect
+    for line in effect.split(";"):
+        assert not ("px=vec4(1.)" in line and ("k==13." in line or "k==18." in line)), line
+    assert mark.count("discard") == 2 and "fwidth" not in mark and "highpvec2at=worldPos.xz+worldOffset" in mark
+    # Lamps light the marks like the pool beneath them.
+    lit = effect.partition("if(mark)returnvec4(px.rgb*light+surface.y,px.a*col.a);")
+    assert lit[1] and "light+=Texel(radiance" in lit[0]
+
+    # Desktop flowing water returned before the cave falloff and stayed lit
+    # like daylight in dark caves. Both paths must share one cave term.
+    full = body.partition("#elseexternvec2sheetSize;")[2]
+    flowing = full.partition("if(flowing(k)){")[2].partition("return")[0]
+    assert "if(indoors<.5)light*=mix(vec3(1.),vec3(.854,.785,.926),dusk);" in flowing
+    assert "elseif(cave>.5)light=caveLight(p,visibility,sun)+lampLight(p);" in flowing
+    assert "illumination=caveLight(p,visibility,incidence);" in full
+    assert "vec3bounced=lampLight(p);illumination+=bounced;" in full
+    assert full.count("exp(-.060*radius*radius)") == 1, "Keep one lantern falloff for every cave surface"
+
+
+# Run the shipped edge filter on small synthetic frames. Clang's extended
+# vectors accept its swizzles, so only constructors and literals need edits.
+EDGE_HOST = """
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <initializer_list>
+namespace edges {
+typedef float vec2 __attribute__((ext_vector_type(2)));
+typedef float vec3 __attribute__((ext_vector_type(3)));
+typedef float vec4 __attribute__((ext_vector_type(4)));
+static vec2 make2(float a) { return (vec2){a,a}; }
+static vec2 make2(float a,float b) { return (vec2){a,b}; }
+static vec4 make4(float a,float b,float c,float d) { return (vec4){a,b,c,d}; }
+static float abs(float a) { return std::fabs(a); }
+static vec3 abs(vec3 a) { return __builtin_elementwise_abs(a); }
+static float max(float a,float b) { return a>b ? a : b; }
+static vec2 max(vec2 a,vec2 b) { return __builtin_elementwise_max(a,b); }
+static float min(float a,float b) { return a<b ? a : b; }
+static float step(float edge,float x) { return x<edge ? 0.f : 1.f; }
+static float dot(vec3 a,vec3 b) { return a.x*b.x+a.y*b.y+a.z*b.z; }
+static vec3 mix(vec3 a,vec3 b,float t) { return a+(b-a)*t; }
+const int W=96,H=72;
+struct Frame { vec3 at[H][W]; };
+typedef const Frame& Image;
+static const vec2 pixel={1.f/W,1.f/H};
+static vec3 texel(Image f,int x,int y) {
+    x=x<0 ? 0 : x>=W ? W-1 : x; y=y<0 ? 0 : y>=H ? H-1 : y;
+    return f.at[y][x];
+}
+// The field canvas uses linear filtering. Pixel centres stay exact.
+static vec4 Texel(Image f,vec2 uv) {
+    float x=std::round((uv.x*W-.5f)*256.f)/256.f,y=std::round((uv.y*H-.5f)*256.f)/256.f;
+    int i=std::floor(x),j=std::floor(y);
+    vec3 c=mix(mix(texel(f,i,j),texel(f,i+1,j),x-i),mix(texel(f,i,j+1),texel(f,i+1,j+1),x-i),y-j);
+    return make4(c.x,c.y,c.z,1.f);
+}
+"""
+EDGE_TESTS = """
+static Frame in,out;
+static void resolve() {
+    for (int y=0;y<H;y++) for (int x=0;x<W;x++)
+        out.at[y][x]=resolveEdge(in,make2((x+.5f)/W,(y+.5f)/H),in.at[y][x],1.f);
+}
+static int changed() {
+    int n=0;
+    for (int y=0;y<H;y++) for (int x=0;x<W;x++) n+=gap(in.at[y][x],out.at[y][x])>0.f;
+    return n;
+}
+static void require(bool ok,const char* what,float a,float b=0.f) {
+    if (ok) return;
+    std::printf("Outline filter: %s (%g, %g)\\n",what,a,b);
+    std::exit(1);
+}
+static void run() {
+    const vec3 wall={.82f,.84f,.85f},grass={.52f,.64f,.42f},ink={.10f,.12f,.24f};
+    // Compare slanted walls with their exact pixel coverage, both bare and
+    // with a dark outline three pixels wide. Average several offsets because
+    // one near 45 degrees can fall on pixel centres and hide its coverage.
+    for (bool outline : {false,true}) for (float slope : {.04f,.09f,.21f,.37f,.62f,.93f,1.f}) {
+        float before=0.f,after=0.f,worst=0.f;
+        for (int flip=0;flip<4;flip++) for (float offset : {.1f,.35f,.6f,.85f}) {
+            static vec3 ideal[H][W];
+            float lean=flip&2 ? -slope : slope,wide=3.f*std::sqrt(1.f+slope*slope);
+            for (int y=0;y<H;y++) for (int x=0;x<W;x++) {
+                vec3 sum={0.f,0.f,0.f};
+                for (int j=0;j<17;j++) for (int i=0;i<17;i++) {
+                    float u=x+(i+.5f)/17.f-W*.5f,v=y+(j+.5f)/17.f-H*.5f;
+                    float side=(flip&1 ? v-lean*u : u-lean*v)+offset;
+                    vec3 c=side<=0.f ? grass : outline && side<=wide ? ink : wall;
+                    sum+=c/289.f;
+                    if (i==8 && j==8) in.at[y][x]=c;
+                }
+                ideal[y][x]=sum;
+            }
+            resolve();
+            for (int y=20;y<H-20;y++) for (int x=20;x<W-20;x++) {
+                float a=gap(in.at[y][x],ideal[y][x]),b=gap(out.at[y][x],ideal[y][x]);
+                before+=a;after+=b;worst=max(worst,b-a);
+            }
+        }
+        // Near 45 degrees every step is a single pixel, so less is recoverable.
+        require(after<(slope<.9f ? .45f : .85f)*before,"left stair steps on a slope",slope,after/before);
+        require(worst<.2f*gap(wall,outline ? ink : grass),"blended past a slope",slope,worst);
+    }
+    // Sprites and tiles are enlarged by whole or fractional ratios.
+    for (float scale : {2.f,2.4f,3.f,4.f,4.5f,6.f}) for (int seed=1;seed<=24;seed++) {
+        const vec3 paint[]={wall,grass,ink,{.86f,.31f,.27f},{.95f,.62f,.41f},{.33f,.32f,.55f}};
+        static int art[H][W];
+        unsigned r=seed*7919u;
+        for (auto& row : art) for (int& c : row) { r=r*1103515245u+12345u;c=(r>>16)%(seed%2 ? 6 : 2); }
+        for (int y=0;y<H;y++) for (int x=0;x<W;x++) in.at[y][x]=paint[art[int(y/scale)][int(x/scale)]];
+        resolve();
+        require(changed()==0,"softened pixel art at scale",scale,changed());
+    }
+    // A level eave which turns into a gable stays crisp up to the corner.
+    for (float slope : {.6f,1.f,1.7f}) for (int flip=0;flip<4;flip++) {
+        for (int y=0;y<H;y++) for (int x=0;x<W;x++) {
+            float u=flip&1 ? y : x,v=flip&1 ? x : y;
+            if (flip&2) u=71-u;
+            in.at[y][x]=v>=30.f+max(0.f,(u-35.f)*slope) ? wall : grass;
+        }
+        resolve();
+        int faded=0;
+        for (int y=0;y<H;y++) for (int x=0;x<W;x++) {
+            int u=flip&1 ? y : x;
+            if (flip&2) u=71-u;
+            faded+=u<32 && gap(in.at[y][x],out.at[y][x])>0.f;
+        }
+        require(faded==0,"faded an eave beside a gable",slope,faded);
+    }
+    // Terrain texels already fade across a pixel, on slopes as well.
+    for (float slope : {.09f,.21f,.37f}) for (int flip=0;flip<2;flip++) {
+        for (int y=0;y<H;y++) for (int x=0;x<W;x++) {
+            float side=flip ? y-36.f-slope*(x-48.f) : x-48.f-slope*(y-36.f);
+            in.at[y][x]=mix(grass,wall,min(1.f,max(0.f,side+.5f)));
+        }
+        resolve();
+        float most=0.f;
+        for (int y=0;y<H;y++) for (int x=0;x<W;x++) most=max(most,gap(in.at[y][x],out.at[y][x]));
+        require(most<.06f*gap(wall,grass),"softened a faded texel twice",slope,most);
+    }
+    // Straight edges, and texels which already fade over a pixel.
+    for (float fade : {0.f,.3f,.5f,.8f}) for (int flip=0;flip<2;flip++) {
+        for (int y=0;y<H;y++) for (int x=0;x<W;x++) {
+            int d=(flip ? y : x)-30;
+            in.at[y][x]=d<0 ? wall : d>0 ? ink : mix(wall,ink,fade);
+        }
+        resolve();
+        require(changed()==0,"moved a straight edge",fade,changed());
+    }
+}
+}
+int main() { edges::run(); }
+"""
+
+
+def check_outlines(source):
+    block = source.partition("#ifdef RESOLVE_EDGES\n")[2].partition("#endif")[0]
+    assert "resolveEdge(" in block, "Keep the desktop outline filter in lens.glsl"
+    body = source.partition("vec4 effect(")[2]
+    assert "if (subject.z>=32.) sharp=resolveEdge(tex,uv,sharp,1.-defocus);" in body
+    compiler = shutil.which("clang++")
+    if not compiler:
+        print("Skipping outline filter checks (clang++ unavailable)")
+        return
+    block = re.sub(r"\bvec([24])\(", r"make\1(", block)
+    block = re.sub(r"(?<![\w.])(\d+\.\d*|\.\d+)", r"\1f", block)
+    with TemporaryDirectory() as folder:
+        run = Path(folder)
+        program = run / "outlines.cpp"
+        program.write_text(EDGE_HOST + block + EDGE_TESTS)
+        subprocess.run([compiler, "-std=c++17", "-O1", "-w", program, "-o", run / "outlines"], check=True)
+        result = subprocess.run([run / "outlines"], text=True, stdout=subprocess.PIPE)
+    if result.returncode:
+        raise SystemExit(result.stdout or "Outline filter test crashed")
+
+
+check_air_contact()
+check_outlines(Path("mods/papermon/lens.glsl").read_text())
+check_water_lighting(Path("mods/papermon/light.glsl").read_text())
+compiler = shutil.which("glslangValidator")
+if not compiler:
+    print("Skipping OpenGL ES shader checks (glslangValidator unavailable)")
+    raise SystemExit(0)
+
+# Mirror LÖVE's different stage defaults. ES 3.2 also reserves names
+# such as 'patch' that older desktop shader profiles accept.
+header = """#version 320 es
+#define extern uniform
+#define Image sampler2D
+#define Texel texture
+"""
+vertex = """#define VERTEX
+#define varying out
+#define attribute in
+in vec4 VertexTexCoord;
+#line 1
+"""
+pixel = """#define PIXEL
+precision mediump float;
+#define varying in
+vec4 effect(vec4, Image, vec2, vec2);
+#line 1
+"""
+
+
+def check(folder, shader, variant=""):
+    source = variant + shader.read_text()
+    frag = folder / (shader.stem + ".frag")
+    frag.write_text(header + pixel + source + "\nvoid main() {}\n")
+    args = [compiler, "-i", "-l", frag]
+    if "#ifdef VERTEX" in source:
+        vert = folder / (shader.stem + ".vert")
+        vert.write_text(header + vertex + source + "\nvoid main() {}\n")
+        args.append(vert)
+    result = subprocess.run(args, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    if result.returncode:
+        raise SystemExit(variant + result.stdout)
+
+    # Linking alone accepts silent demotions to mediump between the world
+    # varying and the shadow taps or wave phase. Check inferred ES types.
+    if variant and variant != "#define COMPACT\n":
+        return
+    # Identical scene and atmosphere inputs should stay still between frames.
+    if shader.stem == "lens" and "'moment' ( uniform" in result.stdout:
+        raise SystemExit("Keep animated lighting in the scene passes, out of the lens overlay")
+    coordinates = {
+        "light": {"waterPixel": ("p", "uv", "edge"), "currentColor": ("q", "t", "u"),
+                  "fallingWater": ("q", "x", "t", "flight", "travel", "u"),
+                  "fountainPool": ("at", "travel", "p"),
+                  "fountainWater": ("at", "q", "x", "phase", "t", "flight", "travel")},
+        "coverage": {"effect": ("at",)},
+        "casters": {"effect": ("at",)},
+        "air": {"effect": ("sampleUV", "depth", "p", "coord")},
+        "lens": {"distanceAt": ("z",)},
+    }
+    if shader.stem == "light" and variant == "#define COMPACT\n":
+        coordinates["light"]["waterMark"] = ("at", "edge", "q", "foam")
+    if shader.stem == "light" and not variant:
+        coordinates["light"].update(shade=("p", "uv"), surfaceShadow=("uv", "p", "spacing", "cell", "start", "at"))
+        if "shade(worldPos," not in source:
+            raise SystemExit("Pass the full-precision world position directly to shade")
+    for function, names in coordinates.get(shader.stem, {}).items():
+        body = result.stdout.partition("Function Definition: " + function + "(")[2].split("Function Definition:")[0]
+        if variant and function in ("fountainPool", "fountainWater") and "'continuousXZ'" in body:
+            raise SystemExit("Compact fountain sampled light-map UVs as world coordinates")
+        for name in names:
+            if not any(f"'{name}' ( {storage} highp " in body for storage in ("in", "temp")):
+                raise SystemExit(f"{shader}: {function}.{name} must retain highp precision")
+
+
+with TemporaryDirectory() as folder:
+    run = Path(folder)
+    for path in sorted(Path("mods/papermon").glob("*.glsl")):
+        check(run, path)
+        if path.name == "light.glsl":
+            check(run, path, "#define SUN_PASS\n")
+            check(run, path, "#define MIRROR_PASS\n")
+            check(run, path, "#define COMPACT\n")
+            check(run, path, "#define COMPACT\n#define OPAQUE_PASS\n")
+            check(run, path, "#define COMPACT\n#define OPAQUE_PASS\n#define DAYLIGHT\n")
+        if path.name == "lens.glsl":
+            check(run, path, "#define RESOLVE_EDGES\n")
+print("OpenGL ES shaders passed")

@@ -1,0 +1,1951 @@
+-- Drive the production scheduler with a deterministic clock. A 30 ms
+-- build plus a 2.5 ms upload should fit between normal camera advances.
+local clock,builds,uploads=0,0,0
+
+do
+    local Idle=assert(loadfile("mods/papermon/idle.lua"))()
+    local ctx={cam={x=10,y=20},width=1248,height=1972,vw=240,vh=320,level=1}
+    local player={px=1,py=2,facing="up"}
+    local function intact(def) return def=="ready" end
+    local last,draws=nil,0
+    for i=0,59 do
+        local frame=Idle.frame(last,i/60,ctx,player,intact,"ready")
+        if frame~=last then draws=draws+1 end
+        last=frame
+    end
+    assert(draws>=12 and draws<=15,"stationary field redraw budget")
+    local fresh,prior=Idle.frame(last,last.time+.001,ctx,player)
+    assert(prior==last and fresh~=last,"full-rate pose check throttled")
+    last.scaled,last.matched={},true
+    fresh,prior=Idle.frame(last,last.time+.001,ctx,player,intact,"edited")
+    assert(fresh~=last and not prior and not fresh.scaled and not fresh.matched,"stale scaled field after edit")
+    assert(fresh.time==last.time,"edit delayed the next animation tick")
+    local function wakes(object,key,value)
+        local old=object[key]
+        object[key]=value
+        assert(Idle.frame(last,last.time+.001,ctx,player,intact,"ready")~=last,"stale field on "..key)
+        object[key]=old
+    end
+    wakes(player,"moving",true)
+    wakes(player,"facing","left")
+    wakes(player,"px",3)
+    wakes(ctx.cam,"y",21)
+    wakes(ctx,"transition",true)
+    wakes(ctx,"width",1972)
+    wakes(ctx,"level",2)
+
+    -- Idle rooms still sample the actual actor pack every refresh.
+    local function mesh(k)
+        return {texture=1,indices={1,2,3},vertices={{0,0,0,1,1,0,0,1,k}}}
+    end
+    local room={whole=true}
+    assert(Idle.room(room,mesh(-4)))
+    for _,k in ipairs({1,2,3,11,12,13,17,18,23,24,31,32,33,34,35,36,37,38,39,40,99}) do
+        assert(not Idle.room(room,mesh(k)),"time-dependent material cached")
+    end
+    for _,key in ipairs({"outdoor","cave","overlook","water","instances"}) do
+        room[key]=true
+        assert(not Idle.room(room,mesh(5)))
+        room[key]=nil
+    end
+    local sun={filtered=true,grid=room}
+    local function pose()
+        return {body=mesh(4),marks=mesh(30),outline={1,6,6}}
+    end
+    local base=pose()
+    assert(not Idle.unchanged(base,nil,sun,-1))
+    local function reuse(f,light,radius)
+        f.matched=Idle.poses(f,base)
+        return Idle.unchanged(f,base,light or sun,radius or -1)
+    end
+    assert(reuse(pose()),"stationary room redrawn")
+    local a=pose();a.body.vertices[1][4]=2;assert(not reuse(a),"stale actor UV")
+    a=pose();a.marks.vertices[1][3]=.1;assert(not reuse(a),"stale footprint")
+    a=pose();a.outline[2]=3;assert(not reuse(a),"stale occlusion outline")
+    a=pose();a.body.indices[1]=2;assert(not reuse(a),"stale actor triangles")
+    a=pose();a.painted=true;assert(not reuse(a),"repainted poses")
+    a=pose();a.body=nil;assert(not reuse(a),"transient effect skipped")
+    assert(not reuse(pose(),{grid=room,filtered=true}))
+    assert(not reuse(pose(),sun,.5))
+    room.paintVersion=1
+    assert(not reuse(pose()),"edited atlas reused")
+    room.paintVersion=nil
+    sun.filtered=false
+    assert(not reuse(pose()),"moving casters ignored")
+end
+-- Older hosts start the claimed field white; current hosts already provide
+-- a transparent overlay, including when the transition flag is false.
+do
+    local ctx={claimed=true,worldCanvas={},cam={x=12,y=24}}
+    local target,alpha,overlays=nil,1,0
+    local graphics={}
+    function graphics.setCanvas(canvas) target=canvas end
+    function graphics.clear(_,_,_,a) alpha=a end
+    local function drawOverlay(x,y)
+        assert(target==ctx.worldCanvas and alpha==0 and x==12 and y==24)
+        overlays=overlays+1
+    end
+    local loadFX=assert(loadfile("mods/papermon/fieldfx.lua"))
+    local wipe,weather,rse,compose,passes=false,0,nil,false,{}
+    local host={drawOverlay=drawOverlay,NONE=0,SUNNY=2,barnDoorWipeActive=function() return wipe end,
+        rseEngine=function() return rse end,getWeather=function() return weather end,
+        wantsHook=function(name) assert(name=="render.compose");return compose end,list=function() return passes end}
+    setfenv(loadFX,{love={graphics=graphics},ipairs=ipairs,require=function() return host end})
+    local fx=loadFX({},function() return {} end)
+    fx.prepare(ctx)
+    assert(overlays==1)
+    alpha=1
+    ctx.transition=false
+    fx.prepare(ctx)
+    ctx.transition=true
+    fx.prepare(ctx)
+    assert(alpha==1 and overlays==1,"modern overlay was cleared or replayed")
+    ctx.actorMode="mod"
+    local queued,draws=0,0
+    function graphics.flushBatch() draws,queued=draws+queued,0 end
+    function graphics.getStats(t) t.drawcalls=draws;return t end
+    assert(not fx.emptyOverlay(ctx),"transition skipped")
+    ctx.transition=false
+    assert(fx.emptyOverlay(ctx))
+    queued=1
+    assert(not fx.emptyOverlay(ctx),"queued overlay skipped")
+    draws=0
+    ctx.actorMode="engine";assert(not fx.emptyOverlay(ctx))
+    ctx.actorMode="mod";ctx.transition=nil
+    assert(not fx.emptyOverlay(ctx),"legacy overlay skipped")
+    assert(fx.canShare())
+    weather=2;assert(fx.canShare())
+    weather=3;assert(not fx.canShare(),"rain baked into a cached frame")
+    weather=0;rse={};assert(not fx.canShare())
+    rse=nil;wipe=true;assert(not fx.canShare())
+    wipe=false;compose=true;assert(not fx.canShare())
+    compose=false;passes={{def={worldPresent=true}}};assert(not fx.canShare())
+    passes={{def={present=true}}};assert(not fx.canShare())
+    passes={};host.getWeather=nil
+    assert(not fx.canShare(),"legacy weather was assumed clear")
+end
+-- A failed shadow allocation must retire the partial set, leave the old
+-- targets usable and allow a retry at the same size.
+do
+    local live,fail=0,false
+    local function newCanvas(w,h)
+        if fail and live==6 then error("out of memory") end
+        live=live+1
+        return {setFilter=function(_,f) assert(f~="invalid") end,getWidth=function() return w end,getHeight=function() return h end,
+            release=function(self)
+                assert(not self.released)
+                self.released=true
+                live=live-1
+            end}
+    end
+    local loadTargets=assert(loadfile("mods/papermon/targets.lua"))
+    setfenv(loadTargets,setmetatable({love={graphics={newCanvas=newCanvas}}},{__index=_G}))
+    local targets=loadTargets()
+    local spec={{"view"},{"contact",3},{"scratch",3},{"soft",3}}
+    local old=targets.group(nil,1152,1152,spec)
+    fail=true
+    assert(not pcall(targets.group,old,2976,2976,spec))
+    assert(live==4 and not old.view.released and not old.soft.released)
+    fail=false
+    assert(not pcall(targets.fit,old.view,2048,2048,"invalid") and live==4 and not old.view.released)
+    local fresh=targets.group(old,2976,2976,spec)
+    assert(live==4 and old.view.released and fresh.soft:getWidth()==992)
+    targets.release(fresh)
+    assert(live==0)
+end
+
+-- Startup can fail before the module loader has a renderer to dispose.
+-- Inject a failure at every allocation and setup call on each shader profile.
+do
+    local live,calls,fail=0,0
+    local function step()
+        calls=calls+1
+        if calls==fail then error("injected setup failure") end
+    end
+    local function create()
+        step()
+        live=live+1
+        return {setFilter=step,send=step,getWidth=function() return 768 end,
+            release=function(self)
+                assert(not self.released)
+                self.released=true
+                live=live-1
+            end}
+    end
+    local graphics={newCanvas=create,getCanvasFormats=function() return {} end}
+    local env=setmetatable({love={graphics=graphics},require=function() return {measure=step} end},{__index=_G})
+    local targets=setfenv(assert(loadfile("mods/papermon/targets.lua")),env)()
+    local loadRenderer=setfenv(assert(loadfile("mods/papermon/renderer.lua")),env)
+    local mod={read=function(_,name) return name end}
+    for _,profile in ipairs({{compact=true,glsl3=true},{glsl3=true},{glsl3=false},{desktop=true,glsl3=true}}) do
+        local compact=profile.compact or false
+        local mobile=not (compact or profile.desktop)
+        local shaders={}
+        function graphics.getRendererInfo() return profile.desktop and "OpenGL" or "OpenGL ES" end
+        function graphics.getSupported() return {glsl3=profile.glsl3} end
+        function graphics.newShader(source)
+            -- The mock mod returns the filename as the shader body.
+            local name=source:match("[^\n]+$")
+            if name~="air.glsl" and name~="lens.glsl" then
+                assert(not source:find("#pragma",1,true),"unexpected shader profile for "..name)
+            end
+            shaders[name]=source
+            return create()
+        end
+        local parts={targets=targets,scenery={},camera={compact=function() return compact end}}
+        local function import(name) return parts[name] or {} end
+        calls,fail=0,nil
+        local renderer=loadRenderer(mod,import)
+        assert(parts.scenery.mobile==mobile,"wrong OpenGL ES terrain policy")
+        local prefix=mobile and profile.glsl3 and "#pragma language glsl3\n" or ""
+        for _,name in ipairs({"air.glsl","lens.glsl"}) do
+            local outlines=profile.desktop and name=="lens.glsl" and "#define RESOLVE_EDGES\n" or ""
+            local expected=not compact and outlines..prefix..name or nil
+            assert(shaders[name]==expected,"wrong depth shader profile for "..name)
+        end
+        assert(live>0)
+        renderer.disposeField(function(...) targets.release({...}) end)
+        assert(live==0)
+        for i=1,calls do
+            calls,fail=0,i
+            local ok,err=pcall(loadRenderer,mod,import)
+            assert(not ok and tostring(err):find("injected setup failure") and live==0,"startup leak at step "..i)
+        end
+    end
+end
+
+-- Scenery shadows can trail the camera by a fraction of a tile. Never
+-- reuse the height field for another patch, projection or light direction.
+do
+    local sun=assert(loadfile("mods/papermon/sunmap.lua"))()
+    -- The shadow edge must span the same floor distance on both
+    -- renderer paths. Leaving the office restores the original kernel.
+    local office={officeWall={0,0}}
+    local step,wide,diffusion=sun.floorFilter(office,28)
+    assert(wide>step and wide<2*step and diffusion>0 and diffusion<1)
+    for _,extent in ipairs({32,48,96}) do
+        local a,b,d=sun.floorFilter(office,extent)
+        assert(math.abs(a*extent-step*28)<1e-8 and math.abs(b*extent-wide*28)<1e-8 and d==diffusion)
+    end
+    local g,slope={},{-.84,.48}
+    local a,b,d=sun.floorFilter(g,28)
+    assert(a==.062/28 and not b and d==0,"office diffusion leaked into ordinary maps")
+    local last,draws=nil,0
+    for tick=0,59 do
+        local centre={tick/16,0}
+        if not sun.reusable(last,g,tick/60,centre,slope,28) then
+            last={grid=g,time=tick/60,centre=centre,slope=slope,extent=28}
+            draws=draws+1
+        end
+    end
+    assert(draws<=15,"repeated scenery shadow pass during walking")
+    assert(not sun.reusable(last,{},last.time,last.centre,slope,28))
+    assert(not sun.reusable(last,g,last.time,last.centre,{-1.25,.62},28))
+    assert(not sun.reusable(last,g,last.time,last.centre,slope,32))
+    assert(not sun.reusable(last,g,last.time,{8,0},slope,28))
+    assert(not sun.reusable(last,g,last.time+.1,last.centre,slope,28))
+    g.still=true
+    assert(sun.reusable(last,g,last.time+.1,last.centre,slope,28))
+    assert(not sun.reusable(last,g,last.time+.1,{last.centre[1]+.1,0},slope,28),"stationary shadow drift")
+    g.paintVersion=1
+    assert(not sun.reusable(last,g,last.time+.1,last.centre,slope,28),"stale shadow after atlas refresh")
+
+    local cached={grid=g,centre={12,20},slope=slope,extent=48}
+    local camera={10,28}
+    assert(sun.cached(cached,g,camera,slope,48,10))
+    assert(not sun.cached(cached,g,{12,31},slope,48,10))
+    assert(not sun.cached(cached,g,camera,{-1.25,.62},48,10))
+    assert(not sun.cached(cached,{},camera,slope,48,10))
+    g.cx,g.cz=24,20
+    for _,start in ipairs({1.5,9.5,38.5,46.5}) do
+        local origin=sun.origin(g,{start,20},12.5,.125)
+        local patch={grid=g,centre=origin,slope=slope,extent=48}
+        local finish=start+(start<24 and 16 or -16)
+        assert(sun.cached(patch,g,{start,20},slope,48,12.5))
+        assert(sun.cached(patch,g,{finish,20},slope,48,12.5),"shadow refresh on a short city walk")
+        assert(origin[1]%.125==0 and origin[2]==20,"shadow origin moved off the texel grid")
+    end
+    local nextOrigin=sun.origin(g,{37,20},12.5,.125,cached)
+    assert(nextOrigin[1]==37,"scrolling toward a gate wasted forward coverage")
+    local window=sun.window(cached,camera,256/384)
+    for axis=1,2 do
+        local point=camera[axis]+.125
+        local uv=.5+(point-camera[axis])/32
+        local sceneUV=.5+(point-cached.centre[axis])/48
+        assert(math.abs(window[axis]+uv*window[3]-sceneUV)<1e-10,"actor shadow slid across scenery")
+    end
+end
+do
+    local loadWater=assert(loadfile("mods/papermon/water.lua"))
+    local pixels={}
+    local function image()
+        return {setPixel=function(_,x,z,...) pixels[z*5+x]={...} end,release=function() end}
+    end
+    local function texture() return {setFilter=function() end} end
+    local love={graphics={newImage=texture},image={newImageData=image}}
+    setfenv(loadWater,setmetatable({love=love},{__index=_G}))
+    local water=loadWater({},function() end)
+    -- Both cascades and the cave trickle must stay put when the
+    -- terrain moves to a different atlas origin.
+    local import=assert(loadfile("tools/papermon_modules.lua"))({water=water,art={},rubble={}})
+    local mesh,fountains,caveforms=import("mesh"),import("fountains"),import("caveforms")
+    local sheet={getDimensions=function() return 512,256 end}
+    local world={contact=function() end,glow=function() end,at=function() return {plate=.375} end}
+    local function spring(m,g,x,z)
+        caveforms.detail(m,g,x,z,{outlet=true,springLip={0,.93,.05}})
+    end
+    for _,draw in ipairs({fountains.garden,fountains.lobby,spring}) do
+        local original
+        for _,origin in ipairs({-2,1}) do
+            local m=mesh.new(sheet,origin,origin)
+            draw(m,world,3,5)
+            local impacts,ends,drops={},{},0
+            local cx,cz=3.5,draw==fountains.garden and 6.01 or 6.85
+            local level=draw==fountains.garden and 5.27/16 or 0
+            local limit=draw==fountains.garden and 17.92/16 or 1.32
+            local cap,sheets,wash=0,0,0
+            for i,p in ipairs(m.vertices) do
+                if p[9]==23 and math.abs(p[10]-1)<1e-6 then ends[#ends+1]=p end
+                if draw==spring and p[9]==23 then
+                    assert(p[2]>.375 and math.abs(p[6])>.5,"flat or submerged spring")
+                end
+                if p[9]>=38 and p[9]<=40 then
+                    local u,v=(p[4]-p[13])/(p[15]-p[13]),(p[5]-p[14])/(p[16]-p[14])
+                    assert(u>=0 and u<=1 and v>=0 and v<=1,"flow outside its surface")
+                    if original then
+                        local q=original[i]
+                        assert(math.abs((q[4]-q[13])/(q[15]-q[13])-u)<1e-6,"sheet moved with atlas")
+                        assert(math.abs((q[5]-q[14])/(q[16]-q[14])-v)<1e-6,"fall moved with atlas")
+                    end
+                    local dx,dz=p[1]-cx,p[3]-cz
+                    assert(dx*dx+dz*dz<limit^2 and p[2]>level,"water beyond basin")
+                    if p[9]==38 then
+                        assert(p[7]>.99 and p[2]>level+1,"missing flat upper pool")
+                        cap=cap+1
+                    elseif p[9]==39 then
+                        assert(p[6]*dx+p[8]*dz>0,"folded overflow")
+                        sheets=sheets+1
+                    else
+                        assert(p[7]>.99 and p[2]<level+.02,"foam off waterline")
+                        wash=wash+1
+                    end
+                end
+                if p[9]==31 or p[9]==32 then
+                    if original then
+                        for _,j in ipairs({4,5,13,14}) do assert(p[j]==original[i][j],"splash moved with atlas") end
+                    end
+                    if p[9]==31 and p[4]<0 and p[5]<0 then impacts[#impacts+1]=p end
+                    if p[9]==32 then
+                        assert(p[15]==0,"jet spray is timed like a waterfall")
+                        assert(p[11]>0 and p[10]^2+p[12]^2<.04,"droplet beyond basin")
+                        if draw~=spring then
+                            local dx,dz=p[13]-cx,p[14]-cz
+                            assert(p[2]<level+.08 and dx*p[10]+dz*p[12]>0,"spray above the lip or flowing inward")
+                            assert((dx+p[10])^2+(dz+p[12])^2<limit^2,"spray beyond rim")
+                        end
+                        drops=drops+1
+                    end
+                end
+            end
+            if draw==spring then
+                assert(#impacts==1 and drops>=4,"missing spring splash")
+            else
+                assert(#ends==0 and #impacts==0 and drops>=24,"isolated jets or missing spray")
+                assert(cap==24*3 and sheets==24*6*6 and wash==24*6,"incomplete fountain")
+            end
+            for _,p in ipairs(impacts) do
+                local found=false
+                for _,tip in ipairs(ends) do
+                    if (tip[1]-p[13])^2+(tip[3]-p[14])^2<.05^2 and math.abs(tip[2]-p[2])<.06 then found=true end
+                end
+                assert(found,"impact separated from its jet")
+            end
+            original=m.vertices
+        end
+    end
+    local swimmer=mesh.new(sheet)
+    water.ripple(swimmer,3,0,5,.322,.498,.56,12)
+    for _,p in ipairs(swimmer.vertices) do assert(p[9]==18,"swimmer emits fountain spray") end
+
+    local runs={{x=-12,right=-8,z=0},{x=8,right=12,z=0},{x=0,right=1,z=14}}
+    local cam={.63,.777,80,0,originY=.554}
+    assert(not water.visible(runs,cam,{0,0},800,1200),"dry gap rendered a mirror")
+    assert(water.visible(runs,cam,{3,0},800,1200),"pond clipped at screen edge")
+    assert(water.visible(runs,cam,{0,4},800,1200),"southern shoreline missed")
+    cam[4]=1/42
+    assert(water.visible({{x=6.5,right=7.5,z=-12}},cam,{0,0},800,1200),"perspective clipped distant water")
+    -- Both a raised shelf at the bottom of the view and a low pool
+    -- below a high camera can be visible beyond the flat-water horizon.
+    local shelf={{x=0,right=1,z=9}}
+    local pool={{x=0,right=1,z=-11}}
+    for _,inverse in ipairs({0,1/42}) do
+        local eye={.63,.777,80,inverse,originY=.5,lift=0}
+        assert(not water.visible(shelf,eye,{0,0},800,640))
+        assert(water.visible(shelf,eye,{0,0},800,640,0,4),"raised water clipped")
+        eye.lift=4
+        assert(water.visible(pool,eye,{0,0},800,640,0,2),"water below stairs clipped")
+        assert(not water.visible(pool,eye,{0,30},800,640,0,2),"offscreen reflection drawn")
+    end
+
+    -- The reverse sweep meets a dry corner and a different shallow
+    -- edge. Check both distance channels, including diagonal steps.
+    local g={x0=0,z0=0,x1=4,z1=4,water={deep=true},climb=true,
+        chunks={bands={{minY=-.5,maxY=1},{minY=0,maxY=4}}}}
+    function g:at(x,z)
+        local wet=x~=4 or z~=4
+        return {water=wet,deep=wet and x>0,beh=x==0 and 0x13 or 0x16}
+    end
+    water.prepare(g)
+    assert(g.water.low==-.5 and g.water.high==4,"incomplete height range on a slope")
+    for z=0,4 do for x=0,4 do
+        local p=pixels[z*5+x]
+        local distance=math.min(5,math.abs(x-z)+1.414*(4-math.max(x,z)))
+        assert(math.abs(5*p[1]-distance)<1e-6 and math.abs(5*p[4]-math.min(x,distance))<1e-6)
+        assert(p[2]==(x==0 and 1 or 0) and p[3]==1-p[2])
+    end end
+    assert(#g.water.runs==5 and g.water.runs[5].right==4)
+end
+-- A replacement stream takes over all attributes before the next draw.
+do
+    local live=0
+    local function noop() end
+    local function stream(_,capacity)
+        live=live+1
+        return {getVertexCount=function() return capacity end,setVertices=noop,
+            release=function(self) assert(not self.released);self.released=true;live=live-1 end}
+    end
+    local graphics={newMesh=stream,drawInstanced=noop,getSupported=function() return {} end,getRendererInfo=noop}
+    local model={attachAttribute=noop,setTexture=noop,release=noop}
+    local parts={mesh={new=function() return {join=noop,upload=function() return model end} end,
+        bounds=function() return {-1,0,-1,1,1,1} end}}
+    local loadInstances=assert(loadfile("mods/papermon/instances.lua"))
+    setfenv(loadInstances,setmetatable({love={graphics=graphics}},{__index=_G}))
+    local instances=loadInstances({},function(name) return parts[name] end)
+    for _,n in ipairs({1,33,34}) do
+        local g={x0=0,z0=0}
+        for i=1,n do instances.place(g,noop,i,0,0,1,1,1) end
+        instances.upload(g)
+        assert(live==1,"replaced placement buffer retained")
+    end
+    instances.discard()
+    assert(live==0)
+
+    -- On old drivers each placement costs a draw plus three uniforms.
+    -- Preserve the shadow-only row and the original per-object parameters.
+    graphics.getSupported=function() return {instancing=false} end
+    local g={x0=-5,z0=-9,tileSize={1,1}}
+    for _,x in ipairs({-36,12,0,45}) do
+        instances.place(g,noop,x,1,0,2,3,1,4,5,.75)
+    end
+    instances.upload(g,true)
+    assert(live==0 and g.manual and g.filterInstances and g.draws[1].rows)
+    local positions,shader={},{}
+    function shader:send(name,p)
+        if name=="modelPosition" then
+            assert(p[2]==1 and p[3]==0 and p[4]==.75)
+            positions[#positions+1]=p[1]
+        elseif name=="modelScale" then assert(p[1]==2 and p[2]==3 and p[3]==1)
+        elseif name=="modelMaterial" then assert(p[1]==9 and p[2]==14) end
+    end
+    graphics.draw=function(item) assert(item==model) end
+    local cam={1,0,1,0,lift=0,originY=.5}
+    instances.prepare(g,{0,0},cam,10,10,{0,0},28,false)
+    instances.draw(g,shader)
+    assert(#positions==1 and positions[1]==0,"manual draws submitted offscreen rows")
+    instances.draw(g,shader,false,true)
+    assert(#positions==3 and positions[2]==0 and positions[3]==12,"manual shadow caster missing")
+    instances.prepare(g,{45,0},cam,10,10,{0,0},28,true)
+    instances.draw(g,shader)
+    assert(#positions==4 and positions[4]==45,"manual camera retained an obsolete prefix")
+    instances.prepare(g,{80,0},cam,10,10,{0,0},28,true)
+    instances.draw(g,shader)
+    assert(#positions==4,"an empty view replayed stale uniforms")
+    instances.releasePrivate(g)
+end
+
+-- A compacted stream must retain tall silhouettes and offscreen casters,
+-- but repeated draws within the same camera bucket must not resubmit it.
+do
+    local uploads,counts={},{}
+    local function noop() end
+    local graphics={drawInstanced=function(_,n) counts[#counts+1]=n end}
+    local loadInstances=assert(loadfile("mods/papermon/instances.lua"))
+    setfenv(loadInstances,setmetatable({love={graphics=graphics}},{__index=_G}))
+    local instances=loadInstances({},noop)
+    local retired=0
+    local function retire() retired=retired+1 end
+    local private={privateModels={{mesh={release=retire},stream={release=retire}}}}
+    instances.releasePrivate(private)
+    instances.releasePrivate(private)
+    assert(retired==2,"private placement resources leaked or released twice")
+    local batch={true,0,bounds={-.5,0,-.5,.5,4,.5},rows={},stream={}}
+    function batch.stream:setVertices(rows) uploads[#uploads+1]={unpack(rows)} end
+    for _,point in ipairs({{12,0},{0,0},{0,13},{0,-13},{30,0}}) do
+        batch.rows[#batch.rows+1]={point[1],0,point[2],1,1,1,1}
+    end
+    local function size() return 512 end
+    local g={draws={batch},filterInstances=true,texture={getWidth=size,getHeight=size}}
+    local cam={.63,.777,80,0,originY=.554,lift=0}
+    local function prepare(x) instances.prepare(g,{x,0},cam,10,10,{-.84,.48},28) end
+    prepare(0)
+    prepare(.9)
+    assert(#uploads==1 and #uploads[1]==4 and uploads[1][3]==batch.rows[1] and uploads[1][4]==batch.rows[4],
+        "lost shadow-only instances behind and beside camera")
+    local shader={send=noop}
+    instances.draw(g,shader)
+    instances.draw(g,shader,true)
+    instances.draw(g,shader,false,true)
+    assert(counts[1]==2 and counts[2]==2 and counts[3]==4,"incorrect instance pass ranges")
+    prepare(34)
+    assert(#uploads==2 and #uploads[2]==1 and uploads[2][1]==batch.rows[5],"stale instance selection")
+    instances.prepare(g,{0,0},cam,10,10,{-.84,.48},28,true)
+    assert(#uploads[3]==2 and uploads[3][1]==batch.rows[2] and uploads[3][2]==batch.rows[3],
+        "single-pass culling lost a visible crown or retained an offscreen caster")
+    instances.prepare(g,{.5,0},cam,10,10,{-.84,.48},28,true)
+    assert(#uploads==3,"unchanged visible rows were uploaded again")
+    instances.prepare(g,{0,0},cam,10,10,{-.84,.48},28,true)
+    instances.prepare(g,{0,0},cam,10,10,{-.84,.48},28,false)
+    instances.prepare(g,{0,0},cam,10,10,{-.84,.48},28,true)
+    assert(#uploads==4 and #uploads[4]==4 and batch[2]==2,"matching field prefix was uploaded twice")
+    batch.opaque=true
+    instances.draw(g,shader,false,false,nil,true)
+    instances.draw(g,shader,false,false,nil,false)
+    assert(#counts==4 and counts[4]==2,"opaque instances skipped or drawn twice")
+    local drawn=0
+    graphics.draw=function() drawn=drawn+1 end
+    local propBatch={manual=true,texture=g.texture,unit=1,draws={{true,2,{{{1,0,1,1},{1,1,1},{0,0}},{{20,0,20,1},{1,1,1},{0,0}}}}}}
+    instances.draw(propBatch,shader,false,false,{minX=-2,maxX=4,minZ=-2,maxZ=4})
+    assert(drawn==1,"manual prop bounds culling")
+    batch.rows[6]={0,0,-29,1,1,1,1}
+    instances.prepare(g,{0,0},cam,10,10,{-.84,.48},58,false,28)
+    assert(#uploads[5]==5 and uploads[5][5]==batch.rows[6],"portrait pass lost a northern caster or packed a distant side row")
+    g.water={}
+    instances.prepare(g,{0,0},cam,10,10,{-.84,.48},28,false)
+    assert(batch[2]==3 and batch.visible[3]==batch.rows[4],"dropped an offscreen tree reflected at the far bank")
+    g.water=nil
+    local forest={rows={},bounds=batch.bounds,stream=batch.stream}
+    for i=1,33 do forest.rows[i]={i<=16 and 100 or i==33 and 0 or -100,0,0,1,1,1,1} end
+    g.draws={forest}
+    instances.prepare(g,{1,0},cam,10,10,{-.84,.48},28,true)
+    assert(forest[2]==1 and forest.visible[1]==forest.rows[33],"partial instance group lost")
+    instances.prepare(g,{100,0},cam,10,10,{-.84,.48},28,true)
+    assert(forest[2]==16 and forest.visible[16]==forest.rows[16],"cached groups changed instance order")
+
+    local edge={rows={{6.5,0,0,1,1,1,1},{0,0,12,1,1,1,1},{6.9,0,-6,1,1,1,1}},bounds=batch.bounds,stream=batch.stream}
+    g.draws={edge}
+    instances.prepare(g,{0,0},cam,10,10,{-.84,.48},28,true)
+    local view=g.instanceView
+    instances.prepare(g,{.49,.49},cam,10,10,{-.84,.48},28,true)
+    assert(g.instanceView==view and edge[2]==2 and edge.visible[1]==edge.rows[1],"lost edge of rounded camera bucket")
+    local groups=edge.groups
+    cam.lift=3
+    instances.prepare(g,{0,0},cam,10,10,{-.84,.48},28,true)
+    assert(edge.groups==groups and edge[2]==1 and edge.visible[1]==edge.rows[1],"camera lift used stale visibility")
+    cam.lift,cam[4]=0,.025
+    instances.prepare(g,{0,0},cam,10,10,{-.84,.48},28,true)
+    assert(edge.groups~=groups and edge.visible[edge[2]]==edge.rows[3],"lens change reused orthographic bounds")
+    -- Shrinking a prefix changes only the draw count. A new row in the
+    -- middle must replace the GPU contents and invalidate the old tail.
+    local line={rows={},bounds=batch.bounds,stream=batch.stream}
+    for i=1,4 do line.rows[i]={(i-1)*4,0,0,1,1,1,1} end
+    cam[4]=0
+    g.draws={line}
+    local before=#uploads
+    local function step(x,n,writes)
+        instances.prepare(g,{x,0},cam,10,10,{-.84,.48},28,true)
+        assert(line[2]==n and #uploads==before+writes,"incorrect visible prefix upload")
+    end
+    step(4,3,1)
+    step(0,2,1)
+    step(-20,0,1)
+    step(4,3,1)
+    step(12,2,2)
+    assert(#line.visible==2 and line.visible[1]==line.rows[3] and line.visible[2]==line.rows[4])
+    step(8,3,3)
+    assert(line.visible[1]==line.rows[2] and line.visible[3]==line.rows[4])
+    local sends=0
+    instances.draw(g,{send=function() sends=sends+1 end},false,false,nil,true)
+    assert(sends==0,"empty material pass changed shader state")
+
+    -- A failed write must never make the next attempt look like a cache hit.
+    local write=line.stream.setVertices
+    line.stream.setVertices=function() error("rejected instance upload") end
+    assert(not pcall(step,0,2,4))
+    line.stream.setVertices=write
+    step(0,2,4)
+    local current=g.instanceView
+    instances.prepare(g,{0,0},cam,10,10,{1,0},60,true)
+    assert(current==g.instanceView,"lighting change invalidated camera-only selection")
+    instances.prepare(g,{0,0},cam,10,10,{0,1},12,false)
+    assert(line.sunCount==3)
+    instances.prepare(g,{0,0},cam,10,10,{0,1},30,false)
+    assert(line.sunCount==4,"shadow extent change omitted an offscreen caster")
+end
+local visible,visibleMesh
+-- A relative view shifts a door into the patch of the previous map. The
+-- host still culls its animation against the door's own map.
+do
+    local function noop() end
+    local function create()
+        return {setFilter=noop,send=noop,getWidth=function() return 768 end,release=noop}
+    end
+    local graphics={newCanvas=create,newShader=create,getCanvasFormats=function() return {} end,
+        getRendererInfo=function() return "OpenGL" end,getSupported=function() return {} end,
+        setCanvas=noop,clear=noop,setColor=noop}
+    local anim,drawn,corner={x=3,y=7,size="1x1"}
+    local doors={getActiveAnim=function(id) return id=="Y" and anim end,
+        draw=function(x,y,w,h) drawn={x,y,w,h} end}
+    local env=setmetatable({love={graphics=graphics},require=function(name)
+        return name=="src.core.game3.doors" and doors or {} end},{__index=_G})
+    local mesh={new=function() return {quad=function(_,a) corner=a end,upload=function() return "door" end} end}
+    local parts={mesh=mesh,targets={fit=create},camera={compact=function() return false end}}
+    local renderer=setfenv(assert(loadfile("mods/papermon/renderer.lua")),env)(
+        {read=function(_,name) return name end},function(name) return parts[name] or {} end)
+    local function upvalue(f,name)
+        for i=1,math.huge do
+            local key,value=debug.getupvalue(f,i)
+            if not key then return end
+            if key==name then return value,i end
+        end
+    end
+    local entrance=assert(upvalue(renderer.render,"entrance"))
+    local _,slot=upvalue(entrance,"grid")
+    local key=function(x,z) return z*8192+x end
+    debug.setupvalue(entrance,slot,{key=key,building={[key(8,4)]={}}})
+    assert(entrance("Y",5,-3)=="door" and corner[1]==8,"door left its shifted building")
+    assert(drawn and drawn[1]-anim.x*16==0 and drawn[2]-(anim.y-1)*16==0,"door animation culled under a relative view")
+end
+
+local World={world={}}
+local Tiles={_pairs={field={image=true}}}
+local Grid={}
+local Mesh=assert(loadfile("mods/papermon/mesh.lua"))()
+local texture={getDimensions=function() return 512,512 end}
+local function noop() end
+function Grid.key(x,z) return z*8192+x end
+do
+    -- Cerulean's blue roof replaces the left two bases.
+    local rows={{22,21,20,21,20,21,20,21},{30,29,28,29,28,29,28,29},{0x2a3,0x2a4,0x2a5,0x2a6,20,21,20,21}}
+    local g={contact=noop,key=Grid.key,building={},texture=texture,swatch=function() return 0,0 end}
+    for _,row in ipairs(rows) do
+        for i,id in ipairs(row) do row[i]={pair="field",mid=id,coll=7} end
+    end
+    function g.at(_,x,z) return rows[z+1] and rows[z+1][x+1] end
+    local flora=assert(loadfile("mods/papermon/fieldflora.lua"))()
+    local trees={}
+    local deps={mesh=Mesh,fieldflora=flora,art={ground=noop},water={},instances={},
+        masonry={wall=function(c) return c.wall end},}
+    function deps.instances.place(_,build,x,_,z,sx,sy,sz)
+        local key=Grid.key(math.floor(x+.5),math.floor(z+.5))
+        assert(not trees[key],"duplicate pine")
+        trees[key]=z
+        if g.roof then
+            local m=Mesh.new(texture)
+            build(m)
+            assert(z>1 and sz>0 and sz<=sx)
+            local far=0
+            for _,v in ipairs(m.vertices) do
+                if not g.bankHeight or v[2]*sy<=g.bankHeight then far=math.max(far,z+v[3]*sz) end
+            end
+            assert(far<g.roof and far>g.roof-.05,"pine intersects obstacle or leaves excess space")
+        end
+    end
+    local canopy=assert(loadfile("mods/papermon/canopy.lua"))({},function(name) return deps[name] end)
+    g.building[Grid.key(0,2)]={rear=3.8}
+    for z=0,2 do for x=0,7 do canopy.draw(nil,g,x,z,g:at(x,z)) end end
+    for x=1,7,2 do
+        assert(trees[Grid.key(x,0)]==.41)
+        local base=assert(trees[Grid.key(x,2)],"missing second-row pine")
+        assert(base==2.41,"unobstructed covered pine moved off its row")
+    end
+    -- A deeper roof reaches the right panel on Route 16.
+    trees={}
+    g.roof=2+1/16
+    g.building[Grid.key(1,2)]={rear=g.roof}
+    canopy.draw(nil,g,0,1,g:at(0,1))
+    assert(next(trees))
+    -- A visible left root can share its right half with a roof corner
+    -- (Route 16 and Three Island). Also check the row before a roof.
+    for _,row in ipairs({2,3}) do
+        trees,g.roof={},row+1/16
+        g.building={[Grid.key(1,row)]={rear=g.roof}}
+        canopy.draw(nil,g,0,2,{mid=36,pair="field"})
+        assert(next(trees))
+    end
+    -- Beside the narrow half of a gatehouse, a pine clears the shoulder
+    -- of the wide half and stays on its row (Route 2 and Viridian Forest).
+    for _,column in ipairs({0,1}) do
+        trees,g.roof={},9+1/16
+        local gate={rear=3+1/16,back={x=column==0 and 2 or -8,z=3,w=8,d=6}}
+        g.building={[Grid.key(column,9)]=gate}
+        canopy.draw(nil,g,0,8,{mid=20,pair="field"})
+        local z=select(2,next(trees))
+        assert(z and z>8 and z<9,"pine moved behind the narrow half of a gatehouse")
+    end
+    -- In line with that half, the back wall is still the limit.
+    trees,g.roof={},3+1/16
+    g.building={[Grid.key(0,3)]={rear=g.roof,back={x=0,z=3,w=8,d=6}}}
+    canopy.draw(nil,g,0,2,{mid=20,pair="field"})
+    assert(next(trees))
+    trees,g.building,g.roof={},{},2
+    g:at(0,2).wall=true
+    canopy.draw(nil,g,0,1,g:at(0,1))
+    assert(next(trees))
+    -- Low banks let the upper boughs project over the ledge.
+    trees,g.bankHeight={},.375
+    local bank=g:at(0,2)
+    bank.wall,bank.bankEdges,bank.bankBase=nil,{},0
+    canopy.draw(nil,g,0,1,g:at(0,1))
+    assert(trees[Grid.key(1,2)]>1.5)
+end
+local maps={}
+function World.computeWorld(data,_,_,reachX,reachZ)
+    assert(data==maps and reachX>=0 and reachZ>=0)
+    return {}
+end
+local sheetWait,populateRows,stageGrid=0,0
+function Grid.new(def,x,z,rx,rz,checkpoint,compact,fringe,_,_,_,margin)
+    if not compact and (def.mapType or 1)<=3 then assert(margin==8,"planned rock from the patch alone") end
+    if def==maps.a or def==maps.b then assert(fringe,"lost connection reach during streaming") end
+    builds=builds+1
+    local g={def=def,layout=def.midLayout,revision=def.midLayout._revision,
+        cx=x,cz=z,rx=rx,rz=rz,x0=x-rx,z0=z-rz,outdoor=true,texture=texture,checkpoint=checkpoint,
+        world=World.world,connections={},offsets={},sources={field=Tiles._pairs.field},prepareContact=noop}
+    for _,n in ipairs(g.world) do
+        g.connections[n.def.midLayout]=n.def.midLayout._revision
+        g.offsets[n.def.midLayout]=Grid.key(n.ox,n.oy)
+    end
+    function g:paint(force)
+        assert(not self.released)
+        self.painted,self.forced=true,force
+    end
+    function g:release() assert(not self.released); self.released=true end
+    function g.relative(_,dx,dz) return {dx=dx,dz=dz} end
+    g.stage=stageGrid
+    if checkpoint then
+        for _=1,sheetWait do checkpoint(g,true) end
+        -- populate() checkpoints every row before Grid.new returns.
+        for _=1,populateRows do
+            clock=clock+.00025
+            checkpoint(g)
+        end
+    end
+    g.sampled=true
+    return g
+end
+local function geometry(m)
+    local x,z=m.ox,m.oz
+    m:floor(x,z,1,1,0)
+    m:tri({x,0,z},{x+1,0,z},{x,1,z},1,2,3,4,5,6,.83,0x3784a1,11)
+end
+local poolReady,retired=false,false
+local spareIndices
+local buildSteps=120
+local function draw(m,g)
+    m.resident=g.resident
+    assert(#m.indices==0,"recycled stale indices")
+    if spareIndices then
+        if m.isolated then
+            assert(m.indices~=spareIndices,"private room consumed the outdoor index buffer")
+        else
+            assert(m.indices==spareIndices,"lost index buffer")
+            spareIndices=nil -- a cancelled build may drop the array
+        end
+    end
+    geometry(m)
+    m:pin(5) -- only the triangle remains in use for ledge shadows
+    if visible then
+        for i,v in ipairs(visible) do
+            assert(v~=m.vertices[i+4] and v[1]==-999,"pending terrain overwrote visible shadow geometry")
+        end
+    end
+    for _=1,buildSteps do
+        clock=clock+.00025
+        if g.checkpoint then g.checkpoint(g) end
+    end
+end
+function Mesh:upload(previous,grid)
+    if grid then
+        assert(previous~=visibleMesh,"wrote through the visible terrain buffer")
+        if uploads>=2 then assert(previous,"lost spare terrain buffer") end
+    end
+    if grid then grid.checkpoint(grid,true) end
+    local ref=Mesh.new(texture,self.ox,self.oz)
+    geometry(ref)
+    assert(#self.indices==#ref.indices)
+    for i,index in ipairs(ref.indices) do assert(self.indices[i]==index,"stale mesh index") end
+    for i,v in ipairs(ref.vertices) do
+        if not self.isolated and (retired and i<=4 or poolReady) then
+            assert(self.vertices[i]==self.recycled[i],"lost vertex pool")
+        end
+        for j=1,16 do
+            assert(self.vertices[i][j]==v[j],"stale vertex attribute")
+            self.vertices[i][j]=-999 -- simulate later terrain deformation
+        end
+    end
+    if not self.isolated then
+        if not retired then assert(not self.recycled,"retained a resident vertex pool") end
+        if not self.resident then
+            spareIndices=self.indices
+            spareIndices[#spareIndices+1]=-999 -- the next patch is shorter
+        end
+        poolReady,retired=retired and not self.resident,not self.resident
+        visible={self.vertices[5],self.vertices[6],self.vertices[7]}
+    end
+    uploads=uploads+1
+    clock=clock+.0025
+    local mesh=previous or {setTexture=noop,release=function(self)
+        assert(not self.released,"mesh released twice")
+        self.released=true
+    end}
+    mesh.x,mesh.z=self.ox,self.oz
+    return mesh
+end
+local modules={grid=Grid,mesh=Mesh,terrain={draw=draw},instances={upload=noop},water={prepare=noop}}
+local host={["src.core.game3.tileset_native"]=Tiles,["src.core.game3.map"]=World}
+local source=assert(loadfile("mods/papermon/scenery.lua"))
+setfenv(source,setmetatable({love={timer={getTime=function() return clock end}},
+    require=function(name) return assert(host[name]) end},{__index=_G}))
+modules.gates=assert(loadfile("mods/papermon/gates.lua"))()
+modules.idle=assert(loadfile("mods/papermon/idle.lua"))()
+modules.camera=assert(loadfile("mods/papermon/camera.lua"))({},function(name) return assert(modules[name]) end)
+local Scenery=source({},function(name) return assert(modules[name]) end)
+local a,b={midLayout={_revision=1}},{midLayout={_revision=1}}
+maps.a,maps.b=a,b
+a.midLayout.width,a.midLayout.height=80,40
+b.midLayout.width,b.midLayout.height=80,40
+local function frame(def,x,z,immediate,limit)
+    local start=clock
+    local g,mesh,view=Scenery.acquire(def,x,z,14,9,false,maps)
+    visibleMesh=mesh
+    assert(g.painted and mesh.x==g.x0 and mesh.z==g.z0,"partial publication")
+    if immediate then
+        assert(g.def==def and g.cx==x and g.cz==z and not view,"stale field")
+    else
+        assert(clock-start<(limit or .004),"movement stalled at "..x..","..z)
+        if view then x,z=x+view.dx,z+view.dz end
+        assert(math.max(math.abs(x-g.cx),math.abs(z-g.cz))<7.4,"camera escaped the visible patch")
+    end
+    return g
+end
+
+World.world={{def=b,ox=6,oy=0}}
+local first=frame(a,0,0,true)
+assert(Scenery.canReuse(a) and not Scenery.canReuse(b),"idle cache crossed maps")
+for i=1,16 do frame(a,i/4,0) end
+assert(not Scenery.canReuse(a),"idle cache stalled streaming")
+for i=15,0,-1 do assert(frame(a,i/4,0)==first,"published a cancelled patch") end
+assert(builds==2 and uploads==1)
+-- Cross just before the old patch runs out of coverage. Restarting a
+-- sampled build here forces a large catch-up on the next few frames.
+for i=1,23 do frame(a,i/4,0) end
+World.world={{def=a,ox=-6,oy=0}}
+local crossing=clock
+assert(frame(b,0,0)==first and clock==crossing,"terrain work collided with the map load")
+for i=1,80 do frame(b,i/4,0) end
+assert(frame(b,20,0).def==b,"never switched to the new route")
+for i=1,160 do frame(b,20-i/8,-i/8) end
+for _=1,40 do frame(b,0,-20) end
+local settled=builds
+for _=1,40 do frame(b,0,-20) end
+assert(builds==settled,"stationary camera kept rebuilding")
+
+-- A warp or changed layout still has to publish a complete field immediately.
+local old=frame(b,60,30,true)
+frame(b,63,30)
+b.midLayout._revision=2
+assert(not Scenery.canReuse(b),"idle cache obscured map edit")
+assert(frame(b,63,30,true).revision==2 and old.released)
+Tiles._pairs.field={image=true}
+assert(frame(b,63,30,true).sources.field==Tiles._pairs.field)
+-- The host may name a source by symbol while the grid uses its ROM ID.
+-- Eviction alone is safe for painted patches; a new binding is not.
+do
+    local g=frame(b,63,30,true)
+    local pair="building__rom_082d4ecc"
+    g.sources[pair]={image=true}
+    g.hostPairs={[pair]="building__office"}
+    Tiles._pairs.building__office=g.sources[pair]
+    assert(Scenery.canReuse(b))
+    Tiles._pairs.building__office=nil
+    g.sources[pair].image=nil
+    assert(Scenery.canReuse(b),"eviction needlessly retired a painted patch")
+    Tiles._pairs.building__office={image=true}
+    assert(not Scenery.canReuse(b),"missed replacement under a symbolic tileset name")
+    assert(frame(b,63,30,true)~=g and g.released)
+    Tiles._pairs.building__office=nil
+end
+
+-- A mode change between staging and commit clears the pending atlas and
+-- mask. The committed patch must repaint them instead of reusing them.
+do
+    local staged
+    function stageGrid(g)
+        g:paint()
+        staged=g
+        g.checkpoint(g,true)
+        g.checkpoint(g,true)
+    end
+    local start=frame(b,0,-120,true)
+    local reset,committed
+    for i=1,40 do
+        local x=i/4
+        local g=frame(b,x,-120)
+        if g==staged then
+            assert(reset,"patch committed before the mode change")
+            assert(g.forced,"committed a pending patch painted before a mode change")
+            committed=true
+            break
+        elseif staged and not reset then
+            Scenery.acquire(b,x,-120,14,9,true,maps)
+            reset=true
+        end
+    end
+    assert(committed and start.released,"pending patch never committed")
+    stageGrid=nil
+end
+
+-- A dense patch can take 100 ms. Spread that over a fast approach,
+-- including a second streamed patch. Allow one 0.25 ms checkpoint
+-- beyond the six millisecond cap.
+do
+    buildSteps=400
+    local start=frame(b,0,20,true)
+    local previous=uploads
+    for i=1,52 do frame(b,i/4,20,false,.0063) end
+    assert(start.released and uploads>=previous+2,"dense field never caught up")
+    buildSteps=120
+end
+
+-- A connected sheet can take several movement frames to arrive. Leave
+-- enough time for a denser neighbour even after those empty slices.
+do
+    local function approach(z,previous,steps,wait)
+        sheetWait,buildSteps=0,previous
+        local start=frame(b,0,z,true)
+        sheetWait,buildSteps=wait,steps
+        for i=1,60 do frame(b,i/8,z,false,.0063) end
+        assert(start.released,"denser neighbour never published")
+    end
+    approach(-50,280,520,8)
+    approach(-80,200,440,0)
+    sheetWait,buildSteps=0,120
+end
+
+-- A portrait phone can spend 320 ms building a dense field, plus several
+-- frames waiting for connected sheets. Keep walking beyond the first swap,
+-- then reverse and turn while another patch is in progress.
+do
+    Scenery.mobile=true
+    buildSteps,sheetWait=1280,12
+    local x,z=14.5,17.75
+    local g
+    g,visibleMesh=Scenery.acquire(b,x,z,17,36.5,false,maps)
+    local function walk(dx,dz,tiles,ticks,limit,midBuild)
+        ticks=ticks or 8
+        local first=g
+        for _=1,tiles*ticks do
+            x,z=x+dx/ticks,z+dz/ticks
+            local start=clock
+            g,visibleMesh=Scenery.acquire(b,x,z,17,36.5,false,maps)
+            assert(clock-start<(limit or .0083),"mobile movement stalled at "..x..","..z)
+            assert(g.painted and visibleMesh.x==g.x0 and visibleMesh.z==g.z0,"partial mobile patch")
+            -- The actor and shadow guard must still fit at the furthest
+            -- point, with a border for geometry that reads adjoining tiles.
+            local bounds=modules.camera.actorBounds(g,x,z,17,36.5)
+            assert(math.abs(x-g.cx)+bounds.maxX-x+1<g.rx and math.abs(z-g.cz)+bounds.maxZ-z+1<g.rz,
+                "mobile camera lost its terrain margin")
+        end
+        if midBuild then
+            assert(first==g and not Scenery.canReuse(b),"expected a pending patch at the turn")
+        else
+            assert(first.released and (g.cx-first.cx)*dx+(g.cz-first.cz)*dz>0,"mobile field failed to advance")
+        end
+    end
+    walk(1,0,40)
+    walk(-1,0,36)
+    -- Turn six tiles into the approach. Distance from the old centre
+    -- stays constant for several tiles even though the camera is moving.
+    walk(0,1,20)
+    -- Accelerate during a delayed build, then traverse warm patches.
+    sheetWait,buildSteps=0,1480
+    walk(1,0,40,4,.0163)
+    -- Replay a sheet delay and the two-tick draws seen at low refresh.
+    sheetWait,buildSteps=10,1280
+    walk(1,0,40,4,.0163)
+    sheetWait=0
+    walk(1,0,40,2,.0223)
+    -- Turn before the first warm bike patch has finished. The next
+    -- patch must catch up even if the old centre is now off the route.
+    x,z,buildSteps=14.5,17.75,1480
+    g,visibleMesh=Scenery.acquire(b,x,z,17,36.5,false,maps)
+    walk(1,0,6,4,.0163,true)
+    walk(0,-1,25,4,.0163)
+    -- Warm fields should spend less time in each draw. Keep enough lead
+    -- for a much denser replacement even after an inexpensive patch.
+    x,z,buildSteps=0,100,360
+    g,visibleMesh=Scenery.acquire(b,x,z,17,36.5,false,maps)
+    walk(1,0,12,8,.0033)
+    walk(1,0,9,4,.0063)
+    buildSteps=1480
+    walk(1,0,14,4,.0163)
+    -- Turn before the expensive replacement is ready, including a phone
+    -- that only draws every other bike tick.
+    for _,ticks in ipairs({4,2}) do
+        x,z,buildSteps=0,100*ticks,240
+        g,visibleMesh=Scenery.acquire(b,x,z,17,36.5,false,maps)
+        buildSteps=1480
+        local limit=ticks==2 and .0223 or .0163
+        walk(1,0,6,ticks,limit,true)
+        walk(0,1,30,ticks,limit)
+    end
+    -- No late catch-up or oversized early slices on a steady ride.
+    x,z,buildSteps=0,1000,800
+    g,visibleMesh=Scenery.acquire(b,x,z,17,36.5,false,maps)
+    walk(1,0,14,4,.0103)
+    -- A turn on the last upload checkpoint should publish the usable
+    -- mesh instead of throwing it away and restarting the same work.
+    x,z,buildSteps=0,1200,4
+    g,visibleMesh=Scenery.acquire(b,x,z,17,36.5,false,maps)
+    walk(1,0,5,2,.0223,true)
+    local old,count=g,builds
+    g,visibleMesh=Scenery.acquire(b,x,z+.5,17,36.5,false,maps)
+    assert(old.released and g~=old and builds==count,"discarded a completed upload on a turn")
+    Scenery.mobile=false
+    sheetWait,buildSteps=0,120
+end
+
+-- Revisit a shop with the same atlas handle after a full animation
+-- cycle. Neither slot may borrow the other's streams or cached frame.
+do
+    Scenery.mobile=true
+    World.world={}
+    local shop={mapType=8,midLayout={width=12,height=10,_revision=1}}
+    local house={mapType=8,midLayout={width=8,height=8,_revision=1}}
+    Grid.coastal=noop
+    function Grid.smallRoom(l) return l==shop.midLayout or l==house.midLayout end
+    function modules.instances.upload(g,isolated) g.isolated=isolated end
+    function modules.instances.releasePrivate(g) g.freed=true end
+    function modules.terrain.draw(m,g)
+        m.isolated=g.def==shop or g.def==house
+        draw(m,g)
+    end
+    local city=frame(a,10,10,true)
+    local original=visibleMesh
+    local room=frame(shop,5,5,true)
+    local count=builds
+    assert(room.isolated and Scenery.canReuse(shop) and not Scenery.canReuse(a))
+    for _=1,3 do
+        assert(frame(a,10,10)==city and visibleMesh==original and city.forced)
+        assert(not Scenery.canReuse(shop) and Scenery.canReuse(a))
+        assert(frame(shop,5,5)==room and room.forced)
+        assert(frame(shop,5,5)==room and not room.forced)
+    end
+    assert(builds==count and not city.released)
+    local second=frame(house,3,3,true)
+    assert(room.freed and room.released and second.isolated,"retained more than one indoor slot")
+    a.midLayout._revision=2
+    assert(frame(a,10,10,true)~=city and city.released,"used stale city after an indoor visit")
+    Scenery.mobile=false
+    modules.terrain.draw=draw
+    modules.instances.upload=noop
+end
+
+-- A compact city walk must not rebuild terrain, even at the far gates.
+do
+    Scenery.compact=true
+    World.world={}
+    local city={mapType=1,midLayout={width=48,height=40,_revision=1}}
+    local function visit(def,x,z)
+        local g,mesh=Scenery.acquire(def,x,z,14.96,11.22)
+        visibleMesh=mesh
+        return g
+    end
+    local town=visit(city,1,19)
+    local count=builds
+    assert(town.resident and town.cx==24 and town.cz==20)
+    for i=0,48*8 do assert(visit(city,i/8,19)==town) end
+    assert(visit(city,24,0)==town and visit(city,24,40)==town and builds==count)
+    city.midLayout._revision=2
+    assert(visit(city,24,20)~=town and town.released,"resident town ignored a tile edit")
+    local route={mapType=3,midLayout={width=24,height=40,_revision=1}}
+    local village={mapType=1,midLayout={width=24,height=20,_revision=1}}
+    local north={mapType=3,midLayout={width=24,height=80,_revision=1}}
+    local west={mapType=3,midLayout={width=48,height=24,_revision=1}}
+    local function junction()
+        World.world={{def=route,ox=12,oy=40},{def=village,ox=12,oy=80},
+            {def=north,ox=12,oy=-80},{def=west,ox=-48,oy=10}}
+    end
+    junction()
+    local district=visit(city,24,32)
+    count=builds
+    assert((2*(district.cx-district.x0)+1)*(2*(district.cz-district.z0)+1)<=19500,"district exceeded cell budget")
+    World.world={{def=city,ox=-12,oy=80}}
+    for i=0,37*8 do assert(visit(north,9,80-i/8)==district,"rebuilt on northern approach") end
+    junction()
+    assert(visit(city,21,0)==district)
+    World.world={{def=city,ox=48,oy=-10}}
+    for i=0,32*8 do assert(visit(west,48-i/8,8)==district,"rebuilt on western approach") end
+    junction()
+    assert(visit(city,0,18)==district and builds==count)
+    World.world={{def=city,ox=-12,oy=-40},{def=village,ox=0,oy=40}}
+    for i=0,319 do assert(visit(route,12,i/8)==district) end
+    World.world={{def=city,ox=-12,oy=-80},{def=route,ox=0,oy=-40}}
+    local same,_,view=Scenery.acquire(village,12,19,14.96,11.22)
+    assert(same==district and view.dx==12 and view.dz==80 and builds==count)
+    local shop={mapType=8,midLayout={width=12,height=10,_revision=1}}
+    Grid.coastal=noop
+    local isolated
+    function modules.instances.upload(_,private) isolated=private end
+    function modules.terrain.draw(m,g)
+        m.isolated=g.def==shop
+        draw(m,g)
+    end
+    World.world={}
+    local shopGrid=visit(shop,5,5)
+    assert(isolated and Scenery.canReuse(shop))
+    local sun=dofile("mods/papermon/sunmap.lua")
+    local releases=0
+    local shadows={maps={},last={grid=district}}
+    local function release(maps)
+        assert(maps==shadows.maps)
+        releases=releases+1
+    end
+    sun.prune(shadows,Scenery.retains,release)
+    assert(releases==0 and shadows.last.grid==district,"indoor visit discarded outdoor shadows")
+    junction()
+    assert(visit(city,24,20)==district and not district.released)
+    World.world={}
+    assert(visit(shop,6,5)==shopGrid and builds==count+1)
+    modules.instances.releasePrivate=noop
+    local flat=Scenery.acquire(shop,6,5,14.96,11.22,false,nil,1)
+    assert(flat.officeDepth==1 and shopGrid.released,"2D reused angled furniture")
+    assert(Scenery.acquire(shop,6,5,14.96,11.22,false,nil,1)==flat)
+    shopGrid=visit(shop,6,5)
+    assert(not shopGrid.officeDepth and flat.released,"angled view reused 2D furniture")
+    local upload,failedRoom=modules.instances.upload
+    function modules.instances.upload(g)
+        failedRoom=g
+        error("private stream allocation failed")
+    end
+    local cleaned
+    function modules.instances.releasePrivate(g) cleaned=g end
+    shop.midLayout._revision=2
+    assert(not pcall(visit,shop,6,5))
+    assert(failedRoom.released and cleaned==failedRoom and not shopGrid.released and not district.released)
+    modules.instances.upload=upload
+    local generate=modules.terrain.draw
+    function modules.terrain.draw(_,g)
+        failedRoom=g
+        error("terrain build failed")
+    end
+    assert(not pcall(visit,shop,6,5))
+    assert(failedRoom~=cleaned and failedRoom.released and not shopGrid.released)
+    modules.terrain.draw=generate
+    shop.midLayout._revision=1
+    junction()
+    route.midLayout._revision=2
+    assert(visit(city,24,20)~=district and district.released)
+    sun.prune(shadows,Scenery.retains,release)
+    sun.prune(shadows,Scenery.retains,release)
+    assert(releases==1 and not shadows.last and not shadows.maps,"retained retired district shadows")
+    assert(Scenery.retains(shopGrid),"discarded the cached room")
+    -- Walking from a streamed route into a small town on compact builds a
+    -- padded patch over several frames. Its first row checkpoint must not
+    -- expose the padded reach, which cancels and restarts it every frame.
+    do
+        local route={mapType=3,midLayout={width=24,height=100,_revision=1}}
+        local town={mapType=1,midLayout={width=24,height=20,_revision=1}}
+        local function visit(def,x,z)
+            local started=clock
+            local g,mesh=Scenery.acquire(def,x,z,14.96,11.22)
+            visibleMesh=mesh
+            return g,clock-started
+        end
+        World.world={{def=town,ox=0,oy=100}}
+        assert(not visit(route,12,90).resident)
+        for i=1,9*8 do visit(route,12,90+i/8) end
+        populateRows=40
+        local count,slowest,g=builds,0
+        World.world={{def=route,ox=0,oy=-100}}
+        for i=0,12*8 do
+            local spent
+            g,spent=visit(town,12,i/8)
+            slowest=math.max(slowest,spent)
+            if g.def==town then break end
+        end
+        assert(g.def==town and g.resident,"padded town never committed")
+        assert(builds==count+1,"padded patch restarted "..builds-count-1 .." times")
+        assert(slowest<.008,"padded patch built synchronously at the coverage limit")
+        populateRows=0
+    end
+    World.world={}
+    local large={mapType=1,midLayout={width=96,height=80,_revision=1}}
+    assert(not visit(large,9,20).resident,"oversized city bypassed streaming")
+    Scenery.compact=false
+    local last=visit(city,9,20)
+    assert(not last.resident,"desktop terrain policy changed")
+    local private
+    function modules.instances.releasePrivate(g) private=g end
+    Scenery.disposeField(function(...)
+        for _,mesh in pairs({...}) do mesh:release() end
+    end)
+    assert(last.released and visibleMesh.released and shopGrid.released and private==shopGrid,"stale field or room on shutdown")
+end
+
+
+-- A small real grid needs a second sheet just outside the active layout.
+-- Emulate the host dropping a request when its warm rectangle moves.
+local native={pending={}}
+local Stream={poll=noop}
+local requested
+function Stream.new(_,_,_,_,publish)
+    requested={pending={},publish=publish,decoded=noop}
+    function requested:prefetch(key) self.pending[key]={spec=true} end
+    function requested:cancel() self.cancelled=true end
+    return requested
+end
+Tiles._stream=native
+function native.publish(key,sheet) Tiles._pairs[key]=sheet end
+function Tiles.get(key) return assert(Tiles._pairs[key],"blocking decode of "..key) end
+Tiles.slotFor=noop
+host["src.core.game3.asset_stream"]=Stream
+host["src.core.game3.scripting.interaction_scripts"]={behaviors={}}
+local realGrid=assert(loadfile("mods/papermon/grid.lua"))
+local graphics={newCanvas=function() return {setFilter=noop,release=noop} end}
+setfenv(realGrid,setmetatable({love={graphics=graphics},require=function(name) return assert(host[name]) end},{__index=_G}))
+local lakeSource=assert(loadfile("mods/papermon/lakes.lua"))
+setfenv(lakeSource,getfenv(realGrid))
+local lakes=lakeSource()
+local Field=realGrid({},function(name) return name=="lakes" and lakes or {scan=noop,spans=function() return {} end} end)
+-- Warm only a confirmed destination. A connection, reset or redirected
+-- warp can retire that request before any of its layers have been drawn.
+do
+    local mart,hall={pair="shop"},{midLayout={pair="hall"}}
+    Field.prefetch("mart",nil)
+    Field.prefetch("home",{pair="field"})
+    Tiles._stream={}
+    Field.prefetch("mart",mart)
+    Tiles._stream=native
+    native.pending.shop={}
+    Field.prefetch("mart",mart)
+    native.pending.shop=nil
+    Stream.workerFailed=true
+    Field.prefetch("mart",mart)
+    Stream.workerFailed=nil
+    assert(not requested,"submitted a duplicate or unavailable job")
+    Field.prefetch("mart",mart)
+    local first=requested
+    assert(first.pending.shop)
+    Field.prefetch("hall",hall)
+    assert(first.cancelled and requested.pending.hall)
+    Field.arrived("elsewhere")
+    assert(requested.cancelled and not Tiles._pairs.hall)
+    Field.prefetch("hall",hall)
+    Field.arrived("hall")
+    assert(requested.cancelled and not Tiles._pairs.hall,"waited for an unfinished decode")
+    local function decoded()
+        Field.prefetch("mart",mart)
+        function requested:decoded(key) return key=="shop" end
+        function requested:get(key) self.publish(key,"ready") end
+    end
+    decoded()
+    native.pending.shop={}
+    Field.arrived("mart")
+    native.pending.shop=nil
+    assert(requested.cancelled and not Tiles._pairs.shop,"overwrote a native request")
+    decoded()
+    local old=Tiles._stream
+    Tiles._stream={pending={}}
+    Field.arrived("mart")
+    Tiles._stream=old
+    assert(requested.cancelled and not Tiles._pairs.shop,"published after host reset")
+    decoded()
+    Field.arrived("mart")
+    assert(requested.cancelled and Tiles._pairs.shop=="ready","lost decoded sheet at entry")
+    Tiles._pairs.shop=nil
+    decoded()
+    Field.disposeField(noop)
+    assert(requested.cancelled and not Tiles._pairs.shop,"pending warp survived shutdown")
+    requested=nil
+end
+-- The first unraised atlas primes both contact variants before its clear.
+-- Subsequent elevated patches can use the same variants without replaying
+-- the warmup or leaving a partial write mask set for their atlas.
+do
+    local target,writes,primed=nil,"rgba",0
+    function graphics.setCanvas(canvas) target=canvas end
+    function graphics.setColorMask(r,g,b,a)
+        writes=(r and "r" or "")..(g and "g" or "")..(b and "b" or "")..(a and "a" or "")
+    end
+    graphics.setBlendMode=noop
+    local sequence={}
+    function graphics.draw()
+        if target=="atlas" then
+            primed=primed+1
+            assert(primed<=2,"repeated contact warmup")
+        end
+        sequence[#sequence+1]=writes
+    end
+    function graphics.clear()
+        assert(writes=="rgba","contact channel mask leaked")
+        if target=="atlas" then sequence[#sequence+1]="clear" end
+    end
+    local function paint(upper)
+        local g=setmetatable({mask="mask",texture="atlas",batches={},contactBatch=true,upperBatch=upper},Field)
+        g:paint()
+    end
+    paint()
+    assert(table.concat(sequence," ")=="rgba r gb clear","missing or visible contact warmup")
+    sequence={}
+    paint()
+    paint(true)
+    assert(table.concat(sequence," ")=="rgba clear r gb clear","unexpected contact channels")
+end
+local function layout(pair)
+    return {width=1,height=1,pair=pair,midAt=function() return 1 end,collAt=noop,elevAt=noop}
+end
+-- A rooftop inherits the lower street's host binding as well as its sheet.
+do
+    local symbols="src.import.gba.frlg_tileset_symbols"
+    host[symbols]={[24]="CityStreet"}
+    local grid=realGrid({},function() return {scan=noop,trim=noop,spans=function() return {} end} end)
+    local current,world=World.current,World.world
+    World.current,World.world="FR_CELADON_CITY_DEPARTMENT_STORE_ROOF",{}
+    local city={midLayout=layout("general__city_street")}
+    Tiles._pairs.general__city_street={image=true}
+    local roof=grid.new({midLayout=layout("field")},0,0,1,1,nil,false,nil,false,{FR_CELADON_CITY=city})
+    local pair=grid.canonical(city.midLayout.pair)
+    assert(pair~=city.midLayout.pair and roof.hostPairs[pair]==city.midLayout.pair)
+    assert(roof.sources[pair]==Tiles._pairs.general__city_street)
+    roof:release()
+    World.current,World.world=current,world
+    host[symbols],Tiles._pairs.general__city_street=nil,nil
+end
+-- Ridges can stand on a path beyond the patch. Sample that far without
+-- letting the extra cells into the atlas, and survey a closed cave whole.
+do
+    local spans,drawn={},nil
+    local grid=realGrid({},function() return {scan=noop,plan=noop,coastal=noop,spans=function() return spans end} end)
+    local world,slotFor,quad,newBatch,at=World.world,Tiles.slotFor,Tiles.quad,graphics.newSpriteBatch,World.worldMidAt
+    World.world={}
+    Tiles.slotFor=function() return 0 end
+    Tiles.quad=noop
+    World.worldMidAt=function(x,z,def)
+        local l=def.midLayout
+        return 1,l.pair,x<0 or z<0 or x>=l.width or z>=l.height
+    end
+    graphics.newSpriteBatch=function()
+        return {add=function(_,_,x,z) drawn[#drawn+1]={x/16,z/16} end,release=noop}
+    end
+    local function survey(mapType,w,h,x,z,rx,rz,margin)
+        drawn={}
+        local l=layout("field")
+        l.width,l.height=w,h
+        return grid.new({mapType=mapType,midLayout=l},x,z,rx,rz,nil,false,nil,false,nil,nil,margin)
+    end
+    local function check(g,x0,x1,z0,z1)
+        local s=g.survey or g
+        assert(s.x0==x0 and s.x1==x1 and s.z0==z0 and s.z1==z1,"wrong survey")
+        assert(g:at(x0,z0) and g:at(x1,z1) and not g:at(x0-1,z0) and not g:at(x1+1,z1),"unsampled survey")
+        local stamps=0
+        for _,p in ipairs(drawn) do
+            assert(p[1]>=0 and p[2]>=0 and p[2]<=g.z1-g.z0,"survey entered the atlas")
+            -- Material swatches follow the patch in the same rows.
+            if p[1]<=g.x1-g.x0 then stamps=stamps+1 end
+        end
+        return stamps
+    end
+    local route=survey(3,40,40,20,20,6,5,8)
+    assert(route.x0==14 and route.x1==26 and check(route,6,34,7,33)==13*11,"wrong route patch")
+    -- A sheet seen only in the margin helps to settle the levels. Afterwards
+    -- a reload of it must not count as a change to the patch.
+    route.sources.far,route.sources.near={},{}
+    route:at(8,20).pair,route:at(14,20).pair="far","near"
+    route:crop()
+    assert(not route.survey and route:at(14,15) and route:at(26,25),"cropped the drawn cells")
+    assert(not (route:at(13,20) or route:at(27,20) or route:at(20,14) or route:at(20,26)),"kept the margin")
+    assert(route.sources.near and route.sources[route.primary] and not route.sources.far,"kept a sheet that is not drawn")
+    local plain=survey(3,40,40,20,20,6,5)
+    assert(not plain.survey and check(plain,14,26,15,25)==13*11,"widened a patch without a margin")
+    for _,centre in ipairs({{3,4},{30,20}}) do
+        local cave=survey(4,40,30,centre[1],centre[2],6,5)
+        check(cave,math.min(-1,cave.x0),math.max(40,cave.x1),math.min(-1,cave.z0),math.max(30,cave.z1))
+    end
+    -- Two columns too long for the patch, yet smaller as a whole room.
+    local hall=survey(8,49,40,8,30,24,22)
+    assert(hall.whole and hall.x0<0 and hall.x1>48 and hall.z0<0 and hall.z1>39,"streamed a room smaller than its patch")
+    assert(not survey(8,80,40,8,20,24,22).whole,"built an oversized room at once")
+    -- Keep both ends of a span that reaches into the patch.
+    spans={{x=24,z=18,w=14,h=6}}
+    local bridge=survey(3,60,40,20,20,6,5,8)
+    assert(bridge.x0==14 and bridge.x1==37 and bridge.z0==15 and bridge.z1==25,"cut a span at the patch edge")
+    spans={{x=27,z=18,w=14,h=6}}
+    assert(survey(3,60,40,20,20,6,5,8).x1==26,"grew towards a span out of range")
+    World.world,Tiles.slotFor,Tiles.quad,graphics.newSpriteBatch,World.worldMidAt=world,slotFor,quad,newBatch,at
+end
+-- A matching two-cell border can extend a solid coast, but a break
+-- in the pattern, an opening or real water must stop the run.
+do
+    local behaviors=host["src.core.game3.scripting.interaction_scripts"].behaviors
+    behaviors.sea,behaviors.wood={[90]=0x15},{}
+    local sea,wood=layout("sea"),layout("wood")
+    sea.width,sea.height,sea.borderMids=6,8,{90,90,90,90}
+    wood.width,wood.height,wood.borderMids=4,2,{10,11,12,13}
+    wood.borderWidth,wood.borderHeight=2,2
+    local opening=false
+    function sea:midAt(x,z)
+        if x<0 or x>=6 or z==0 then return 90 end
+        if z==6 and x==2 then return 42 end
+        return z==1 and 30 or 10+x%2
+    end
+    function sea:collAt(_,z) return opening and z==2 and 0 or 7 end
+    local g={def={midLayout=sea}}
+    local entries={{def={midLayout=wood},ox=-4,oy=3},{def={midLayout=wood},ox=6,oy=3}}
+    local _,fill=lakes.plan(g,entries)
+    assert(fill(-1,2,90)==11 and fill(6,2,90)==10 and fill(-4,1,90)==30)
+    assert(fill(-5,2,90)==90 and fill(-1,0,90)==90 and fill(6,7,90)==90)
+    assert(fill(-1,5,90)==11 and fill(-1,6,90)==90)
+    opening=true
+    _,fill=lakes.plan(g,entries)
+    assert(fill(-1,2,90)==90 and fill(-1,1,90)==90)
+    wood.borderMids[2]=15
+    _,fill=lakes.plan(g,entries)
+    assert(not fill,"partial border match projected inland")
+    behaviors.sea,behaviors.wood=nil,nil
+end
+-- A narrow island shelf must close around dry edges without blocking
+-- ports, and must give the same answer from either connected map.
+do
+    local behaviors=host["src.core.game3.scripting.interaction_scripts"].behaviors
+    behaviors.lava,behaviors.port={[0x276]=0x15},{[0x276]=0x15}
+    local land,sea=layout("lava"),layout("port")
+    land.width,land.height,land.borderMids=24,24,{0x71}
+    sea.width,sea.height,sea.borderMids=24,24,{0x276}
+    function land:midAt(x,z) return x==0 and z==11 and 0x276 or 0x71 end
+    function sea:midAt() return 0x276 end
+    local function plan(a,b,offset)
+        return select(3,lakes.plan({def={midLayout=a}},{{def={midLayout=b},ox=0,oy=offset}}))
+    end
+    local above,below=plan(land,sea,24),plan(sea,land,-24)
+    assert(above(-1,10)==land and above(-1,11)==sea and above(-1,10)==land,
+        "neighbouring dry and wet cells may share a curve but not a shoreline decision")
+    assert(above(-1,11)==sea and above(-1,12)==land and above(-20,12)==sea)
+    for z=0,23 do
+        local water=false
+        for x=-1,-30,-1 do
+            local l,u,v,pair=above(x,z)
+            local other,i,j,hostPair=below(x,z-24)
+            assert(l==other and u==i and v==j and pair==hostPair,"shore moved at a connection")
+            assert(not water or l==sea,"detached shelf")
+            water=l==sea
+        end
+    end
+    behaviors.lava,behaviors.port=nil,nil
+end
+local home,nextMap={midLayout=layout("field")},{midLayout=layout("road")}
+World.world={{def=nextMap,ox=1,oy=0}}
+
+local function build()
+    return coroutine.create(function()
+        return Field.new(home,0,0,1,0,function(g,wait)
+            if wait then coroutine.yield(g) end
+            return true
+        end)
+    end)
+end
+local function resume(co)
+    local ok,g=coroutine.resume(co)
+    assert(ok,g)
+    return g
+end
+-- Cancel a terrain upload after allocation but before the buffer swap.
+do
+    local function noop() end
+    local live,fail=0,false
+    function graphics.newMesh(_,n)
+        live=live+1
+        return {getVertexCount=function() return n end,setTexture=noop,setVertexMap=noop,setDrawRange=noop,
+            setVertices=function() if fail then error("rejected vertices") end end,
+            release=function(self) assert(not self.released);self.released=true;live=live-1 end}
+    end
+    local chunk=assert(loadfile("mods/papermon/mesh.lua"))
+    setfenv(chunk,setmetatable({love={graphics=graphics}},{__index=_G}))
+    local m=chunk().new(texture)
+    m:floor(0,0,1,1,0)
+    local old=m:upload()
+    m:floor(1,0,1,1,0)
+    fail=true
+    assert(not pcall(m.upload,m,old,nil,true) and not old.released and live==1)
+    fail=false
+    local g=resume(build())
+    g.checkpoint=function() coroutine.yield() end
+    local upload=coroutine.create(function() m:upload(old,g) end)
+    resume(upload)
+    assert(live==2 and coroutine.status(upload)=="suspended")
+    g:release()
+    assert(live==1 and not old.released)
+    local stream=m:upload(old,nil,true)
+    assert(old.released and live==1)
+    m:floor(2,0,1,1,0)
+    assert(m:upload(stream,nil,true)==stream,"extra actor reallocated the stream")
+    stream:release()
+    assert(live==0)
+end
+-- A failed overlay allocation must retire the base batch and its canvas.
+do
+    local retired=0
+    local function release() retired=retired+1 end
+    local canvas,slot=graphics.newCanvas,Tiles.slotFor
+    graphics.newCanvas=function() return {setFilter=noop,release=release} end
+    graphics.newSpriteBatch=function(image)
+        assert(image~="overlay","simulated allocation failure")
+        return {release=release}
+    end
+    Tiles.slotFor=function() return 1 end
+    Tiles._pairs.field.overImage="overlay"
+    assert(not pcall(Field.new,home,0,0,1,0) and retired==2)
+    Tiles._pairs.field.overImage=nil
+    graphics.newCanvas,Tiles.slotFor=canvas,slot
+end
+local abandoned=resume(build())
+abandoned:release()
+assert(requested.cancelled,"cancelled patch left a decoder job behind")
+requested=nil
+native.pending.road={spec=true}
+local co=build()
+resume(co)
+assert(not requested,"duplicated an in-flight host load")
+native.pending.road=nil
+local pending=resume(co)
+assert(requested and not pending.sampled,"published unfinished terrain")
+local sheet={image=true}
+requested.publish("road",sheet)
+local ready=resume(co)
+assert(ready.sampled and ready.sources.road==sheet and not ready.loading)
+World.world={}
+assert(ready:source(1,0)==nextMap.midLayout,"sampled patch changed origins")
+assert(ready:relative(1,0):source(0,0)==nextMap.midLayout,"incorrect translated source")
+ready:release()
+-- Only distant decorative corners may skip atlas and surface work. Real
+-- cells beyond the usual world reach must still contribute geometry.
+function nextMap.midLayout:midAt() return 2 end
+local fringe={{def=nextMap,id="road",ox=52,oy=0}}
+local border=Field.new(home,26,0,26,0,nil,true,fringe,true)
+assert(not border:at(24,0).distant and border:at(25,0).distant and not border:at(28,0).distant)
+assert(not border:at(52,0).distant and border:mid(52,0)==2,"missing fringe map")
+border:release()
+
+-- A padded last column overlaps a real connection. The real cell wins,
+-- including its metadata, while border art repeats in local coordinates.
+do
+    local l,r=home.midLayout,nextMap.midLayout
+    l.width,l.height,l.trueWidth,l.trueHeight=4,4,3,3
+    r.width,r.height,r.trueWidth,r.trueHeight=2,2,1,1
+    function r:midAt(x,z) return 20+x%2+2*(z%2) end
+    function r:collAt(x,z) return x==0 and z==0 and 7 or 255 end
+    function r:elevAt() return 4 end
+    World.current="town"
+    World.world={{id="road",def=nextMap,ox=3,oy=1}}
+    local g=Field.new(home,2,1,3,2)
+    local c=g:at(3,1)
+    assert(not c.void and c.mid==20 and c.pair=="road" and c.coll==7 and c.elev==4)
+    assert(g:at(2,3).void and g:at(4,1).void and g:mid(4,1)==21)
+    assert(g:at(3,0).void and g:mid(3,0)==22,"border tie or negative phase")
+    World.current="road"
+    World.world={{id="town",def=home,ox=-3,oy=-1}}
+    local reverse=Field.new(nextMap,-1,0,3,2)
+    -- An event sign at the first road tile stands in the same place while
+    -- the old town mesh still supplies the field.
+    local import=assert(loadfile("tools/papermon_modules.lua"))({canopy={},vessels={}})
+    local props=import("props")
+    local sheet={width=16,height=16}
+    local function sign(grid)
+        local batch=props.batch(texture,grid.dx,grid.dz,grid)
+        assert(props.place(batch,104,sheet,.5,0,.55,0,0,{}))
+        return batch.draws[1][3][1]
+    end
+    local localDraw,patchDraw=sign(reverse),sign(g:relative(3,1))
+    assert(patchDraw[2][2]==localDraw[2][2] and patchDraw[1][1]==3.5 and patchDraw[1][3]==1.55)
+    for z=-1,3 do for x=-1,5 do
+        local a,b=g:at(x,z),reverse:at(x-3,z-1)
+        assert(a.mid==b.mid and a.pair==b.pair and a.void==b.void,"fill changed on crossing")
+    end end
+    reverse:release()
+    g:release()
+    local strata=assert(loadfile("mods/papermon/strata.lua"))({},function() return noop end)
+    function l:midAt(x,z) return x<3 and z<3 and 0x334 or 0x68 end
+    assert(strata.border(l,0x68)==0x351)
+    l._revision=1
+    function l:midAt() return 0x68 end
+    assert(strata.border(l,0x68)==0x68,"stale perimeter after edit")
+end
+-- Two paths can enter the same destination at a different spacing.
+-- Ignore enclosed entrances and preserve real connections before filling.
+do
+    local function area(name,from,to,y)
+        local l=layout("field")
+        l.width,l.height=20,12
+        function l:collAt(x,z) return z==y and 0x71 or 7 end
+        local def={mapType=3,midLayout=l,warps={}}
+        for _,x in ipairs({from,from+1,to,to+1}) do
+            def.warps[#def.warps+1]={x=x,y=y,destMap=name,destWarp=#def.warps+1}
+        end
+        return def
+    end
+    local a,b=area("b",2,12,8),area("a",4,10,3)
+    local maps={a=a,b=b}
+    local entries={}
+    modules.gates.extend(entries,maps,"a",a)
+    assert(#entries==2)
+    World.world={{id="road",def=nextMap,ox=7,oy=12}}
+    local g=Field.new(a,8,10,9,4,nil,false,entries)
+    for _,x in ipairs({2,3,12,13}) do
+        assert(g:source(x,11)==a.midLayout)
+        local l,u,v=g:source(x,12)
+        assert(l==b.midLayout and u==(x<10 and x+2 or x-2) and v==3,"wrong exit offset")
+    end
+    assert(g:source(7,12)==nextMap.midLayout)
+    g:release()
+    b.warps[1].destMap="elsewhere"
+    function a.midLayout:midAt(x,z) return z==11 and 9 or 1 end
+    entries={}
+    modules.gates.extend(entries,maps,"a",a)
+    assert(#entries==0,"projected through a closed edge")
+    World.world={}
+end
+-- Two different roof materials meet directly on a map edge. Even if
+-- only one corner enters the patch, both doors and the landing fit.
+do
+    local function area(first,mid,exit)
+        local l=layout("field")
+        l.width,l.height=12,9
+        function l:midAt(x,z)
+            if x<2 or x>8 or z<first or z>first+2 then return 1 end
+            local body=z==6 and 11 or mid
+            return x==2 and body-1 or x==8 and body+1 or body
+        end
+        function l:collAt(x,z) return z==5 and x>=4 and x<=6 and 0 or 7 end
+        return {mapType=3,midLayout=l,warps={{x=5,y=5,destMap="hall",destWarp=exit}}}
+    end
+    local a,b=area(6,31,1),area(0,51,2)
+    local exits={{y=1,destMap="a",destWarp=1},{y=6,destMap="b",destWarp=1}}
+    local maps={a=a,b=b,hall={mapType=8,warps=exits}}
+    local entries={}
+    modules.gates.extend(entries,maps,"a",a)
+    local n=assert(entries[1])
+    assert(n.front.z==9 and n.front.d==6 and n.back.z==6 and n.back.d==3 and n.back.path==3)
+    local g=Field.new(a,1,5,1,1,nil,false,entries)
+    assert(g.rx==1 and g.rz==1 and g.x1==8 and g.z1==15 and g.gatehouses[g.key(2,9)]==n)
+    assert(g:source(5,8)==a.midLayout and g:source(5,9)==b.midLayout)
+    g:release()
+    local reverse={}
+    modules.gates.extend(reverse,maps,"b",b)
+    local fromSouth=Field.new(b,5,6,1,1,nil,false,reverse)
+    assert(fromSouth.z0==-5 and fromSouth:source(5,-5)==a.midLayout,"missing path above rear sill")
+    fromSouth:release()
+    local far=Field.new(a,1,2,1,1,nil,false,entries)
+    assert(not far.gatehouses and far.z1==3)
+    far:release()
+    entries={}
+    exits[1].y=6
+    modules.gates.extend(entries,maps,"a",a)
+    assert(#entries==0,"joined doors on the same side of a room")
+    exits[1].y=1
+    local original=a.midLayout.midAt
+    function a.midLayout:midAt(x,z)
+        if x==8 and z==7 then return 0 end
+        return original(self,x,z)
+    end
+    modules.gates.extend(entries,maps,"a",a)
+    assert(#entries==0,"incomplete roof extended through a warp")
+end
+print("Verified paced terrain buffers, route crossings, sheet loading, cancellation, vertex reuse and layout changes")
+
+-- Exercise the actor packer without a GPU. At portrait scale a character
+-- sixteen cells north is still on screen, even during a route crossing.
+do
+    local drawn={}
+    local grid={outdoor=true,key=Grid.key,surface=function() return 0 end}
+    function grid:at(x,z)
+        if math.abs(x)<=20 and math.abs(z)<=22 then return {} end
+    end
+    local function newCanvas(_,h) return {setFilter=noop,getHeight=function() return h end} end
+    local graphics=setmetatable({newCanvas=newCanvas},{__index=function() return noop end})
+    local function mesh() return {indices={},quad=noop,upload=noop} end
+    local dependencies={mesh={new=mesh},water={},props={batch=noop,upload=noop}}
+    local function actor(x,y,id) return {cellX=x,cellY=y,graphicsId=id} end
+    local objects={walkPhase=noop,fadeAlpha=noop}
+    function objects.forDraw() return {actor(0,-16,1),actor(0,-23,2)} end
+    local sprites={getDraw=function(id) drawn[id]=true end}
+    local neighbor={forDraw=function() return {actor(3,4,3),actor(30,4,4)} end}
+    local services={objects=objects,ow_sprites=sprites,ghosts=neighbor,player={isVisible=noop},
+        map={world={{id="north",ox=-3,oy=-20}}},Follower={actor=noop},
+        field_effects={surfBlobWorldPos=noop,flyActive=noop,drawFront=noop,collectActors=noop}}
+    local loadActors=assert(loadfile("mods/papermon/actors.lua"))
+    setfenv(loadActors,setmetatable({love={graphics=graphics},
+        require=function(name) return services[name:match("[^.]+$")] or {} end},{__index=_G}))
+    local actors=loadActors({},function(name) return dependencies[name] end)
+    local camera=assert(loadfile("mods/papermon/camera.lua"))({},function() return dofile("mods/papermon/mesh.lua") end)
+    local portrait={cam={x=-120,y=-160},vw=240,vh=320}
+    actors.update(portrait,grid,camera.actorBounds(grid,0,0,15,20))
+    assert(drawn[1] and drawn[3],"distant local or connected NPC missing from visible terrain")
+    assert(not drawn[2] and not drawn[4],"off-patch poses consumed atlas space")
+
+    -- The patch swap exposes rows that a normal camera cannot see yet.
+    -- Neither a local nor a rebased neighbour should force a sheet load.
+    local normal={cam={x=-120,y=-80},vw=240,vh=160}
+    drawn={}
+    actors.update(normal,grid,camera.actorBounds(grid,0,0,15,10))
+    assert(not next(drawn),"loaded a distant actor on a terrain swap")
+    actors.update(normal,grid,camera.actorBounds(grid,0,-2,15,10))
+    assert(drawn[1] and drawn[3],"poses missing when the camera approaches")
+    assert(not camera.actorBounds({outdoor=true,climb=true},0,0,15,10))
+    assert(not camera.actorBounds({outdoor=true,overlook=true},0,0,15,10))
+    local original=objects.forDraw
+    local raised=actor(0,16,5)
+    raised.raiseY=-24
+    function objects.forDraw() return {raised,actor(0,-16,108),actor(0,16,151)} end
+    drawn={}
+    actors.update(normal,grid,camera.actorBounds(grid,0,0,15,10))
+    assert(drawn[5] and drawn[108] and drawn[151],"culled a scripted pose or ship by its anchor")
+    objects.forDraw=original
+
+    -- Brick's Game3 predates the separate mount and Fly helpers.
+    local fx=services.field_effects
+    fx.surfBlobWorldPos,fx.flyActive=nil,nil
+    fx._anims={}
+    local legacy=loadActors({},function(name) return dependencies[name] end)
+    local ctx={cam={x=0,y=0},vw=240,vh=160}
+    legacy.update(ctx,grid)
+    local player=services.player
+    player.px,player.py,player.surfing,player.facing=32,48,true,"right"
+    function fx.surfBlobY2() return 1 end
+    function fx.loadSheet() return {quads={[4]="surf"}} end
+    local mount
+    function graphics.draw(_,quad,_,_,_,flip) mount=quad=="surf" and flip==-1 end
+    legacy.update(ctx,grid)
+    assert(mount,"legacy Surf pose missing or facing the wrong way")
+    player.surfing=false
+    fx._anims={{kind="fly_in"}}
+    local flyX
+    function fx.drawFront(x) flyX=x end
+    legacy.update(ctx,grid)
+    assert(flyX==player.px-112-1,"legacy Fly pose not packed with player")
+    grid.compact=true
+    services.warp_arrow={_state={visible=false}}
+    fx._anims,flyX,drawn={},nil,{}
+    legacy.update(ctx,grid,{minX=-10,maxX=10,minZ=-10,maxZ=10})
+    assert(not flyX and not next(drawn),"empty front plane or distant poses packed")
+    services.warp_arrow._state.visible=true
+    legacy.update(ctx,grid)
+    assert(flyX,"warp arrow omitted from compact atlas")
+
+    services.warp_arrow._state.visible=false
+    services.map.world={}
+    local npc=actor(1,1,1)
+    local sheet={image={},width=16,height=32,quads={[0]={},[1]={}}}
+    local frame,mirror,paints,builds=0,false,0,0
+    function objects.forDraw() return {npc} end
+    function sprites.getDraw() return sheet end
+    function sprites.pose() return frame,mirror end
+    function graphics.draw() paints=paints+1 end
+    function dependencies.mesh.new()
+        return {vertices={},indices={},upload=noop,contactShadow=noop,actorQuad=function() builds=builds+1 end}
+    end
+    function dependencies.props.batch() return {draws={}} end
+    local cached=loadActors({},function(name) return dependencies[name] end)
+    cached.update(ctx,grid)
+    cached.update(ctx,grid)
+    assert(paints==1 and builds==1,"stationary pose rebuilt")
+    npc.cellX=2
+    cached.update(ctx,grid)
+    assert(paints==1 and builds==2,"motion did not reuse sprite pixels")
+    frame=1
+    cached.update(ctx,grid)
+    mirror=true
+    cached.update(ctx,grid)
+    frame,mirror=0,false
+    cached.update(ctx,grid)
+    assert(paints==3 and builds==5,"animation or mirrored atlas entry lost")
+    sheet.image={}
+    cached.update(ctx,grid)
+    cached.update(ctx,grid,nil,true)
+    assert(paints==5 and builds==7,"palette or display reset reused stale actor data")
+    local view=setmetatable({dx=12,dz=40},{__index=grid})
+    local uploaded
+    function dependencies.mesh.new()
+        return {vertices={},indices={},contactShadow=noop,actorQuad=function(self,x,y,z)
+            builds=builds+1
+            self.vertices[1]={x,y,z}
+        end,upload=function(self) if self.vertices[1] then uploaded=self.vertices[1] end end}
+    end
+    cached.update(ctx,view)
+    local x,z=uploaded[1],uploaded[3]
+    cached.update(ctx,view)
+    assert(paints==5 and builds==8 and uploaded[1]==x and uploaded[3]==z,"connected pose drifted or repainted")
+    cached.update(ctx,grid)
+    assert(uploaded[1]+12==x and uploaded[3]+40==z,"pose retained the previous map origin")
+    local calls=0
+    function fx.collectActors() calls=calls+1 end
+    cached.update(ctx,grid)
+    assert(calls==0,"collected redundant flat grass covers")
+    grid.springs=true
+    cached.update(ctx,grid)
+    assert(calls==1,"skipped NPC hot springs")
+    grid.springs=false
+    fx._anims={{kind="emote"}}
+    cached.update(ctx,grid)
+    assert(calls==2,"skipped active field effect")
+
+    -- A mirrored step shares the source frame's transparent foot rows.
+    -- Changing frames must update both the cast and the packed floor UV.
+    local scans,drop,foot,rows,plane,depth=0
+    sheet.imageData={getPixel=function(_,col,row)
+        scans=scans+1
+        return 0,0,0,col==3 and (row==29 or row==63) and 1 or 0
+    end}
+    sheet.quads[0].getViewport=function() return 0,0,16,32 end
+    sheet.quads[1].getViewport=function() return 0,32,16,32 end
+    dependencies.mesh.indoorDepth=Mesh.indoorDepth
+    dependencies.mesh.indoorRise=Mesh.indoorRise
+    function dependencies.mesh.new()
+        return {vertices={},indices={},upload=noop,
+            actorQuad=function(_,_,_,z,_,_,_,_,_,_,_,gap,support) drop,plane,depth=gap,support,z end,
+            contactShadow=function(_,_,_,z,_,_,_,pose) foot,rows=z,pose.h end}
+    end
+    fx._anims={}
+    grid.outdoor=false
+    cached.update(ctx,grid,nil,true)
+    assert(drop==2 and rows==30 and math.abs(foot-(1.78-2/16/Mesh.indoorDepth))<1e-8,"detached indoor shadow")
+    local count=scans
+    mirror=true
+    cached.update(ctx,grid)
+    assert(scans==count and rows==30,"mirrored pose rescanned")
+    frame=1
+    cached.update(ctx,grid)
+    assert(drop==0 and rows==32 and foot==1.78,"stale feet on new pose")
+    -- A character approaching a fitted wall still moves one full tile.
+    local previousAt=grid.at
+    function grid:at(_,z) return {coll=z==0 and 7 or 0,object=z==1 and {key="hutch"} or nil} end
+    for _,py in ipairs({32,24,16}) do
+        npc.py=py
+        cached.update(ctx,grid,nil,true)
+        assert(depth==py/16+.78 and foot==depth and plane==0,"foot drift on the cabinet approach")
+    end
+    npc.py,grid.at=nil,previousAt
+    grid.outdoor,foot=true,nil
+    cached.update(ctx,grid,nil,true)
+    assert(not foot,"outdoor sun shadow doubled")
+
+    local deck=8/(16*Mesh.indoorRise)
+    function grid:surface() return deck end
+    cached.update(ctx,grid,nil,true)
+    assert(plane==deck,"stationary trainer reflection lost the walking plane")
+    function grid:surface() return 0 end
+    local ring
+    function dependencies.water.ripple(_,_,_,z) ring=z end
+    function grid:at() return {water=true,coll=0x29,beh=0x15} end
+    grid.outdoor,frame=false,0
+    cached.update(ctx,grid,nil,true)
+    local padding=2-.096*Mesh.indoorRise*16
+    assert(plane==0 and math.abs(drop-padding)<1e-8,"swimmer reflection includes submerged padding")
+    assert(math.abs(ring-(1.78-padding/16/Mesh.indoorDepth))<1e-8,"detached swimmer ripple")
+    frame=1
+    cached.update(ctx,grid,nil,true)
+    assert(drop==0 and ring==1.78,"submerged frame lifted above water")
+
+    -- Non-compact grids share the same actor caching, effect skip, and stream=true uploads.
+    local streamFlags,desktopPaints,desktopBuilds,desktopCalls={},0,0,0
+    function graphics.draw() desktopPaints=desktopPaints+1 end
+    function fx.collectActors() desktopCalls=desktopCalls+1 end
+    dependencies.idle=dofile("mods/papermon/idle.lua")
+    function dependencies.mesh.new(texture)
+        return {vertices={},indices={},texture=texture,contactShadow=function(self,_,x,z)
+                self.vertices[1]={x,0,z,0,0,0,1,0,30}
+            end,
+            actorQuad=function(self,x,y,z)
+                self.vertices[1]={x,y,z,0,0,0,0,1,4}
+                desktopBuilds=desktopBuilds+1
+            end,
+            upload=function(_,_,_,stream) streamFlags[#streamFlags+1]=stream and true or false; return {} end}
+    end
+    local desktop=loadActors({},function(name) return dependencies[name] end)
+    grid.at=previousAt
+    grid.compact,grid.springs,grid.outdoor=false,false,true
+    fx._anims={}
+    desktop.update(ctx,grid)
+    desktop.update(ctx,grid)
+    assert(desktopPaints==1 and desktopBuilds==1 and desktopCalls==0,"non-compact actor cache bypassed")
+    assert(#streamFlags>0 and streamFlags[1]==true,"non-compact actor upload omitted stream=true")
+    grid.outdoor=false
+    local first,second,third={},{},{}
+    local people,feet=desktop.update(ctx,grid,nil,true,first)
+    local sent=#streamFlags
+    local same,marks=desktop.update(ctx,grid,nil,false,second,first)
+    assert(second.matched and same==people and marks==feet and #streamFlags==sent,"stationary GPU streams replaced")
+    npc.cellX=npc.cellX+1
+    desktop.update(ctx,grid,nil,false,third,second)
+    assert(not third.matched and #streamFlags==sent+2,"moving NPC did not refresh both streams")
+end
+
+-- Props.prepare stages multiple prototypes sequentially on a patch, including cave props.
+do
+    local function fakeProps()
+        local source=assert(loadfile("mods/papermon/props.lua"))
+        local deps={mesh={new=function()
+            return {vertices={},indices={},kind=0,
+                box=noop,quad=noop,actorQuad=noop,
+                upload=function() return {setTexture=noop,release=noop} end}
+        end},camera={},parts={},vessels={ferry=noop,liner=noop}}
+        local stubLove={graphics={newImageData=function() return {getPixel=function() return 0,0,0,0 end} end,
+            newImage=function() return {setFilter=noop,setWrap=noop,getDimensions=function() return 16,16 end,release=noop} end,
+            newMesh=function() return {setTexture=noop,setVertexMap=noop,release=noop} end},
+            timer={getTime=function() return 0 end}}
+        setfenv(source,setmetatable({love=stubLove},{__index=_G}))
+        return source({},function(name) return deps[name] end)
+    end
+    local Props=fakeProps()
+    local g={cave=true,at=function() return {coll=0} end}
+    local world={{def={objects={{graphicsId=96,x=1,y=1},{graphicsId=97,x=2,y=1},{graphicsId=98,x=3,y=1}}},ox=0,oy=0}}
+    local sprites={_loaded={
+        [96]={width=16,height=16,image={}},
+        [97]={width=16,height=16,image={}},
+        [98]={width=16,height=16,image={}},
+    }}
+    for _=1,12 do Props.prepare(g,world,sprites) end
+    assert(g.propDone and g.propDone[96] and g.propDone[97] and g.propDone[98],
+        "Props.prepare did not advance sequentially through cave prototypes")
+    assert(not g.propWork,"Props.prepare left dangling work after staging all cave prototypes")
+    local m=Mesh.new({getDimensions=function() return 16,16 end})
+    m:floor(0,0,1,1,0,0,0,1,1,1,1,1,1,false)
+    assert(#m.vertices==4 and #m.indices==6,"Mesh:floor vertex/index count changed")
+    m:box({0,0,0},{1,1,1},0xffffff,1)
+    assert(#m.vertices>4 and #m.indices>6,"Mesh:box vertex/index count changed")
+end
+
+-- Instances.stage precomputes models and batchBounds reused by Instances.upload.
+do
+    local builds=0
+    local function fakeStream() return {setVertices=noop,release=noop} end
+    local gfx={newMesh=fakeStream,drawInstanced=noop,getSupported=function() return {} end,getRendererInfo=noop}
+    local stubLove={graphics=gfx,timer={getTime=function() return 0 end}}
+    local source=assert(loadfile("mods/papermon/instances.lua"))
+    setfenv(source,setmetatable({love=stubLove},{__index=_G}))
+    local deps={mesh={new=function()
+        return {vertices={{0,0,0}},indices={1},join=noop,upload=function() builds=builds+1; return {attachAttribute=noop,setTexture=noop,release=noop} end}
+    end,bounds=function() return {-.5,0,-.5,.5,1,.5} end},camera={}}
+    local Inst=source({},function(name) return deps[name] end)
+    local function build()
+        builds=builds+1
+        return {vertices={{0,0,0}},indices={1}}
+    end
+    local g={instances={[build]={{1,0,1,1,1,1,1},{3,0,2,1,1,1,1}}},instanceOrder={build},
+        checkpoint=function() end,at=function() return {coll=0} end,
+        texture={getDimensions=function() return 16,16 end}}
+    Inst.stage(g)
+    local builtAfterStage=builds
+    assert(builtAfterStage>0 and g.instances[build].batchBounds,"Instances.stage did not precompute model and batchBounds")
+    Inst.upload(g)
+    assert(builds==builtAfterStage,"Instances.upload rebuilt staged model")
+end

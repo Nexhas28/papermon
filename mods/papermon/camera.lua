@@ -1,0 +1,167 @@
+local _,module=...
+local Mesh=module("mesh")
+local Camera={}
+local flatView,orthoView=2,3
+local origin=.554
+local outdoorHeight,indoorHeight=9.35,9.6
+
+function Camera.compact(renderer,device)
+    return renderer=="OpenGL ES" and device and device:find("GE8300",1,true)~=nil
+end
+
+-- Only scale the field buffers. Keep camera coverage, the UI and the
+-- native overlay pass tied to the original viewport. A single slow frame
+-- (including a map switch) must not cost a quality step.
+local budgets={1024,832,704,608,528}
+function Camera.budget(state,now,moving,cap)
+    -- Start dense screens at roughly half a megapixel. Allow a faster
+    -- panel to earn back the higher settings after a stable interval.
+    local level=state.level or 3
+    if state.cap~=cap then
+        state.last,state.fastUntil,state.cap=nil,nil,cap
+        state.stable=0
+    end
+    if moving then state.walk=now end
+    local active=state.walk and now-state.walk<.08
+    local dt=state.last and now-state.last
+    state.last=active and now or nil
+    if not active or not dt or dt<=0 or dt>.08 then
+        state.time,state.frames,state.slow=0,0,false
+    else
+        state.time=state.time+math.min(dt,.04)
+        state.frames=state.frames+1
+        if state.time>=.24 then
+            local rate=state.frames/state.time
+            local target=cap and cap>0 and math.min(cap,60) or 60
+            -- A fast panel can switch to 60 Hz without a cap change.
+            -- Leave some margin while it has headroom, but accept steady 60.
+            if rate>70 and (not cap or cap==0 or cap>60) then state.fastUntil=now+2 end
+            local fast=state.fastUntil and now<state.fastUntil and math.abs(rate-60)>1
+            local minimum=fast and target==60 and 66 or target*.965
+            if rate<minimum then
+                if state.slow and level<#budgets then
+                    level=math.min(#budgets,level+(rate<target*.75 and 2 or 1))
+                    -- Measure headroom again at the new resolution.
+                    state.last,state.fastUntil=nil,nil
+                end
+                state.slow=true
+                state.stable=0
+            else
+                state.slow=false
+                -- Try a higher tier after sustained headroom. Even a
+                -- display locked to the target gets a periodic retry.
+                if level>3 or level>1 and rate>=90 then
+                    state.stable=(state.stable or 0)+state.time*(rate>=90 and 3 or 1)
+                    if state.stable>=45 then
+                        level=level-1
+                        state.stable=0
+                        state.last=nil
+                    end
+                else
+                    state.stable=0
+                end
+            end
+            state.level=level
+            state.time,state.frames=0,0
+        end
+    end
+    return budgets[level]
+end
+
+function Camera.fieldSize(w,h,renderer,compact,budget)
+    budget=budget or 1024
+    if compact or renderer~="OpenGL ES" or w*h<=budget*budget then return w,h end
+    local scale=budget/math.sqrt(w*h)
+    return math.floor(w*scale+.5),math.floor(h*scale+.5)
+end
+
+-- A taller view fits more tiles. Widen the sharp band in world units
+-- and reduce the blur step in screen units by the same ratio.
+function Camera.lensScale(height,indoors)
+    return math.min(1,(indoors and indoorHeight or outdoorHeight)/height)
+end
+-- The field lens spans 16.18 degrees vertically. Papermon
+-- renders directly to the visible viewport, without Tilt's overscan.
+local inverseFocal=2*math.tan(math.rad(16.18/2))
+local function centreY(level)
+    return level==orthoView and origin or .5
+end
+
+function Camera.officeDepth(primary,level)
+    if primary==Mesh.officePair then
+        if level==orthoView then return 14/16 end
+        if level==flatView then return 1 end
+    end
+end
+
+-- Follow the host camera in every room so walking and scripted pans
+-- use the same offsets as the outdoor field.
+function Camera.frame(ctx,layout,indoors)
+    local x=(ctx.cam.x+ctx.vw*.5)/16
+    local z=(ctx.cam.y+ctx.vh*.5)/16+.23
+    local aspect=ctx.width/ctx.height
+    local W,H=layout.trueWidth or layout.width,layout.trueHeight or layout.height
+    local compact=indoors and W<=19 and H<=13
+    local height=math.max(ctx.vh,ctx.vw/aspect)/16
+    -- Preserve the near-edge zoom allowance of small perspective rooms.
+    if compact and ctx.level==1 and W<=height*aspect then
+        height=math.max(height,(W+.5)/aspect+(H-1)*.5*Mesh.indoorRise*inverseFocal)
+    end
+    return x,z,height*aspect,height
+end
+
+function Camera.new(grid,level,scale,height,out)
+    local inverse=level==1 and inverseFocal/height or 0
+    local cam=out or {}
+    cam[1],cam[2],cam[3],cam[4]=Mesh.viewDepth(grid),Mesh.indoorRise,scale,inverse
+    cam.originY=centreY(level)
+    return cam
+end
+
+function Camera.depthReach(height)
+    return height*.9+6
+end
+
+-- A desktop terrain patch includes several screens of padding. Packing
+-- sprites all the way to its edge can force a synchronous load before
+-- the host has even started warming that area. Keep the compact camera's
+-- guard band for tall poses, shadows and reflections. Coordinates here
+-- are map-local, before a connected view rebases the terrain.
+function Camera.actorBounds(grid,x,z,width,height,out)
+    if not grid.compact and (not grid.outdoor or grid.overlook or grid.climb) then return end
+    local reachX,reachZ=width*.65+4,Camera.depthReach(height)
+    local b=out or {}
+    b.minX,b.maxX,b.minZ,b.maxZ=x-reachX,x+reachX,z-reachZ,z+reachZ
+    return b
+end
+
+-- Match light.glsl for the focus probes. Input X/Z
+-- and output pixels are relative to the camera's projection centre.
+function Camera.project(cam,dx,y,dz)
+    local s,c,scale,inverse=unpack(cam)
+    y=y-(cam.lift or 0)
+    local depth=dz*c+y*s
+    local unit=scale/math.max(.25,1-depth*inverse)
+    return dx*unit,(dz*s-y*c)*unit,depth,unit
+end
+
+function Camera.ground(cam,x,y)
+    local s,c,scale,inverse=unpack(cam)
+    local q=y/scale
+    local slope=s+q*c*inverse
+    if slope<=.05 then return end
+    local dz=q/slope
+    return x/scale*(1-dz*c*inverse),dz
+end
+
+-- A portrait field can see much farther north than either side. Keep
+-- both projected edges inside light.glsl's .496 cutoff, including the
+-- quarter-tile cache tolerance and half a snapped contact texel.
+function Camera.sunExtent(cam,width,height)
+    local pixels=height*cam[3]
+    local _,north=Camera.ground(cam,0,-pixels*cam.originY)
+    local _,south=Camera.ground(cam,0,pixels*(1-cam.originY))
+    local across=math.max(28,width*1.6)
+    return math.max(across,math.ceil((math.max(-north,south)+.5)/.49)),across
+end
+return Camera
