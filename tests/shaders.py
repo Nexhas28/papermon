@@ -8,6 +8,16 @@ import subprocess
 from tempfile import TemporaryDirectory
 
 
+def check_lighting_targets():
+    # On Adreno 840 discarded R16F shadows flicker and discarded RGBA16F
+    # air samples spread NaNs across the field in the lens pass.
+    source = Path("mods/papermon/renderer.lua").read_text()
+    setup = source.partition("local function beginLighting(target)")[2].partition("\nend")[0]
+    assert "G.setCanvas(target)" in setup and "if mobile then G.clear(0,0,0,1) end" in setup
+    for target in ("shadow", "volume"):
+        assert f"beginLighting({target})" in source and f"overwrite({target})" not in source
+
+
 def check_air_contact():
     # Opposite taps must pick equally distant texels, even when a pixel
     # in the quarter-size lighting pass falls between two depth samples.
@@ -220,6 +230,7 @@ def check_outlines(source):
         raise SystemExit(result.stdout or "Outline filter test crashed")
 
 
+check_lighting_targets()
 check_air_contact()
 check_outlines(Path("mods/papermon/lens.glsl").read_text())
 check_water_lighting(Path("mods/papermon/light.glsl").read_text())
@@ -264,7 +275,7 @@ def check(folder, shader, variant=""):
 
     # Linking alone accepts silent demotions to mediump between the world
     # varying and the shadow taps or wave phase. Check inferred ES types.
-    if variant and variant != "#define COMPACT\n":
+    if variant and variant not in ("#define COMPACT\n", "#define NO_SPRAY\n"):
         return
     # Identical scene and atmosphere inputs should stay still between frames.
     if shader.stem == "lens" and "'moment' ( uniform" in result.stdout:
@@ -281,11 +292,12 @@ def check(folder, shader, variant=""):
     }
     if shader.stem == "light" and variant == "#define COMPACT\n":
         coordinates["light"]["waterMark"] = ("at", "edge", "q", "foam")
-    if shader.stem == "light" and not variant:
+    if shader.stem == "light" and "COMPACT" not in variant:
         # A half-texel inset can round onto the next tile on large ES atlases.
         coordinates["light"].update(bounded=("p", "lo", "hi", "inset"),
                                     sharpPixel=("uv", "mapped", "p", "halfStep", "coverage", "q"),
-                                    effect=("coord",))
+                                    waveCell=("sampleAt", "edge", "span"),
+                                    reflectedUV=("p", "d", "lens"), pool=("p", "q", "uv"), effect=("coord", "p"))
         coordinates["light"].update(shade=("p", "uv"), surfaceShadow=("uv", "p", "spacing", "cell", "start", "at"))
         if "shade(worldPos," not in source:
             raise SystemExit("Pass the full-precision world position directly to shade")
@@ -293,7 +305,7 @@ def check(folder, shader, variant=""):
         body = result.stdout.partition("Function Definition: " + function + "(")[2].split("Function Definition:")[0]
         if function in ("bounded", "sharpPixel") and " global highp " not in body.partition("\n")[0]:
             raise SystemExit(f"{shader}: {function} must return highp coordinates")
-        if variant and function in ("fountainPool", "fountainWater") and "'continuousXZ'" in body:
+        if "COMPACT" in variant and function in ("fountainPool", "fountainWater") and "'continuousXZ'" in body:
             raise SystemExit("Compact fountain sampled light-map UVs as world coordinates")
         for name in names:
             if not any(f"'{name}' ( {storage} highp " in body for storage in ("in", "temp")):
@@ -305,6 +317,7 @@ with TemporaryDirectory() as folder:
     for path in sorted(Path("mods/papermon").glob("*.glsl")):
         check(run, path)
         if path.name == "light.glsl":
+            check(run, path, "#define NO_SPRAY\n")
             check(run, path, "#define SUN_PASS\n")
             check(run, path, "#define MIRROR_PASS\n")
             check(run, path, "#define COMPACT\n")

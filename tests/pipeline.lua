@@ -85,6 +85,45 @@ do
     assert(added >= 1, "expected perturbed vertical wall edge to stitch, added=" .. added)
 end
 
+-- A single spray triangle in a mixed field requires the full scene shader.
+do
+    for _,kind in ipairs({17,18,23,24,31,32,33,34,35,36,37,38,39,40}) do
+        local m,g=Mesh.new(tex),{}
+        m:quad({0,0,0},{1,0,0},{1,0,1},{0,0,1},0,0,1,1,1,nil,kind)
+        m:floor(1,0,1,1,0)
+        m:partition(g,8)
+        assert(g.hasSpray==(kind~=18 and (kind<34 or kind>37)), "spray classification "..kind)
+    end
+end
+
+-- Preserve every triangle and draw order around animated water. A cropped
+-- player reveal and the next material both expect the full shader.
+do
+    local m,g=Mesh.new(tex),{}
+    for i,kind in ipairs({5,23,5,32,5,5,5,39,5}) do
+        m:floor(i-1,0,1,1,0,nil,nil,nil,kind)
+    end
+    m:partition(g,4,false,true)
+    local cam={.75,.66,64,.02,originY=.5,lift=0}
+    Mesh.cull(g,4,0,cam,14,10)
+    local saved,shader,first,count,seen=love,"full",nil,nil,{}
+    local mesh={setDrawRange=function(_,start,n) first,count=start,n end}
+    _G.love={graphics={
+        getShader=function() return shader end,
+        setShader=function(s) shader=s end,
+        draw=function() seen[#seen+1]=shader..first.."+"..count end,
+    }}
+    Mesh.drawBounds(mesh,g,-1,10,-1,2,false,false,"plain")
+    assert(table.concat(seen,",")=="plain1+6,full7+18,plain25+18,full43+6,plain49+6","split terrain changed order")
+    assert(shader=="full" and first==1 and count==54,"terrain leaked its shader or draw range")
+    seen={}
+    Mesh.drawBounds(mesh,g,-1,10,-1,2,false,true,"plain")
+    assert(table.concat(seen,",")=="full1+54","cropped view lost flowing water")
+    Mesh.cull(g,35,0,cam,12,10)
+    assert(#g.chunks.view[false]==0,"spray ranges survived a camera change")
+    _G.love=saved
+end
+
 -- 2. Spatial chunk partitioning & frustum culling conservation.
 do
     local m = Mesh.new(tex)

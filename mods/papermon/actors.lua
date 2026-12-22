@@ -365,10 +365,14 @@ local function stationary(m,g,obj,gid,px,py,phase,opts,grid,tx,tz)
     end
 end
 local npcOpts={}
-local function people(m,g,list,ox,oy,grid,bounds)
+local function people(m,g,list,ox,oy,grid,bounds,motion)
     for _,obj in ipairs(list) do
         local px=(obj.px or obj.cellX*16)+ox
         local py=(obj.py or obj.cellY*16)+oy
+        if motion and obj.moving and not obj.foreign then
+            local dx,dy=Camera.substep(obj,motion.phase)
+            px,py=px+dx,py+dy
+        end
         -- The tilted camera can see past the flat viewport. Pack actors
         -- on the same terrain patch, including rebased neighbour cells.
         local tx,tz=math.floor(px/16+.5),math.floor(py/16+.5)
@@ -405,7 +409,7 @@ local function people(m,g,list,ox,oy,grid,bounds)
     end
 end
 
-local function avatar(ctx,m,g,grid)
+local function avatar(ctx,m,g,grid,motion)
     if not Player.isVisible() then return end
     -- This helper resolves the same live pose used by the engine's water
     -- reflections, including fishing, field moves, biking and running.
@@ -413,10 +417,12 @@ local function avatar(ctx,m,g,grid)
     local jump=Player.spriteYOffset or 0
     if jump==0 then jump=Player.jumpSpriteY() or 0 end
     local gid=Sprites.playerGraphicsId(ctx.game)
-    pose(m,g,gid,Player.px,Player.py,Player.facing,
+    local px,py=Player.px,Player.py
+    if motion then px,py=px+motion.x,py+motion.y end
+    pose(m,g,gid,px,py,Player.facing,
         Player.walkPhase(),Player.drawFlip(),opts,dx+(Player.spriteXOffset or 0),dy+jump,
-        Player.surfing and not Player.dismounting,grid:actorSurface(Player.px/16,Player.py/16),
-        seatAt(grid,Player.px/16,Player.py/16),Player.hideReflection)
+        Player.surfing and not Player.dismounting,grid:actorSurface(px/16,py/16),
+        seatAt(grid,px/16,py/16),Player.hideReflection)
     return gid
 end
 
@@ -476,7 +482,7 @@ local flyActive=Effects.flyActive or function()
     end
 end
 
-local function groundEffects(m,g,cx,cy,grid)
+local function groundEffects(m,g,cx,cy,grid,motion)
     if atlas==poses and not Player.surfing and not Player.surfHopping and not Player.dismounting
         and #Effects._anims==0 then return end
     local x,y=math.floor(cx)-192,math.floor(cy)-120
@@ -497,7 +503,10 @@ local function groundEffects(m,g,cx,cy,grid)
         local frame=Effects._surfBob and Surf.animCmdIndex(Effects._surfBob) or 0
         if u and drawSurf(u,v,Player.facing,frame) then
             local bob=Effects.surfBlobY2() or 0
-            local h=grid:surface(Player.px/16,Player.py/16)
+            local dx,dy=0,0
+            if motion then dx,dy=motion.x,motion.y end
+            bx,by=bx+dx,by+dy
+            local h=grid:surface((Player.px+dx)/16,(Player.py+dy)/16)
             billboard(m,(bx+16)/16,h-.19-bob*sy,(by+8-bob)/16+.75,u,v,32,32,actorKind(Player.hideReflection))
         end
     end
@@ -551,7 +560,7 @@ local function frontActive()
     return false
 end
 
-local function pack(ctx,grid,bounds,reset)
+local function pack(ctx,grid,bounds,reset,motion)
     prepare(frontActive(),reset,grid)
     local m,g=Mesh.new(atlas,0,0,1),Mesh.new(atlas,0,0,1)
     g.grid=grid
@@ -559,11 +568,11 @@ local function pack(ctx,grid,bounds,reset)
     -- Compensate for camera tilt so indoor poses retain square pixels.
     sy=sx/(Mesh.indoorRise or math.cos(math.rad(48.68)))
     local cx,cy=ctx.cam.x+ctx.vw/2,ctx.cam.y+ctx.vh/2
-    groundEffects(m,g,cx,cy,grid)
+    groundEffects(m,g,cx,cy,grid,motion)
     local outline
     if not FieldView.hideActors then
         local first=#m.indices+1
-        local playerGid=avatar(ctx,m,g,grid)
+        local playerGid=avatar(ctx,m,g,grid,motion)
         local playerIndex
         if #m.indices>=first then
             playerIndex=#m.vertices
@@ -574,11 +583,11 @@ local function pack(ctx,grid,bounds,reset)
         end
         local buddy=Follower.actor()
         if buddy then custom(m,g,buddy,grid) end
-        people(m,g,Objects.forDraw(),0,0,grid,bounds)
+        people(m,g,Objects.forDraw(),0,0,grid,bounds,motion)
         for _,entry in ipairs(World.world or {}) do
             if entry.id~=World.current then
                 local list=Neighbors.forDraw(entry.id)
-                if list then people(m,g,list,entry.ox*16,entry.oy*16,grid,bounds) end
+                if list then people(m,g,list,entry.ox*16,entry.oy*16,grid,bounds,motion) end
             end
         end
         if m.tags and playerIndex then anchor(m,playerIndex,nil,playerGid) end
@@ -588,8 +597,8 @@ local function pack(ctx,grid,bounds,reset)
     return m,g,outline
 end
 
-function A.update(ctx,grid,bounds,reset,frame,prior)
-    local ok,m,g,outline=pcall(pack,ctx,grid,bounds,reset)
+function A.update(ctx,grid,bounds,reset,frame,prior,motion)
+    local ok,m,g,outline=pcall(pack,ctx,grid,bounds,reset,motion)
     local painted=painting
     if painting then lg.pop();painting=false end
     if not ok then error(m) end

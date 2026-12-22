@@ -19,8 +19,12 @@ local compact=Camera.compact(renderer,device)
 Scenery.compact=compact
 local mobile=renderer=="OpenGL ES" and not compact
 Scenery.mobile=mobile
+-- LÖVE's compatibility Texel overload demotes coordinates and depth
+-- samples to mediump. Use native lookups for the scene and its lighting.
+local language=mobile and G.getSupported().glsl3 and "#pragma language glsl3\n" or ""
 local opaqueSource="#define COMPACT\n#define OPAQUE_PASS\n"
 local opaque,daylight,scene,composite,mosaicShader
+local fullScene,plainScene
 local Heal=compact and require("src.core.game3.pokecenter_heal")
 local Itemfinder=compact and require("src.core.game3.itemfinder")
 local ShowMon=compact and require("src.core.game3.field_move_show_mon")
@@ -33,10 +37,8 @@ local function own(resource)
 end
 local function pixelShader(name)
     local source=assert(mod:read(name..".glsl"))
-    -- The GLSL 1 compatibility Texel overload demotes depth samples
-    -- to mediump on ES, creating false creases across flat surfaces.
-    if mobile and (name=="air" or name=="lens") and G.getSupported().glsl3 then
-        source="#pragma language glsl3\n"..source
+    if name=="air" or name=="lens" or name=="coverage" then
+        source=language..source
     end
     -- Phones already trade field resolution for frame rate. Keep their lens
     -- as cheap as before and resolve outlines on desktop graphics only.
@@ -86,8 +88,13 @@ local function initialize()
         opaque=own(G.newShader(opaqueSource..sceneShader))
         daylight=own(G.newShader(opaqueSource.."#define DAYLIGHT\n"..sceneShader))
     end
-    scene=own(G.newShader(compact and "#define COMPACT\n"..sceneShader or sceneShader))
-    light=own(G.newShader("#define SUN_PASS\n"..sceneShader))
+    scene=own(G.newShader(compact and "#define COMPACT\n"..sceneShader or language..sceneShader))
+    if mobile then
+        -- The spray branch slows every fragment on Adreno, even on dry land.
+        fullScene=scene
+        plainScene=own(G.newShader(language.."#define NO_SPRAY\n"..sceneShader))
+    end
+    light=own(G.newShader(language.."#define SUN_PASS\n"..sceneShader))
     blur,coverage=pixelShader("blur"),pixelShader("coverage")
     if compact then
         -- Load the location banner's font before the first seamless crossing.
@@ -105,7 +112,7 @@ local function initialize()
     end
     mosaicShader=pixelShader("mosaic")
     composite=mobile and pixelShader("present")
-    if not compact and Water.warmup then Water.warmup(sceneShader) end
+    if not compact and Water.warmup then Water.warmup(sceneShader,language) end
     if Attachments.warmup then Attachments.warmup() end
     if Grid.warmup then Grid.warmup() end
     if Actors.warmup then Actors.warmup() end
@@ -171,7 +178,7 @@ local function projection(shader,target,centre,slope,extent,time,shadowCentre,wa
     end
     shader:send("repeated",false)
     shader:send("extent",extent)
-    if shader==scene or shader==light then
+    if shader==scene or shader==plainScene or shader==light then
         U.sheet[1],U.sheet[2]=grid.texture:getDimensions()
         shader:send("sheetSize",U.sheet)
     end
@@ -218,6 +225,12 @@ local function overwrite(target)
     G.setCanvas(target)
     if renderer=="OpenGL ES" then G.discard(true,false) end
 end
+-- Discarded half-float targets can retain NaNs on Adreno. Clear both
+-- lighting passes before replacement so filtering cannot spread them.
+local function beginLighting(target)
+    G.setCanvas(target)
+    if mobile then G.clear(0,0,0,1) end
+end
 local function soften(src,dst,x,y)
     overwrite(dst)
     G.setShader(blur)
@@ -240,7 +253,7 @@ local function floorShadows(slope,extent)
         soften(scratch,softMask,0,wide)
     end
 end
-local function sunlight(centre,slope,extent,now,shadowCentre,walker,people,props,across)
+local function sunlight(centre,slope,extent,now,shadowCentre,walker,people,props,across,samePoses)
     local dynamic=props or people and grid.outdoor and not grid.cave
     if Sunmap.reusable(lastSun,grid,now,shadowCentre,slope,extent) and lastSun.across==across then
         if now-lastSun.time>=1/15 then lastSun.time=now end
@@ -248,6 +261,9 @@ local function sunlight(centre,slope,extent,now,shadowCentre,walker,people,props
         -- Indoor actors only cast contact stamps. Reuse the filtered
         -- masks if the previous frame contained no extra casters either.
         if not dynamic and lastSun.filtered then return shadowCentre end
+        -- Reuse the combined map only after comparing the actual packed
+        -- vertices and atlas. Water and foliage still draw at display rate.
+        if samePoses and people and lastSun.people==people and not props then return shadowCentre end
         light:send("moment",now%7200)
         light:send("walkAt",walker)
     else
@@ -255,8 +271,8 @@ local function sunlight(centre,slope,extent,now,shadowCentre,walker,people,props
     end
     -- Height increases toward the sun. MAX against the clean scenery
     -- gives the same top blocker without storing a second depth buffer.
-    lastSun.filtered=nil
-    overwrite(shadow)
+    lastSun.filtered,lastSun.people=nil,nil
+    beginLighting(shadow)
     G.setDepthMode()
     G.setShader()
     G.setBlendMode("replace","premultiplied")
@@ -264,6 +280,7 @@ local function sunlight(centre,slope,extent,now,shadowCentre,walker,people,props
     if dynamic then movingSun(people,props) end
     floorShadows(slope,extent)
     lastSun.filtered=not dynamic
+    if dynamic and not props then lastSun.people=people end
     return shadowCentre
 end
 local function resolveSun(centre,slope,extent,t,shadowCentre,walker,people,props)
@@ -325,10 +342,31 @@ local function present(ctx,final,empty,frame,mask,tags,cam,centre)
     return final
 end
 local loadState={}
-local frameCap
+local frameCap,refresh,clock
 if mobile then
-    local ok,api=pcall(require,"src.core.FrameCap")
-    if ok then frameCap=api end
+    local function optional(name)
+        local ok,api=pcall(require,"src.core."..name)
+        if ok then return api end
+    end
+    frameCap,refresh,clock=optional("FrameCap"),optional("RefreshRate"),optional("FixedStep")
+end
+local motion={}
+local function pacing(ctx,now)
+    if not mobile then return end
+    local cap=frameCap and frameCap.current
+    local budget
+    if ctx.width*ctx.height>1024*1024 then
+        budget=Camera.budget(loadState,now,not ctx.transition and Player.moving,cap)
+    end
+    local hz=refresh and refresh.hz and refresh.hz() or cap
+    if not hz or hz<90 or cap and cap>0 and cap<90 then return budget end
+    local phase=0
+    if not ctx.transition and clock and clock.accum and clock.STEP and clock.STEP>0 then
+        phase=clock.accum/clock.STEP
+    end
+    motion.phase=phase
+    motion.x,motion.y=Camera.substep(Player,phase)
+    return budget,motion
 end
 local function applyMaterial(shader,ctx,cam,flash,radius)
     if not compact then
@@ -382,7 +420,12 @@ local function drawSceneBounds(bounds,ctx,view,centre,slope,extent,t,shadowCentr
         G.setShader(scene)
     end
     local crop=bounds==U.cutoutBounds
-    Mesh.drawBounds(scenery,grid,bounds.minX,bounds.maxX,bounds.minZ,bounds.maxZ,false,crop)
+    local plain=mobile and grid.hasSpray and not crop and plainScene
+    if plain then
+        projection(plain,background,centre,slope,extent,t,shadowCentre,walker)
+        applyMaterial(plain,ctx,U.cam,flash,radius)
+    end
+    Mesh.drawBounds(scenery,grid,bounds.minX,bounds.maxX,bounds.minZ,bounds.maxZ,false,crop,plain)
     Instances.draw(grid,scene,false,false,bounds,remaining)
     if mosaic>0 and bounds==U.mainBounds then
         FieldFX.mosaic(ctx,mosaic,mosaicShader,background,view,fieldDepth)
@@ -400,6 +443,24 @@ local function drawSceneBounds(bounds,ctx,view,centre,slope,extent,t,shadowCentr
         G.setDepthMode("less",true)
     end
 end
+local function sceneMaps(shader,reflected,displayLight,trayLight)
+    shader:send("reflections",reflected or grid.mask)
+    shader:send("shoreline",grid.water and grid.water.distance or grid.mask)
+    shader:send("removeForeground",false)
+    shader:send("displayLight",displayLight or unlit)
+    shader:send("trayLight",trayLight or unlit)
+    shader:send("contactHeight",grid.contactHeight or 2)
+    shader:send("shadows",shadow)
+    shader:send("coverageTexel",1/contactMask:getWidth())
+    shader:send("contactMask",contactMask)
+    shader:send("softMask",softMask)
+end
+local function selectScene(reflected,displayLight,trayLight)
+    -- Unpartitioned meshes have no material summary. Keep all effects.
+    if mobile then scene=grid.hasSpray==false and plainScene or fullScene end
+    sceneMaps(scene,reflected,displayLight,trayLight)
+    if mobile and grid.hasSpray then sceneMaps(plainScene,reflected,displayLight,trayLight) end
+end
 local function render(ctx)
     local sess=Runtime.getSession()
     local def=sess and ctx.game.data.maps[sess.map]
@@ -415,14 +476,13 @@ local function render(ctx)
     FieldFX.prepare(ctx)
     local empty=mobile and FieldFX.emptyOverlay(ctx)
     local mosaic=FieldFX.mosaicLevel()
-    local budget
-    if mobile and ctx.width*ctx.height>1024*1024 then
-        budget=Camera.budget(loadState,now,not ctx.transition and Player.moving,frameCap and frameCap.current)
-    end
+    local budget,movement=pacing(ctx,now)
     local frame,prior
     local eligible=flash==0 and mosaic==0 and not Doors.getActiveAnim(sess.map)
+    -- On fast panels let water, foliage and moving NPCs animate even
+    -- while the player stands still. Static rooms can still reuse poses.
     if mobile and eligible then
-        frame,prior=Idle.frame(cached,now,ctx,Player,Scenery.canReuse,def)
+        frame,prior=Idle.frame(cached,now,ctx,Player,not movement and Scenery.canReuse,def)
         if frame and frame==cached then
             return present(ctx,buffers.final,empty,frame)
         end
@@ -435,6 +495,7 @@ local function render(ctx)
     local primary=Grid.canonical(def.midLayout.pair or def.pair)
     local officeDepth=indoors and Camera.officeDepth(primary,ctx.level) or nil
     local x,z,width,height=Camera.frame(ctx,def.midLayout,indoors)
+    if movement then x,z=x+movement.x/16,z+movement.y/16 end
     -- A mode change clears the field and pose atlases even when the
     -- resolution budget rounds two different windows to the same target.
     local resized=loadState.outputWidth~=ctx.width or loadState.outputHeight~=ctx.height
@@ -456,11 +517,13 @@ local function render(ctx)
         frame,prior=Idle.frame(previousFrame,now,ctx,Player)
     end
     local room=grid.still and not relative and frame
-    local people,marks,outline,props,tags=Actors.update(ctx,relative or grid,actorBounds,resized,room,prior)
+    local poses=not relative and (room or movement and frame)
+    local people,marks,outline,props,tags=Actors.update(ctx,relative or grid,actorBounds,resized,poses,prior,movement)
     local gate=entrance(sess.map,dx,dz)
     local attached,mask,displayLight,trayLight=Attachments.prepare(ctx,grid)
     if mask or relative or tags or attached then frame,room=nil,nil end
     U.focus[1],U.focus[2]=Player.px/16+dx+.5,Player.py/16+dz+.78
+    if movement then U.focus[1],U.focus[2]=U.focus[1]+movement.x/16,U.focus[2]+movement.y/16 end
     U.walker[1],U.walker[2]=U.focus[1],U.focus[2]-.1
     U.centre[1],U.centre[2]=x,z
     local slope=grid.cave and slopes.cave or indoors and slopes.indoor or slopes.outdoor
@@ -517,24 +580,15 @@ local function render(ctx)
     else
         Instances.prepare(grid,U.centre,cam,width,height,slope,extent,false,across)
         if resized then lastSun=nil end
-        shadowCentre=sunlight(U.centre,slope,extent,now,shadowCentre,U.walker,people,props,across)
+        shadowCentre=sunlight(U.centre,slope,extent,now,shadowCentre,U.walker,people,props,across,poses and poses.matched)
         if room and Idle.unchanged(room,prior,lastSun,Focus.flashRadius()) then
             cached=frame
             frame.scaled=prior.scaled
             return present(ctx,final,empty,frame)
         end
         local reflected=Water.render(grid,scenery,people,gate,cam,U.centre,w,h,t,sceneShader,U.walker,props)
-        scene:send("reflections",reflected or grid.mask)
-        scene:send("shoreline",grid.water and grid.water.distance or grid.mask)
+        selectScene(reflected,displayLight,trayLight)
         framing=Focus.project(grid,cam,U.centre,U.focus,w,h)
-        scene:send("removeForeground",false)
-        scene:send("displayLight",displayLight or unlit)
-        scene:send("trayLight",trayLight or unlit)
-        scene:send("contactHeight",grid.contactHeight or 2)
-        scene:send("shadows",shadow)
-        scene:send("coverageTexel",1/contactMask:getWidth())
-        scene:send("contactMask",contactMask)
-        scene:send("softMask",softMask)
     end
     Mesh.cull(grid,x,z,cam,width,height)
     local background,fieldDepth=view,depth
@@ -603,7 +657,7 @@ local function render(ctx)
     G.setBlendMode("replace","premultiplied")
     local lighting=depth
     if lighting then
-        overwrite(volume)
+        beginLighting(volume)
         G.setShader(air)
         air:send("geometry",depth)
         air:send("outdoors",grid.outdoor and 1 or 0)

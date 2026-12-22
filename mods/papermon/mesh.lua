@@ -484,12 +484,16 @@ function Mesh:bounds()
     end
     return {l,t,n,r,h,f}
 end
-function Mesh:partition(g,cellSize,separateOpaque)
+-- Materials handled by flowing() in light.glsl. Currents (34-37)
+-- and swimmer rings (18) use the ordinary water path.
+local spray={[17]=true,[23]=true,[24]=true,[31]=true,[32]=true,[33]=true,[38]=true,[39]=true,[40]=true}
+function Mesh:partition(g,cellSize,separateOpaque,splitSpray)
     local V,I=self.vertices,self.indices
     local total=#I
     if total<3 then return end
     cellSize=cellSize or 8
     local buckets,order={},{}
+    local hasSpray=false
     for i=1,total,3 do
         if g and g.checkpoint and i%1536==1 then g.checkpoint(g) end
         local i1,i2,i3=I[i],I[i+1],I[i+2]
@@ -524,9 +528,19 @@ function Mesh:partition(g,cellSize,separateOpaque)
         end
         local t=chunk.tris
         local m=#t
+        if spray[kind] then
+            hasSpray=true
+            if splitSpray then
+                -- Keep the original depth order. A whole fountain, including
+                -- its interleaved stonework, costs at most two extra switches.
+                chunk.sprayFirst=chunk.sprayFirst or m+1
+                chunk.sprayLast=m+3
+            end
+        end
         t[m+1],t[m+2],t[m+3]=i1,i2,i3
     end
     if g and g.checkpoint then g.checkpoint(g) end
+    if g then g.hasSpray=hasSpray end
     table.sort(order,function(u,v) return u.sortKey<v.sortKey end)
     local list,bands={},{}
     local cursor,lastMark=0,0
@@ -558,11 +572,26 @@ function Mesh:partition(g,cellSize,separateOpaque)
         list[#list+1]={
             minX=chunk.minX,maxX=chunk.maxX,
             minZ=chunk.minZ,maxZ=chunk.maxZ,minY=chunk.minY,maxY=chunk.maxY,
-            first=first,count=count,pass=chunk.pass
+            first=first,count=count,pass=chunk.pass,
+            sprayFirst=chunk.sprayFirst,sprayLast=chunk.sprayLast
         }
     end
     if g then g.chunks={list=list,total=total,bands=bands,hasGlass=self.hasGlass} end
     return list
+end
+
+local function appendRange(list,first,count,flowing)
+    if count==0 then return end
+    local n=#list
+    if n>0 and list[n-1]+list[n]==first and (list.spray and list.spray[n-1])==flowing then
+        list[n]=list[n]+count
+    else
+        list[n+1],list[n+2]=first,count
+        if flowing then
+            list.spray=list.spray or {}
+            list.spray[n+1]=true
+        end
+    end
 end
 
 -- A cell of slack lets both field passes reuse the same runs through a
@@ -593,16 +622,21 @@ function Mesh.cull(g,x,z,cam,width,height)
                 local chunk=chunks[i]
                 if visible(chunk) then
                     local list=ranges[chunk.pass]
-                    local n=#list
-                    if n>0 and list[n-1]+list[n]==chunk.first then list[n]=list[n]+chunk.count
-                    else list[n+1],list[n+2]=chunk.first,chunk.count end
+                    if chunk.sprayFirst then
+                        local start,stop=chunk.sprayFirst-1,chunk.sprayLast
+                        appendRange(list,chunk.first,start)
+                        appendRange(list,chunk.first+start,stop-start,true)
+                        appendRange(list,chunk.first+stop,chunk.count-stop)
+                    else
+                        appendRange(list,chunk.first,chunk.count)
+                    end
                 end
             end
         end
     end
 end
 
-function Mesh.drawBounds(mesh,g,minX,maxX,minZ,maxZ,pass,crop)
+function Mesh.drawBounds(mesh,g,minX,maxX,minZ,maxZ,pass,crop,plain)
     local chunks=g and g.chunks
     if not chunks then
         if not pass then love.graphics.draw(mesh) end
@@ -613,10 +647,17 @@ function Mesh.drawBounds(mesh,g,minX,maxX,minZ,maxZ,pass,crop)
     local G=love.graphics
     if pass~=nil and not crop and chunks.view then
         local ranges=chunks.view[pass]
+        local full=plain and G.getShader()
+        local current=full
         for i=1,#ranges,2 do
+            if plain then
+                local shader=ranges.spray and ranges.spray[i] and full or plain
+                if current~=shader then G.setShader(shader) current=shader end
+            end
             mesh:setDrawRange(ranges[i],ranges[i+1])
             G.draw(mesh)
         end
+        if current~=full then G.setShader(full) end
         mesh:setDrawRange(1,chunks.total)
         return
     end

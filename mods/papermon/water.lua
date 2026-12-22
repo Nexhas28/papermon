@@ -490,8 +490,8 @@ function Water.visible(runs,cam,centre,w,h,low,high)
 end
 local uSheet,uCam,uRes,uBounds={0,0},{0,0,0,0},{0,0},{minX=0,maxX=0,minZ=0,maxZ=0}
 local uOffset={0,0}
-function Water.warmup(source)
-    if not mirror then mirror=G.newShader("#define MIRROR_PASS\n"..source) end
+function Water.warmup(source,language)
+    if not mirror then mirror=G.newShader((language or "").."#define MIRROR_PASS\n"..source) end
 end
 function Water.render(g,mesh,actors,gate,cam,centre,w,h,t,source,walker,props)
     local wt=g.water
@@ -500,7 +500,7 @@ function Water.render(g,mesh,actors,gate,cam,centre,w,h,t,source,walker,props)
     if wt.x>centre[1]+dx or wt.X+1<centre[1]-dx
         or wt.z>centre[2]+dz or wt.Z+1<centre[2]-dz then return end
     if wt.low and not Water.visible(wt.runs,cam,centre,w,h,wt.low,wt.high) then return end
-    if not mirror then mirror=G.newShader("#define MIRROR_PASS\n"..source) end
+    if not mirror then Water.warmup(source) end
     local W,H=math.ceil(w*.25),math.ceil(h*.25)
     reflected=Targets.fit(reflected,W,H)
     G.setCanvas({reflected,depth=true})

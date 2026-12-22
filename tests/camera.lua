@@ -5,6 +5,35 @@ local Camera=assert(loadfile("mods/papermon/camera.lua"))({},function(name)
 end)
 local function near(a,b) return math.abs(a-b)<1e-8 end
 
+-- Each 60 Hz simulation tick presents two evenly spaced poses at 120 Hz.
+-- Fractional motion must stay local to the render, even across a map edge.
+do
+    for _,frames in ipairs({2,4,8,16}) do
+        for _,delta in ipairs({{1,0},{-1,0},{0,1},{0,-1}}) do
+            local dx,dy=unpack(delta)
+            local p={cellX=0,cellY=0,targetX=dx,targetY=dy,stepFrames=frames,moving=true}
+            for tick=0,frames-1 do
+                p.progress,p.px,p.py=tick,dx*tick*16/frames,dy*tick*16/frames
+                for _,phase in ipairs({0,.5,1,1.3}) do
+                    local x,y=Camera.substep(p,phase)
+                    local travel=(tick+math.min(phase,1))*16/frames
+                    assert(p.px+x==dx*travel and p.py+y==dy*travel)
+                    assert(p.px==dx*tick*16/frames and p.py==dy*tick*16/frames and p.progress==tick)
+                end
+            end
+        end
+    end
+    local p={cellX=3,cellY=2,targetX=4,targetY=2,stepFrames=16,moving=true,progress=4,px=52,py=32}
+    for key,value in pairs({moving=false,jumping=true,jumpArc={},targetX=6,targetY=3,
+        progress=16,stepFrames=11,px=53,surfHopping=true,dismounting=true,spinning=true}) do
+        local old=p[key]
+        p[key]=value
+        local x,y=Camera.substep(p,.5)
+        assert(x==0 and y==0,"unexpected interpolation for "..key)
+        p[key]=old
+    end
+end
+
 -- Even at the far end of the perspective cone an actor casting light
 -- or reflected at the edge needs its pose loaded before it is on screen.
 do

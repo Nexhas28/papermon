@@ -30,8 +30,8 @@ varying highp vec2 continuousXZ;
 varying highp vec3 sunCoord;
 varying mediump float sunWeight;
 #ifdef VERTEX
-extern vec2 sheetSize;
-extern vec4 gridBounds;
+extern highp vec2 sheetSize;
+extern highp vec4 gridBounds;
 extern float backgroundFlash;
 extern float indoors;
 extern float dusk;
@@ -586,7 +586,7 @@ extern Image ao;
 extern float contactHeight;
 extern Image radiance;
 extern float lampPower;
-extern vec4 gridBounds;
+extern highp vec4 gridBounds;
 extern float indoors;
 extern float dusk;
 extern float cave;
@@ -615,18 +615,18 @@ highp vec2 sharpPixel(highp vec2 uv,bool water) {
 // The same display pixel can cover a wave texel boundary on adjacent
 // layouts. Integrate the narrow crossing instead of switching an entire
 // scanline between samples when a coordinate rounds in either direction.
-vec2 waveCell(float density) {
-    vec2 sampleAt=continuousXZ*density;
-    vec2 edge=floor(sampleAt+.5);
-    vec2 span=clamp(.74*fwidth(sampleAt),vec2(.007),vec2(.78));
+highp vec2 waveCell(highp float density) {
+    highp vec2 sampleAt=continuousXZ*density;
+    highp vec2 edge=floor(sampleAt+.5);
+    highp vec2 span=clamp(.74*fwidth(sampleAt),vec2(.007),vec2(.78));
     return (edge-.5+clamp((sampleAt-edge)/span,vec2(-.5),vec2(.5)))/density;
 }
-vec2 reflectedUV(vec3 p) {
-    vec2 d=p.xz-centre;
-    float lens=max(.25,1.-(d.y*camera.y-eyeLevel*camera.x)*camera.w);
+highp vec2 reflectedUV(highp vec3 p) {
+    highp vec2 d=p.xz-centre;
+    highp float lens=max(.25,1.-(d.y*camera.y-eyeLevel*camera.x)*camera.w);
     return vec2(.5,originY)+vec2(d.x,d.y*camera.x+eyeLevel*camera.y)*camera.z/(resolution*lens);
 }
-vec3 pool(vec3 albedo,vec3 p,vec3 pixelColor,float visibility,float clouds) {
+vec3 pool(vec3 albedo,highp vec3 p,vec3 pixelColor,float visibility,float clouds) {
     // Limit the effect to water pixels. Many shoreline stamps also contain
     // grass, sand and cliff faces, which have to remain completely dry.
     float blue=smoothstep(.03,.135,pixelColor.b-pixelColor.g)*
@@ -636,12 +636,12 @@ vec3 pool(vec3 albedo,vec3 p,vec3 pixelColor,float visibility,float clouds) {
     float dist=guide.r*5.-.5;
     float shallows=1.-smoothstep(.07,1.93,dist);
     float fall=guide.g;
-    vec2 q=waveCell(16.);
+    highp vec2 q=waveCell(16.);
     float a=sin(q.x*4.74+q.y*15.22+moment*2.39+sin(q.y*4.3+moment*.66));
     float b=sin(q.x*3.1-q.y*8.6+moment*1.63+cos(q.x*2.73+moment*1.1));
     float c=cos(q.y*18.7+q.x*3.8-moment*2.5);
     float ripple=(.51*a+.31*b+.18*c);
-    vec2 uv=reflectedUV(p);
+    highp vec2 uv=reflectedUV(p);
     uv+=vec2(.028*b+.015*c,.057*a+.019*b)*camera.z/resolution;
     vec4 reflected=Texel(reflections,uv);
     float sky=.26+.74*clouds;
@@ -766,7 +766,7 @@ vec3 lampLight(vec3 p) {
 #endif
 vec4 effect(vec4 col, Image tex, vec2 uv, vec2 screen) {
     float k=floor(surface.w+.5);
-    vec3 p=worldPos;
+    highp vec3 p=worldPos;
     if (k==27.) k=0.;
     bool polished=k==25.;
     if (polished) k=5.;
@@ -784,7 +784,7 @@ vec4 effect(vec4 col, Image tex, vec2 uv, vec2 screen) {
     bool offshore=k==19.;
     bool pond=k==20.;
     if (offshore || pond || (k>=34. && k<=37.)) k=2.;
-#if !defined(SUN_PASS) && !defined(MIRROR_PASS)
+#if !defined(SUN_PASS) && !defined(MIRROR_PASS) && !defined(NO_SPRAY)
     if (flowing(k)) {
         if (removeForeground && p.y>.001 && p.z>focus.y+.08) discard;
         // The glints read local light from the filtered mask once. No
@@ -879,7 +879,7 @@ vec4 effect(vec4 col, Image tex, vec2 uv, vec2 screen) {
         return vec4(.714,.914,.973,.60*edge);
     }
     if (k==13.) {
-        vec2 q=waveCell(20.);
+        highp vec2 q=waveCell(20.);
         float foam=sin(q.x*13.4+moment*2.7)+sin(q.y*21.3-moment*1.83);
         if (foam<-.62) discard;
         return vec4(vec3(.755,.906,1.)*(.96+.06*foam),1.);

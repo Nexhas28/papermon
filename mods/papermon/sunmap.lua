@@ -24,11 +24,13 @@ function Sunmap.cached(last,grid,centre,slope,extent,margin)
 end
 function Sunmap.reusable(last,grid,now,centre,slope,extent)
     if not Sunmap.cached(last,grid,centre,slope,extent,.25) then return false end
+    -- An atlas refresh can change caster alpha between the scheduled
+    -- scenery updates. Never project the previous silhouette onto new art.
+    if last.paintVersion~=grid.paintVersion then return false end
     if now-last.time<1/15 then return true end
     -- At the normal refresh boundary only an exact match is reusable.
     -- A small pan must still settle on the new texel-aligned centre.
-    return grid.still and last.paintVersion==grid.paintVersion
-        and last.centre[1]==centre[1] and last.centre[2]==centre[2]
+    return grid.still and last.centre[1]==centre[1] and last.centre[2]==centre[2]
 end
 
 -- Bias the first shadow window toward the patch interior. Centering it
