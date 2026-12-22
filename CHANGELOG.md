@@ -4,6 +4,7 @@
 
 - The 3D world is no longer upside down on iPhone and iPad. (@bryanthaboi)
 - Characters no longer disappear after your first step on iPhone and iPad. (@bryanthaboi)
+- Pokémon added by other mods now show up in the 3D world, and big ones like Lugia and Onix no longer get cut off. (@poooooby)
 - Papermon now stays off and tells you why if you also have SuperVoxel69, Voxel Diorama or Gmarc's Gen 2 Voxel Mod switched on. Switch the other mod off to use Papermon. (@bryanthaboi)
 - Papermon now needs Gen1Recomp 0.4.13 or newer, and tells you if yours is too old. (@bryanthaboi)
 
