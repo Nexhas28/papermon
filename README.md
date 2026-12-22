@@ -45,6 +45,19 @@ Papermon needs an up-to-date Gen1Recomp build and your own game import. No ROM o
 
 To publish a release, bump `version` in `mods/papermon/manifest.json`, add a matching section to `CHANGELOG.md`, update the ZIP name here and in the guide, then push to `main`. The [release workflow](.github/workflows/release.yml) tests the mod, builds the ZIP and publishes it. Pushes without a new version publish nothing.
 
+The changelog section becomes the release notes, and the release stops if it is missing or has no bullet list. Write it for players:
+
+- Use a short bullet list, with one improvement in each bullet.
+- Say what is better in the game in plain words, without code or file names.
+- If a pull request made the change, end the bullet with its author's GitHub name in brackets. Leave the name as plain text so that GitHub links it.
+
+```markdown
+## 1.2.3
+
+- Characters no longer disappear when you walk on iPhone and iPad. (@username)
+- Caves load faster.
+```
+
 ## License
 
 Copyright (C) 2026 Nexhas28. Released under the [GNU GPL version 3](LICENSE) with a [required attribution term](ATTRIBUTION.md).
