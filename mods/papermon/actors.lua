@@ -516,7 +516,7 @@ local function groundEffects(m,g,cx,cy,grid)
     end
 end
 
-local function attachedEffects(m,ctx,grid)
+local function attachedEffects(m,g,ctx,grid)
     -- Collected every frame: mods add upright actors here (a renderer, no draw).
     for i=#effects,1,-1 do effects[i]=nil end
     Effects.collectActors(effects,ctx.cam.x,ctx.cam.y)
@@ -586,7 +586,7 @@ local function pack(ctx,grid,bounds,reset)
             end
         end
         if m.tags and playerIndex then anchor(m,playerIndex,nil,playerGid) end
-        attachedEffects(m,ctx,grid)
+        attachedEffects(m,g,ctx,grid)
     end
     if outline then outline[3]=#m.indices end
     return m,g,outline
