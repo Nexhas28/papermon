@@ -12,6 +12,14 @@ local function make(w,h,filter,format,readable)
     return target
 end
 
+function T.erase(x,y,w,h)
+    G.origin()
+    G.setShader()
+    G.setColor(0,0,0,0)
+    G.setBlendMode("replace","premultiplied")
+    G.rectangle("fill",x,y,w,h)
+end
+
 function T.fit(previous,w,h,filter)
     if previous and previous:getWidth()==w and previous:getHeight()==h then return previous end
     local fresh=make(w,h,filter)

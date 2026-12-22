@@ -21,7 +21,8 @@ assert(registered=="papermon:hd")
 -- projections. Use the actual camera and mesh modules without a GPU.
 function mod.read(_,name)
     if name=="fieldfx.lua" then return [[
-        return {finish=function(_,cam) return cam end,native=function(ctx) return ctx.worldCanvas end}
+        return {finish=function(_,cam) return cam end,native=function(ctx) return ctx.worldCanvas end,
+            orient=function(image) return image end}
     ]] end
     if name=="renderer.lua" then return [[
         local _,module=...
@@ -87,6 +88,11 @@ do
     local scene,layer={},{}
     local ctx={transition=true,width=960,height=720,vw=240,vh=180}
     local target,copied,composited,scaled,wiped
+    local strips={}
+    local function erase(x,y,w,h)
+        assert(target==ctx.uiCanvas and y==0 and w==60 and h==160)
+        strips[#strips+1]=x
+    end
     local g=setmetatable({},{__index=function() return noop end})
     function g.setCanvas(t) target=t end
     function g.clear(_,_,_,alpha)
@@ -112,7 +118,7 @@ do
     local host={battle_transition=battle,fade=fade,display={W=240,H=160}}
     local stub={love={graphics=g},math=math,require=function(name) return host[name:match("[^.]+$")] end}
     local fx=setfenv(assert(loadfile("mods/papermon/fieldfx.lua")),stub)({},function()
-        return {fit=function() return layer end}
+        return {fit=function() return layer end,erase=erase}
     end)
     assert(fx.finish(ctx,scene)==scene and composited,"lost remapped scanlines")
     def.redraw=false
@@ -125,15 +131,8 @@ do
     function fade.drawWorldWipe(w,h) wiped=target==scene and scaled and w==240 and h==160 end
     ctx.uiCanvas={}
     fade._wipe={lhs=60,rhs=180}
-    local strips={}
     function g.getCanvas() return target end
-    function g.setScissor(x,y,w,h)
-        if x then
-            assert(y==0 and w==60 and h==160)
-            strips[#strips+1]=x
-        end
-    end
-    function g.clear(_,_,_,a) assert(target==ctx.uiCanvas and a==0) end
+    function g.clear() error("a clear ignores the scissor on Metal") end
     for _,size in ipairs({{800,450,400,225},{450,800,240,426},{720,480,240,160}}) do
         ctx.width,ctx.height,ctx.vw,ctx.vh=unpack(size)
         scaled,wiped,strips=false,false,{}
@@ -152,6 +151,44 @@ do
     target=ctx.uiCanvas
     fx.finishUI()
     assert(banner[1]==20 and banner[2]==200,"map banner clipped to native wipe")
+end
+
+-- Metal ignores the scissor when it clears. Erasing the transient strip must
+-- leave the poses cached above it alone.
+do
+    local calls={}
+    local g=setmetatable({},{__index=function() return noop end})
+    function g.clear() error("a clear ignores the scissor on Metal") end
+    function g.setBlendMode(mode) calls.blend=mode end
+    function g.setColor(r,green,b,a) calls.alpha=r+green+b+a end
+    function g.rectangle(mode,x,y,w,h) calls.rect=table.concat({mode,x,y,w,h},",") end
+    local targets=setfenv(assert(loadfile("mods/papermon/targets.lua")),{love={graphics=g}})()
+    targets.erase(0,272,512,272)
+    assert(calls.blend=="replace" and calls.alpha==0 and calls.rect=="fill,0,272,512,272","strip was not erased")
+end
+
+-- A host that mirrors the claimed field gets it turned over first. Every
+-- other host, and one without the query, gets the same canvas back.
+do
+    local flips,mirrors=0,true
+    local image,turned={getDimensions=function() return 1206,2622 end},{}
+    local g=setmetatable({},{__index=function() return noop end})
+    local target
+    function g.setCanvas(t) target=t end
+    function g.draw(src,x,y,r,sx,sy)
+        assert(src==image and target==turned and x==0 and y==2622 and r==0 and sx==1 and sy==-1)
+        flips=flips+1
+    end
+    local host={Renderer={mirrorsWorldOverride=function() return mirrors end}}
+    local stub={love={graphics=g},pcall=pcall,type=type,require=function(name) return host[name:match("[^.]+$")] end}
+    local fx=setfenv(assert(loadfile("mods/papermon/fieldfx.lua")),stub)({},function()
+        return {fit=function(_,w,h) assert(w==1206 and h==2622);return turned end}
+    end)
+    assert(fx.orient(image)==turned and flips==1,"mirrored host drew the field upside down")
+    mirrors=false
+    assert(fx.orient(image)==image)
+    host.Renderer={}
+    assert(fx.orient(image)==image and flips==1,"turned the field for a host that keeps it upright")
 end
 
 -- Follow the host's live poison pulse at native-pixel spacing. The same
@@ -287,7 +324,7 @@ end
 do
     local pipeline,quit
     local sources={
-        ["fieldfx.lua"]="return {finish=function(_,canvas) return canvas end}",
+        ["fieldfx.lua"]="return {finish=function(_,canvas) return canvas end,orient=function(image) return image end}",
         ["renderer.lua"]=[[local _,module=...
             local frame={mesh=module("scenery")}
             local function retire() assert(not frame.released);frame.released=true end
