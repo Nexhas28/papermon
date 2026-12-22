@@ -43,6 +43,8 @@ Papermon needs an up-to-date Gen1Recomp build and your own game import. No ROM o
 
 `make pack GEN1RECOMP=/path/to/gen1recomp` validates the mod with Gen1Recomp's modkit and writes one ZIP for all platforms to `dist/`.
 
+To publish a release, bump `version` in `mods/papermon/manifest.json`, add a matching section to `CHANGELOG.md`, update the ZIP name here and in the guide, then push to `main`. The [release workflow](.github/workflows/release.yml) tests the mod, builds the ZIP and publishes it. Pushes without a new version publish nothing.
+
 ## License
 
 Copyright (C) 2026 Nexhas28. Released under the [GNU GPL version 3](LICENSE) with a [required attribution term](ATTRIBUTION.md).
