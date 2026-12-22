@@ -2,12 +2,10 @@
 
 ## 1.10.5
 
-- Fixed the upside-down field on iOS.
-- Fixed characters vanishing on iOS after the first step.
-- Papermon now requires Gen1Recomp 0.4.13 or newer.
-- Papermon now stays off, with a message, while SuperVoxel69, `voxel_world_gen3` or `gmarcs_gen2_voxel_mod` is enabled. Those mods draw the same field.
-
-Thanks to [bryanthaboi](https://github.com/bryanthaboi) for all of these changes.
+- The 3D world is no longer upside down on iPhone and iPad. (@bryanthaboi)
+- Characters no longer disappear after your first step on iPhone and iPad. (@bryanthaboi)
+- Papermon now stays off and tells you why if you also have SuperVoxel69, Voxel Diorama or Gmarc's Gen 2 Voxel Mod switched on. Switch the other mod off to use Papermon. (@bryanthaboi)
+- Papermon now needs Gen1Recomp 0.4.13 or newer, and tells you if yours is too old. (@bryanthaboi)
 
 ## 1.10.4
 

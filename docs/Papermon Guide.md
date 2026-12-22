@@ -6,7 +6,7 @@ You need an up-to-date [Gen1Recomp](https://github.com/bryanthaboi/gen1recomp) b
 
 1. Open **Mods** in the Gen1Recomp launcher. If an older Papermon is installed, remove that version first.
 2. Drop `Papermon-1.10.5.zip` onto the launcher. Enable **Papermon** for **FireRed**. Its engine permission gives the renderer access to the live layout, textures, actor poses and field effects.
-3. Launch FireRed. Papermon stays off while SuperVoxel69, `voxel_world_gen3` or `gmarcs_gen2_voxel_mod` is enabled, so disable those first. If another world renderer takes precedence, switch it off.
+3. Launch FireRed. Papermon stays off while SuperVoxel69, Voxel Diorama or Gmarc's Gen 2 Voxel Mod is enabled, so disable those first. If another world renderer takes precedence, switch it off.
 
 The same ZIP works on every platform Gen1Recomp supports. It includes the Lua source, shaders and a manifest. Gen1Recomp gets the game data from your import.
 
