@@ -265,7 +265,7 @@ do
         player={px=16,py=32,isVisible=function() return true end,jumpSpriteY=noop,walkPhase=noop,drawFlip=noop},
         ow_sprites={getDraw=function() return sheet end,pose=function() return 0 end,playerGraphicsId=function() return 1 end},
         warp_arrow={_state={visible=false}},Follower={actor=noop},field_view={},
-        field_effects={flyActive=noop,_anims={},playerReflectionPose=function() return nil,0,0 end}}
+        field_effects={flyActive=noop,collectActors=noop,_anims={},playerReflectionPose=function() return nil,0,0 end}}
     local stub=setmetatable({love={graphics=g},require=function(name) return host[name:match("[^.]+$")] or {} end},{__index=_G})
     local actors=setfenv(assert(loadfile("mods/papermon/actors.lua")),stub)({},import)
     local grid={dx=17,dz=22,compact=true,outdoor=true,key=noop,at=function() return {} end,
