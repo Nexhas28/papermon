@@ -59,6 +59,7 @@ jobs:
           print(f"new={str(new).lower()}")
           PY
 
+      # Players read these notes. The README describes how to write them.
       - name: Write the release notes
         if: steps.ver.outputs.new == 'true'
         env:
@@ -72,8 +73,8 @@ jobs:
           version = os.environ["VERSION"]
           section = re.search(rf"^## {re.escape(version)}[^\n]*\n(.*?)(?=^## |\Z)",
                               Path("CHANGELOG.md").read_text(), re.M | re.S)
-          if not section or not section[1].strip():
-              sys.exit(f"::error::Add a '## {version}' section to CHANGELOG.md")
+          if not section or not re.search(r"^- \S", section[1], re.M):
+              sys.exit(f"::error::Add a '## {version}' section with a bullet list to CHANGELOG.md")
           print(section[1].strip())
           print(f"\n## Install\n\nDownload `Papermon-{version}.zip`, drop it onto **Mods** in the "
                 "Gen1Recomp launcher and enable **Papermon** for FireRed. "
