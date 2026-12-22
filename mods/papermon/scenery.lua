@@ -150,7 +150,7 @@ local function geometry(g,interior)
         end
     end
     Terrain.draw(m,g)
-    if m.hasGlass or #m.indices>768 then m:partition(g,8,S.compact) end
+    if m.hasGlass or #m.indices>768 then m:partition(g,8,S.compact,S.mobile) end
     g:prepareContact()
     if not S.compact then Water.prepare(g) end
     g.still=Idle.room(g,m)

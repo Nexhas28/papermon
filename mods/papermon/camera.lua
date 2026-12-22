@@ -9,6 +9,25 @@ function Camera.compact(renderer,device)
     return renderer=="OpenGL ES" and device and device:find("GE8300",1,true)~=nil
 end
 
+-- A high-refresh panel can present between consecutive Game3 ticks.
+-- Interpolate only a known, uniform one-cell step. Scripted arcs, warps
+-- and custom movement tables keep their authoritative host positions.
+function Camera.substep(actor,fraction)
+    if not fraction or fraction<=0 or not actor.moving or actor.jumping or actor.jumpArc
+        or actor.surfHopping or actor.dismounting or actor.spinning then return 0,0 end
+    local frames=actor.stepFrames
+    if frames~=16 and frames~=8 and frames~=4 and frames~=2 then return 0,0 end
+    local tick=actor.progress
+    if not tick or tick<0 or tick>=frames or not actor.cellX or not actor.cellY
+        or not actor.targetX or not actor.targetY then return 0,0 end
+    local dx,dy=actor.targetX-actor.cellX,actor.targetY-actor.cellY
+    if math.abs(dx)+math.abs(dy)~=1 then return 0,0 end
+    local speed=16/frames
+    if actor.px~=actor.cellX*16+dx*tick*speed or actor.py~=actor.cellY*16+dy*tick*speed then return 0,0 end
+    local step=math.min(fraction,1)*speed
+    return dx*step,dy*step
+end
+
 -- Only scale the field buffers. Keep camera coverage, the UI and the
 -- native overlay pass tied to the original viewport. A single slow frame
 -- (including a map switch) must not cost a quality step.

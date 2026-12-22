@@ -186,9 +186,9 @@ do
         function graphics.newShader(source)
             -- The mock mod returns the filename as the shader body.
             local name=source:match("[^\n]+$")
-            if name~="air.glsl" and name~="lens.glsl" then
-                assert(not source:find("#pragma",1,true),"unexpected shader profile for "..name)
-            end
+            local precise=name=="air.glsl" or name=="lens.glsl" or name=="light.glsl" or name=="coverage.glsl"
+            local glsl3=source:find("#pragma language glsl3",1,true)==1
+            assert(glsl3==(mobile and profile.glsl3 and precise),"wrong shader profile for "..name)
             shaders[name]=source
             return create()
         end
@@ -212,6 +212,82 @@ do
             assert(not ok and tostring(err):find("injected setup failure") and live==0,"startup leak at step "..i)
         end
     end
+end
+
+-- A fast panel can reuse a shadow when poses match. A new pose, removed
+-- actor, prop or atlas edit must restore the clean scenery before filtering.
+do
+    local function noop() end
+    local function value(fn,key)
+        for i=1,100 do
+            local name,v=debug.getupvalue(fn,i)
+            if name==key then return v,i end
+            if not name then error("missing "..key) end
+        end
+    end
+    local function resource()
+        return {send=noop,setFilter=noop,getWidth=function() return 768 end,getHeight=function() return 768 end,
+            getDimensions=function() return 768,768 end}
+    end
+    local g={newCanvas=resource,newShader=resource,getSupported=function() return {glsl3=true} end,
+        getRendererInfo=function() return "OpenGL ES" end,getCanvasFormats=function() return {r16f=true} end,
+        setShader=noop,setDepthMode=noop,setBlendMode=noop}
+    local player={moving=true,cellX=2,cellY=2,targetX=3,targetY=2,px=33,py=32,progress=1,stepFrames=16}
+    local cap,rate,clock={current=0},120,{accum=1/120,STEP=1/60}
+    local host={["src.core.FrameCap"]=cap,["src.core.RefreshRate"]={hz=function() return rate end},
+        ["src.core.FixedStep"]=clock,["src.core.game3.player"]=player}
+    local env=setmetatable({love={graphics=g},require=function(name) return host[name] or {} end},{__index=_G})
+    local modules={sunmap=dofile("mods/papermon/sunmap.lua"),mesh={drawBounds=noop},instances={draw=noop}}
+    local function import(name) return modules[name] or {} end
+    modules.camera=assert(loadfile("mods/papermon/camera.lua"))({},import)
+    local render=setfenv(assert(loadfile("mods/papermon/renderer.lua")),env)({read=function() return "" end},import).render
+    local pacing=value(render,"pacing")
+    local ctx={width=900,height=800}
+    local _,motion=pacing(ctx,0)
+    assert(motion.x==.5 and motion.y==0 and player.px==33,"display pacing altered the simulation")
+    ctx.transition=true
+    assert(select(2,pacing(ctx,0)).x==0,"interpolated during warp")
+    ctx.transition=false
+    cap.current=60
+    assert(not select(2,pacing(ctx,0)),"ignored the selected frame limit")
+    cap.current,rate=120,60
+    assert(not select(2,pacing(ctx,0)),"ignored panel refresh")
+
+    local sun=value(render,"sunlight")
+    local shadow=value(sun,"shadow")
+    local _,slot=value(sun,"grid")
+    local grid={outdoor=true,originX=0,originZ=0,texture={getDimensions=function() return 16,16 end}}
+    debug.setupvalue(sun,slot,grid)
+    local target,clears,copies,actors=nil,0,0,0
+    local body={}
+    function g.setCanvas(t) target=t end
+    function g.clear(red,green,blue,alpha)
+        if target==shadow then
+            assert(red==0 and green==0 and blue==0 and alpha==1)
+            clears=clears+1
+        end
+    end
+    function g.discard(color) assert(target~=shadow or not color,"discarded a floating-point shadow") end
+    function g.draw(src)
+        if target==shadow then
+            if src==body then actors=actors+1
+            else copies=copies+1;assert(clears==copies,"shadow copy without clear") end
+        end
+    end
+    local function step(i,same,people,props)
+        sun({0,0},{-.84,.48},32,i/120,{0,0},{0,0},people,props,28,same)
+    end
+    step(0,false,body)
+    step(1,true,body)
+    assert(copies==1 and actors==1,"rebuilt a matching shadow")
+    step(2,false,body)
+    step(3,true,body,{})
+    step(4,false,body)
+    grid.paintVersion=1
+    step(5,true,body)
+    step(6,false,nil)
+    step(7,false,nil)
+    assert(copies==6 and actors==5,"stale dynamic caster or duplicate empty shadow")
 end
 
 -- Scenery shadows can trail the camera by a fraction of a tile. Never
@@ -248,6 +324,7 @@ do
     assert(sun.reusable(last,g,last.time+.1,last.centre,slope,28))
     assert(not sun.reusable(last,g,last.time+.1,{last.centre[1]+.1,0},slope,28),"stationary shadow drift")
     g.paintVersion=1
+    assert(not sun.reusable(last,g,last.time+1/120,last.centre,slope,28),"atlas flipped inside the shadow interval")
     assert(not sun.reusable(last,g,last.time+.1,last.centre,slope,28),"stale shadow after atlas refresh")
 
     local cached={grid=g,centre={12,20},slope=slope,extent=48}
