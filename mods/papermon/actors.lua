@@ -6,6 +6,7 @@ local Camera = module("camera")
 local Idle = module("idle")
 local Water = module("water")
 local Props = module("props")
+local Targets = module("targets")
 local Player = require("src.core.game3.player")
 local Objects = require("src.core.game3.objects")
 local Sprites = require("src.core.game3.ow_sprites")
@@ -35,15 +36,10 @@ local function paint()
     lg.setDepthMode()
     lg.setColorMask(true,true,true,true)
     lg.setMeshCullMode("none")
-    if atlas==poses and cache.ready then lg.setScissor(0,272,512,272)
-    else lg.setScissor() end
-    lg.clear(0,0,0,0)
-    if atlas==poses and not posesReady then
-        lg.setScissor(0,272,512,272)
-        lg.clear(0,0,0,0)
-        posesReady=true
-    end
     lg.setScissor()
+    if atlas==poses and cache.ready then Targets.erase(0,272,512,272)
+    else lg.clear(0,0,0,0) end
+    if atlas==poses then posesReady=true end
     lg.setColor(1,1,1,1)
     lg.setBlendMode("alpha")
     if atlas==poses then cache.ready=true end
@@ -627,9 +623,7 @@ function A.warmup()
     lg.setCanvas(poses)
     lg.setScissor()
     lg.clear(0,0,0,0)
-    lg.setScissor(0,272,512,272)
-    lg.clear(0,0,0,0)
-    lg.setScissor()
+    Targets.erase(0,272,512,272)
     lg.pop()
     posesReady=true
 end

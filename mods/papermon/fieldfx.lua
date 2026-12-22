@@ -14,7 +14,7 @@ local Hooks=require("src.mods.Runtime")
 local _,module=...
 local Targets=module("targets")
 local FX={}
-local effects,fallback,backdrop
+local effects,fallback,backdrop,mirrored
 
 local function reset()
     G.origin()
@@ -96,14 +96,9 @@ function FX.finishUI()
     local edges=canvas and Fade._wipe
     if not edges or G.getCanvas()~=canvas then return end
     G.push("all")
-    if edges.lhs>0 then
-        G.setScissor(0,0,edges.lhs,Display.H)
-        G.clear(0,0,0,0)
-    end
-    if edges.rhs<Display.W then
-        G.setScissor(edges.rhs,0,Display.W-edges.rhs,Display.H)
-        G.clear(0,0,0,0)
-    end
+    G.setScissor()
+    if edges.lhs>0 then Targets.erase(0,0,edges.lhs,Display.H) end
+    if edges.rhs<Display.W then Targets.erase(edges.rhs,0,Display.W-edges.rhs,Display.H) end
     -- The map banner is painted before the native strips. Restore its
     -- visible portion using the UI plane's own scale and letterbox offset.
     if rects then
@@ -176,8 +171,21 @@ function FX.native(ctx)
     G.draw(ctx.worldCanvas,0,0,0,ctx.width/ctx.vw,ctx.height/ctx.vh)
     return FX.finish(ctx,fallback)
 end
+
+function FX.orient(image)
+    local ok,Host=pcall(require,"src.render.Renderer")
+    if not ok or type(Host)~="table" or not Host.mirrorsWorldOverride or not Host.mirrorsWorldOverride() then return image end
+    local w,h=image:getDimensions()
+    mirrored=Targets.fit(mirrored,w,h)
+    reset()
+    G.setCanvas(mirrored)
+    G.setBlendMode("replace","premultiplied")
+    G.draw(image,0,h,0,1,-1)
+    reset()
+    return mirrored
+end
 function FX.disposeField(release)
-    release(effects,fallback)
+    release(effects,fallback,mirrored)
     Targets.release(backdrop)
 end
 return FX

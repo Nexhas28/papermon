@@ -90,14 +90,15 @@ mod.content.render_pipelines:register("papermon:hd", {
     drawWorld = function(ctx)
         if gen2 then return module("johto").render(ctx) end
         if ctx.generation ~= 3 then return end
-        if ownsField and not hasDepth() then return module("fieldfx").native(ctx) end
+        local fx=module("fieldfx")
+        if ownsField and not hasDepth() then return fx.orient(fx.native(ctx)) end
         local ok,result=pcall(scene,ctx)
-        if ok and result then return result end
+        if ok and result then return fx.orient(result) end
         if not ok and not failed[result] then
             failed[result]=true
             print("[papermon] Native field fallback: "..tostring(result))
         end
-        return module("fieldfx").native(ctx)
+        return fx.orient(fx.native(ctx))
     end,
     invalidate = invalidate
 })

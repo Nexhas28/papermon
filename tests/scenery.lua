@@ -1754,6 +1754,12 @@ do
         return {vertices={},indices={},upload=noop,contactShadow=noop,actorQuad=function() builds=builds+1 end}
     end
     function dependencies.props.batch() return {draws={}} end
+    local wipes,strips=0,0
+    function graphics.clear() wipes=wipes+1 end
+    dependencies.targets={erase=function(x,y,w,h)
+        assert(x==0 and y==272 and w==512 and h==272,"erased cached poses")
+        strips=strips+1
+    end}
     local cached=loadActors({},function(name) return dependencies[name] end)
     cached.update(ctx,grid)
     cached.update(ctx,grid)
@@ -1768,6 +1774,7 @@ do
     frame,mirror=0,false
     cached.update(ctx,grid)
     assert(paints==3 and builds==5,"animation or mirrored atlas entry lost")
+    assert(wipes==1 and strips==2,"a new pose cleared the cached ones")
     sheet.image={}
     cached.update(ctx,grid)
     cached.update(ctx,grid,nil,true)
