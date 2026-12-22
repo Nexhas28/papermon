@@ -566,14 +566,14 @@ vec4 effect(vec4 col, Image tex, vec2 uv, vec2 screen) {
 #endif
 }
 #else
-extern vec2 sheetSize;
+extern highp vec2 sheetSize;
 // Clamp all views of a face to the same part of the sheet. Atlas
 // neighbours change on a patch rebuild. Half a texel of unguarded
 // filtering changes colours in the reflected view, and alpha in the
 // shadow pass, even when the main image samples the correct texel.
-vec2 bounded(vec2 p) {
-    vec2 lo=clampArea.xy*sheetSize,hi=clampArea.zw*sheetSize;
-    vec2 inset=min(.5*(hi-lo),vec2(.50));
+highp vec2 bounded(highp vec2 p) {
+    highp vec2 lo=clampArea.xy*sheetSize,hi=clampArea.zw*sheetSize;
+    highp vec2 inset=min(.5*(hi-lo),vec2(.50));
     return clamp(p,lo+inset,hi-inset)/sheetSize;
 }
 #if !defined(SUN_PASS) && !defined(MIRROR_PASS)
@@ -598,15 +598,17 @@ extern vec4 trayLight;
 // Preserve flat texels at native scale. Integrate just the fraction of a
 // display pixel crossing a texel boundary, and fence it inside this face's
 // source rectangle so a neighbouring atlas cell cannot tint the silhouette.
-vec2 sharpPixel(vec2 uv,bool water) {
+highp vec2 sharpPixel(highp vec2 uv,bool water) {
     // All horizontal water faces use one map pixel per source pixel.
     // Compute the sampling footprint in world space before adding the
     // integer sheet offset, which changes when a patch is rebuilt.
-    vec2 mapped=uv*sheetSize;
-    vec2 p=water ? continuousXZ*16. : mapped;
-    vec2 halfStep=floor(p+.5);
-    vec2 coverage=clamp(fwidth(p)*.90,vec2(.0001),vec2(1.));
-    vec2 q=halfStep+clamp((p-halfStep)/coverage,vec2(-.5),vec2(.5));
+    // Keep every intermediate highp. Above 1024 atlas pixels, mediump
+    // can round a half-texel inset onto a neighbouring grass or bank tile.
+    highp vec2 mapped=uv*sheetSize;
+    highp vec2 p=water ? continuousXZ*16. : mapped;
+    highp vec2 halfStep=floor(p+.5);
+    highp vec2 coverage=clamp(fwidth(p)*.90,vec2(.0001),vec2(1.));
+    highp vec2 q=halfStep+clamp((p-halfStep)/coverage,vec2(-.5),vec2(.5));
     if (water) q+=floor(mapped-p+.5);
     return bounded(q);
 }
@@ -797,7 +799,7 @@ vec4 effect(vec4 col, Image tex, vec2 uv, vec2 screen) {
         return vec4(mix(water.rgb*light,vec3(1.),backgroundFlash),water.a);
     }
 #endif
-    vec2 coord=tileUV;
+    highp vec2 coord=tileUV;
     if (k>=0. && (k<4. || k==5. || k==6. || (k>=10. && k<15.))) {
 #if defined(SUN_PASS) || defined(MIRROR_PASS)
         coord=bounded(coord*sheetSize);

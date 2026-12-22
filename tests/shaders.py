@@ -39,7 +39,8 @@ def check_water_lighting(source):
     # The compact effect once forced ripples and reef foam to an opaque,
     # lit white surface instead of drawing their animated cutouts.
     body = "".join(source.split())
-    compact = body.partition("#ifdefCOMPACTexternImagecontactMask;")[2].partition("#elseexternvec2sheetSize;")[0]
+    compact, _, full = body.partition("#ifdefCOMPACTexternImagecontactMask;")[2].partition("#elseexternhighpvec2sheetSize;")
+    assert full, "Keep the terrain sheet size at highp precision"
     effect = compact.partition("vec4effect(")[2]
     mark = compact.partition("vec4waterMark(floatk){")[2].partition("externImageao;")[0]
     assert effect and mark, "Draw compact ripples and reef foam with waterMark"
@@ -53,7 +54,6 @@ def check_water_lighting(source):
 
     # Desktop flowing water returned before the cave falloff and stayed lit
     # like daylight in dark caves. Both paths must share one cave term.
-    full = body.partition("#elseexternvec2sheetSize;")[2]
     flowing = full.partition("if(flowing(k)){")[2].partition("return")[0]
     assert "if(indoors<.5)light*=mix(vec3(1.),vec3(.854,.785,.926),dusk);" in flowing
     assert "elseif(cave>.5)light=caveLight(p,visibility,sun)+lampLight(p);" in flowing
@@ -282,11 +282,17 @@ def check(folder, shader, variant=""):
     if shader.stem == "light" and variant == "#define COMPACT\n":
         coordinates["light"]["waterMark"] = ("at", "edge", "q", "foam")
     if shader.stem == "light" and not variant:
+        # A half-texel inset can round onto the next tile on large ES atlases.
+        coordinates["light"].update(bounded=("p", "lo", "hi", "inset"),
+                                    sharpPixel=("uv", "mapped", "p", "halfStep", "coverage", "q"),
+                                    effect=("coord",))
         coordinates["light"].update(shade=("p", "uv"), surfaceShadow=("uv", "p", "spacing", "cell", "start", "at"))
         if "shade(worldPos," not in source:
             raise SystemExit("Pass the full-precision world position directly to shade")
     for function, names in coordinates.get(shader.stem, {}).items():
         body = result.stdout.partition("Function Definition: " + function + "(")[2].split("Function Definition:")[0]
+        if function in ("bounded", "sharpPixel") and " global highp " not in body.partition("\n")[0]:
+            raise SystemExit(f"{shader}: {function} must return highp coordinates")
         if variant and function in ("fountainPool", "fountainWater") and "'continuousXZ'" in body:
             raise SystemExit("Compact fountain sampled light-map UVs as world coordinates")
         for name in names:
