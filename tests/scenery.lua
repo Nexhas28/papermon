@@ -1793,17 +1793,41 @@ do
     assert(paints==5 and builds==8 and uploaded[1]==x and uploaded[3]==z,"connected pose drifted or repainted")
     cached.update(ctx,grid)
     assert(uploaded[1]+12==x and uploaded[3]+40==z,"pose retained the previous map origin")
-    local calls=0
-    function fx.collectActors() calls=calls+1 end
-    cached.update(ctx,grid)
-    assert(calls==0,"collected redundant flat grass covers")
-    grid.springs=true
-    cached.update(ctx,grid)
-    assert(calls==1,"skipped NPC hot springs")
-    grid.springs=false
-    fx._anims={{kind="emote"}}
-    cached.update(ctx,grid)
-    assert(calls==2,"skipped active field effect")
+    -- Mods add upright actors here even when no field effect is running.
+    -- They need a contact shadow indoors, and flat grass covers stay out.
+    local extra,size,drawn
+    dependencies.mesh.indoorDepth=Mesh.indoorDepth
+    function fx.collectActors(list) list[1]=extra end
+    function dependencies.mesh.new()
+        return {vertices={},indices={},upload=noop,contactShadow=function(_,_,_,_,_,_,_,p) drawn.shadow=p.w end,
+            actorQuad=function(_,_,_,_,_,_,w,h,sx) size[#size+1]=w.."x"..h;drawn.scale=sx*16 end}
+    end
+    local surface,outdoor=grid.actorSurface,grid.outdoor
+    function grid.actorSurface() return 0 end
+    local function packed(a)
+        extra,size,drawn=a,{},{}
+        cached.update(ctx,grid,nil,true)
+        return size[#size]
+    end
+    local wanted
+    local modded={x=16,y=16,facing="down",renderer={draw=function() drawn.mod=true end}}
+    for _,open in ipairs({true,false}) do
+        grid.outdoor=open
+        modded.renderer.drawSize=nil
+        assert(packed(modded)=="48x48" and drawn.mod,"mod actor missing")
+        function modded.renderer.drawSize() return unpack(wanted) end
+        wanted={95,300}
+        assert(packed(modded)=="96x128" and (open or drawn.shadow==96),"mod actor box not sized or clamped")
+        assert(drawn.scale==1,"scaled an actor that did not ask")
+        wanted={48,48,.5}
+        assert(packed(modded)=="48x48" and drawn.scale==.5,"mod actor scale lost")
+        modded.renderer.drawSize=function() error("broken mod") end
+        assert(packed(modded)=="48x48","a failing drawSize lost the actor")
+    end
+    packed({kind="field_effect_grass",x=16,y=16,draw=function() drawn.grass=true end})
+    assert(not drawn.grass,"drew redundant flat grass covers")
+    grid.actorSurface,grid.outdoor=surface,outdoor
+    extra=nil
 
     -- A mirrored step shares the source frame's transparent foot rows.
     -- Changing frames must update both the cast and the packed floor UV.
@@ -1862,7 +1886,7 @@ do
     cached.update(ctx,grid,nil,true)
     assert(drop==0 and ring==1.78,"submerged frame lifted above water")
 
-    -- Non-compact grids share the same actor caching, effect skip, and stream=true uploads.
+    -- Non-compact grids share the same actor caching, effect collection, and stream=true uploads.
     local streamFlags,desktopPaints,desktopBuilds,desktopCalls={},0,0,0
     function graphics.draw() desktopPaints=desktopPaints+1 end
     function fx.collectActors() desktopCalls=desktopCalls+1 end
@@ -1883,7 +1907,7 @@ do
     fx._anims={}
     desktop.update(ctx,grid)
     desktop.update(ctx,grid)
-    assert(desktopPaints==1 and desktopBuilds==1 and desktopCalls==0,"non-compact actor cache bypassed")
+    assert(desktopPaints==1 and desktopBuilds==1 and desktopCalls==2,"non-compact actor cache bypassed")
     assert(#streamFlags>0 and streamFlags[1]==true,"non-compact actor upload omitted stream=true")
     grid.outdoor=false
     local first,second,third={},{},{}
