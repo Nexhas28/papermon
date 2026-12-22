@@ -1,12 +1,12 @@
-# Papermon 1.10.4 guide
+# Papermon 1.10.5 guide
 
 ## Install
 
-You need an up-to-date [Gen1Recomp](https://github.com/bryanthaboi/gen1recomp) build with the Gen 3 world rendering hook, and your own FireRed import. Papermon was checked with Gen1Recomp 0.4.13. The original 0.2.62 application bundle lacks the hook.
+You need an up-to-date [Gen1Recomp](https://github.com/bryanthaboi/gen1recomp) build with the Gen 3 world rendering hook, and your own FireRed import. Papermon needs Gen1Recomp 0.4.13 or newer. The original 0.2.62 application bundle lacks the hook.
 
 1. Open **Mods** in the Gen1Recomp launcher. If an older Papermon is installed, remove that version first.
-2. Drop `Papermon-1.10.4.zip` onto the launcher. Enable **Papermon** for **FireRed**. Its engine permission gives the renderer access to the live layout, textures, actor poses and field effects.
-3. Launch FireRed. If a second world renderer takes precedence, switch it off.
+2. Drop `Papermon-1.10.5.zip` onto the launcher. Enable **Papermon** for **FireRed**. Its engine permission gives the renderer access to the live layout, textures, actor poses and field effects.
+3. Launch FireRed. Papermon stays off while SuperVoxel69, `voxel_world_gen3` or `gmarcs_gen2_voxel_mod` is enabled, so disable those first. If another world renderer takes precedence, switch it off.
 
 The same ZIP works on every platform Gen1Recomp supports. It includes the Lua source, shaders and a manifest. Gen1Recomp gets the game data from your import.
 

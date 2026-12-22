@@ -2,7 +2,7 @@
 
 [![Watch the Papermon launch trailer](docs/images/trailer.jpg)](https://github.com/Nexhas28/papermon/releases/download/v1.10.4/Papermon-Launch-Trailer.mp4)
 
-**[Download Papermon 1.10.4](https://github.com/Nexhas28/papermon/releases/latest)** · [Watch the trailer](https://github.com/Nexhas28/papermon/releases/download/v1.10.4/Papermon-Launch-Trailer.mp4) · [Read the guide](docs/Papermon%20Guide.md)
+**[Download Papermon 1.10.5](https://github.com/Nexhas28/papermon/releases/latest)** · [Watch the trailer](https://github.com/Nexhas28/papermon/releases/download/v1.10.4/Papermon-Launch-Trailer.mp4) · [Read the guide](docs/Papermon%20Guide.md)
 
 Papermon is an HD-2D field renderer for FireRed in [Gen1Recomp](https://github.com/bryanthaboi/gen1recomp). It turns the maps, tiles and sprites from your own import into a 3D field with connected streets, furnished interiors, animated water, shadows and depth of field. Press **F7** to cycle the views: 3D, Original, HGSS and Off.
 
@@ -25,7 +25,7 @@ It also includes a Crystal preview covering the upstairs bedroom in New Bark Tow
 ## Install
 
 1. Open **Mods** in the Gen1Recomp launcher.
-2. Download `Papermon-1.10.4.zip` from the [latest release](https://github.com/Nexhas28/papermon/releases/latest). Drop it onto the launcher and enable **Papermon** for FireRed.
+2. Download `Papermon-1.10.5.zip` from the [latest release](https://github.com/Nexhas28/papermon/releases/latest). Drop it onto the launcher and enable **Papermon** for FireRed.
 3. Start the game and press **F7** to choose a view.
 
 Papermon needs an up-to-date Gen1Recomp build and your own game import. No ROM or game data is included. The [guide](docs/Papermon%20Guide.md) covers requirements, controls and compatibility.
