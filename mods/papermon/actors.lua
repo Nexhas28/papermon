@@ -290,17 +290,18 @@ local function pose(m,g,gid,px,py,dir,phase,flip,opts,dx,dy,mounted,support,seat
     end
 end
 
--- A renderer may ask for a larger box: renderer:drawSize(facing) -> w,h.
+-- A renderer may ask for a larger box and a world scale for its pose:
+-- renderer:drawSize(facing) -> w,h[,scale]. Scaling the quad keeps every pixel.
 local function boxSize(a)
     local r=a.renderer
-    if not (r and r.drawSize) then return 48,48 end
-    local ok,w,h=pcall(r.drawSize,r,a.facing)
-    if not (ok and tonumber(w) and tonumber(h)) then return 48,48 end
+    if not (r and r.drawSize) then return 48,48,1 end
+    local ok,w,h,k=pcall(r.drawSize,r,a.facing)
+    if not (ok and tonumber(w) and tonumber(h)) then return 48,48,1 end
     w=math.min(128,math.max(48,math.ceil(w)))
-    return w+w%2,math.min(128,math.max(48,math.ceil(h)))
+    return w+w%2,math.min(128,math.max(48,math.ceil(h))),math.min(4,math.max(.25,tonumber(k) or 1))
 end
 local function custom(m,g,a,grid)
-    local w,h=boxSize(a)
+    local w,h,k=boxSize(a)
     local u,v=slot(w,h)
     if not u then return end
     local cx,cy=a.x+8-u-w/2,a.y+16-v-h
@@ -313,7 +314,7 @@ local function custom(m,g,a,grid)
     local support=grid:actorSurface(a.x/16,a.y/16)
     local hidden=a.hideReflection or a.eventObject and a.eventObject.hideReflection
     -- Custom renderers supply a centred pose but no readable source sheet.
-    m:actorQuad(x,support+.02,z,u,v,w,h,sx,sy,actorKind(hidden),0,support)
+    m:actorQuad(x,support+.02,z,u,v,w,h,sx*k,sy*k,actorKind(hidden),0,support)
     if not grid.outdoor then
         g:contactShadow(grid,x,z,1,support,0,{u=u,v=v,w=w,h=h})
     end
