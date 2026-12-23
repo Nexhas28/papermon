@@ -20,5 +20,6 @@ end)
 
 - Papermon asks about twice a second, never while drawing.
 - Return `nil` while your clock should not count, for example when your own option is off.
+- During a poll, removing a clock takes effect immediately. New or replacement clocks start on the next poll.
 - A clock that raises an error is logged once and dropped.
 - `api.unregister(id)` removes yours, and `api.hours()` gives the last hour a clock gave, or `nil`.

@@ -33,6 +33,38 @@ do
     api.unregister("b")
 end
 
+-- A clock may withdraw while being asked. The next clock still gets a turn.
+do
+    api.register("first",function() api.unregister("first") end,1)
+    api.register("fallback",function() return 9 end)
+    t=t+1
+    TimeOfDay.update(t)
+    assert(api.hours()==9,"self-removal must not skip the fallback")
+    api.unregister("fallback")
+end
+
+-- A failure belongs to the callback that ran, even if it replaced itself.
+do
+    local calls=0
+    api.register("earlier",function() calls=calls+1 end,2)
+    api.register("changing",function()
+        api.register("changing",function() return 17 end,1)
+        error("old clock failed")
+    end,1)
+    api.register("fallback",function() return 9 end)
+    local print0=print
+    print=function() end
+    t=t+1
+    TimeOfDay.update(t)
+    print=print0
+    assert(calls==1 and api.hours()==9,"continue the same poll after a failure")
+    TimeOfDay.update(t)
+    assert(api.hours()==17,"the replacement survives and starts on the next poll")
+    api.unregister("earlier")
+    api.unregister("changing")
+    api.unregister("fallback")
+end
+
 -- A failing clock is dropped, not retried every frame.
 do
     local fails=0
