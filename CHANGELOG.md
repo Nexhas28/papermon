@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.12.2
+
+- The 3D battle scene stays visible when you open the bag on Kanto Gear’s companion screen. (@Nexhas28)
+- Kanto Gear keeps showing battle messages after you back out of the bag or throw a Poké Ball. (@Nexhas28)
+
 ## 1.12.1
 
 - Battle Scenes now shares Papermon’s version number. Install the new Battle Scenes ZIP once to get future updates through the launcher.
