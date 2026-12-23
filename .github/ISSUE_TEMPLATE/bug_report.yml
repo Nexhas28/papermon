@@ -1,0 +1,91 @@
+name: Bug report
+description: Something in Papermon looks wrong or does not work.
+labels: ["bug"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What goes wrong?
+      description: Say what you see, what you expected, and how to make it happen. A screenshot helps a lot. You can write in any language.
+    validations:
+      required: true
+
+  - type: input
+    id: location
+    attributes:
+      label: Where in the game?
+      placeholder: Viridian City, beside the pond
+    validations:
+      required: true
+
+  - type: dropdown
+    id: game
+    attributes:
+      label: Which game?
+      options:
+        - FireRed
+        - Crystal
+    validations:
+      required: true
+
+  - type: dropdown
+    id: view
+    attributes:
+      label: Which Papermon views show the problem?
+      description: Press F7, or use the PAPERMON row in FireRed's Options, to change the view. Pick every view that shows it.
+      multiple: true
+      options:
+        - 3D
+        - Original
+        - HGSS
+        - "Off"
+        - Not sure
+    validations:
+      required: true
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: What do you play on?
+      options:
+        - Windows
+        - macOS
+        - Linux
+        - Android
+        - iPhone or iPad
+        - Handheld console
+        - Other
+    validations:
+      required: true
+
+  - type: input
+    id: device
+    attributes:
+      label: Which device or graphics card?
+      placeholder: Galaxy S25, Steam Deck or GeForce RTX 3060
+    validations:
+      required: true
+
+  - type: input
+    id: papermon
+    attributes:
+      label: Papermon version
+      description: Shown under Papermon in the launcher's Mods list.
+      placeholder: 1.10.7
+    validations:
+      required: true
+
+  - type: input
+    id: engine
+    attributes:
+      label: Gen1Recomp version
+      description: Shown in the launcher.
+      placeholder: 0.4.20
+    validations:
+      required: true
+
+  - type: input
+    id: mods
+    attributes:
+      label: Which other mods are switched on?
+      placeholder: None
