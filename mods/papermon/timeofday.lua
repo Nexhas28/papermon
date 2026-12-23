@@ -2,15 +2,55 @@
 -- attribution term under Section 7(b). See LICENSE and ATTRIBUTION.md.
 -- This notice covers every file in this folder.
 
--- The hour of the day, as other mods tell it. Papermon keeps no clock: any mod
--- can register one through exports.timeOfDay, and with nobody answering there
--- is no hour. Nothing here draws; the field may read TimeOfDay.hours().
+-- The time of day outdoors. Papermon keeps no clock: any mod can tell it the
+-- hour through exports.timeOfDay, and with nobody answering the field stays
+-- in daylight. The looks follow the hours SuperVoxel69 uses, each blending
+-- straight into the next, so the time of day reads the same in every view.
 local TimeOfDay={}
 
--- How often the hour is asked for, in seconds.
+-- dusk: Papermon's evening light (0 day, 1 sunset; above .5 the windows glow).
+-- light: what is left of the outdoor light per channel. The shaders take it as
+-- timeShade, 1-light, so a shader that is never told keeps the day. Lit
+-- windows are added after it and stay bright.
+TimeOfDay.LOOKS={
+    day={dusk=0,light={1,1,1}},
+    dawn={dusk=.55,light={.94,.94,.84}},
+    golden={dusk=.45,light={.95,1,.88}},
+    dusk={dusk=1,light={.9,.93,.81}},
+    violet={dusk=.8,light={.62,.73,.93}},
+    night={dusk=.55,light={.39,.57,.86}},
+}
+-- Hours from 6:00, past midnight counted on (28.5 is 4:30).
+TimeOfDay.DIAL={{6,"dawn"},{7.5,"day"},{15,"day"},{16.5,"golden"},{18,"dusk"},{18.75,"violet"},
+    {19.5,"night"},{28.5,"night"},{29.25,"violet"},{30,"dawn"}}
+-- How often the hour is asked for, and how fast a jump in it settles.
 TimeOfDay.ASK=.5
+TimeOfDay.SETTLE=1
 
-local hours,asked=nil,-math.huge
+local function blend(out,a,b,u)
+    local v=1-u
+    out.dusk=a.dusk*v+b.dusk*u
+    for i=1,3 do out.light[i]=a.light[i]*v+b.light[i]*u end
+    return out
+end
+
+-- The look at an hour (0-24), written into out. Nothing is allocated.
+function TimeOfDay.lookAt(hours,out)
+    local h=hours%24
+    if h<6 then h=h+24 end
+    local dial,looks=TimeOfDay.DIAL,TimeOfDay.LOOKS
+    for i=1,#dial-1 do
+        local a,b=dial[i],dial[i+1]
+        if h<b[1] then return blend(out,looks[a[2]],looks[b[2]],(h-a[1])/(b[1]-a[1])) end
+    end
+    return blend(out,looks.dawn,looks.dawn,0)
+end
+
+local function fresh() return {dusk=0,light={1,1,1}} end
+local current,target=fresh(),fresh()
+local shade={0,0,0}
+local hours,asked,last=nil,-math.huge,nil
+local stamp=0
 
 -- Other mods' clocks, highest priority first (ties by id, never load order).
 local providers={}
@@ -48,7 +88,7 @@ function api.unregister(id)
     end
     asked=-math.huge
 end
--- The last hour a clock gave, or nil when no mod gives one.
+-- The hour Papermon is drawing, or nil when no mod gives one.
 function api.hours() return hours end
 TimeOfDay.api=api
 TimeOfDay.hours=api.hours
@@ -60,9 +100,26 @@ end
 -- Once a frame, before the field is drawn.
 function TimeOfDay.update(t)
     t=t or now()
-    if t-asked<TimeOfDay.ASK then return end
-    asked=t
-    hours=ask()
+    if t-asked>=TimeOfDay.ASK then
+        asked=t
+        hours=ask()
+        if hours then TimeOfDay.lookAt(hours,target) else blend(target,TimeOfDay.LOOKS.day,TimeOfDay.LOOKS.day,0) end
+    end
+    local k=last and math.min(1,(t-last)/TimeOfDay.SETTLE*5) or 1
+    last=t
+    local moved=math.abs(current.dusk-target.dusk)
+    for i=1,3 do moved=moved+math.abs(current.light[i]-target.light[i]) end
+    if moved==0 then return end
+    blend(current,current,target,moved<.005 and 1 or k)
+    for i=1,3 do shade[i]=1-current.light[i] end
+    stamp=stamp+1
 end
+
+function TimeOfDay.dusk() return current.dusk end
+-- 1-light per channel, as the shaders' timeShade.
+function TimeOfDay.shade() return shade end
+-- Changes whenever the look does (for the compact field's uniform cache).
+function TimeOfDay.stamp() return stamp end
+function TimeOfDay.current() return current end
 
 return TimeOfDay

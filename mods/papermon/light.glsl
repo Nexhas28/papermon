@@ -35,6 +35,9 @@ extern highp vec4 gridBounds;
 extern float backgroundFlash;
 extern float indoors;
 extern float dusk;
+// The time of day outdoors (timeofday.lua): how much of each channel of the
+// daylight is gone. 0, as a shader that is never told, keeps the day.
+extern vec3 timeShade;
 extern float cave;
 #endif
 varying mediump vec4 surface;
@@ -199,6 +202,7 @@ vec4 position(mat4 tp,vec4 vertex) {
     if (kind==1.) light*=vec3(.76,.88,.84);
     if (water) light*=1.+.06*sin((p.z+worldOffset.y)*13.+moment*2.);
     if (actor || (kind>=7. && kind<=9.)) light=vec3(1.);
+    if (indoors<.5) light*=1.-timeShade;
     tint*=light;
     surface.x=clamp(1.-p.y*4.,0.,1.)*.78;
     if (streetDepth>0. && p.y<-.05) {
@@ -589,6 +593,7 @@ extern float lampPower;
 extern highp vec4 gridBounds;
 extern float indoors;
 extern float dusk;
+extern vec3 timeShade;
 extern float cave;
 extern vec2 focus;
 extern bool removeForeground;
@@ -796,6 +801,7 @@ vec4 effect(vec4 col, Image tex, vec2 uv, vec2 screen) {
         vec3 light=mix(vec3(.74,.816,.93),vec3(1.02,1.01,1.),visibility*(.48+.52*sun));
         if (indoors<.5) light*=mix(vec3(1.),vec3(.854,.785,.926),dusk);
         else if (cave>.5) light=caveLight(p,visibility,sun)+lampLight(p);
+        if (indoors<.5) light*=1.-timeShade;
         return vec4(mix(water.rgb*light,vec3(1.),backgroundFlash),water.a);
     }
 #endif
@@ -922,6 +928,9 @@ vec4 effect(vec4 col, Image tex, vec2 uv, vec2 screen) {
     vec3 bounced=lampLight(p);
     illumination+=bounced;
     if (actor) illumination=max(illumination,mix(vec3(.984,.952,.96),vec3(.95,.86,.906),dusk*(1.-indoors)));
+    // Night dims the light outdoors. Lit windows are mixed in after it.
+    vec3 dayLeft=indoors<.5 ? 1.-timeShade : vec3(1.);
+    illumination*=dayLeft;
     if (trayLight.w>0. || displayLight.w>0.) {
         vec3 a=p-displayLight.xyz, b=p-trayLight.xyz;
         illumination+=vec3(.045,.174,.26)*displayLight.w*exp(-dot(a,a)*.88)
@@ -973,7 +982,7 @@ vec4 effect(vec4 col, Image tex, vec2 uv, vec2 screen) {
     if(k==11. || k==12.) color=max(color,base*.86)*vec3(1.16,1.05,1.0);
     vec3 excess=max(color-.70,vec3(0.));
     color=min(color,vec3(.70))+.32*(1.-exp(-excess*3.13));
-    if (below) color=mix(color,vec3(.55,.69,.84),.32*smoothstep(0.,streetDepth,-p.y));
+    if (below) color=mix(color,vec3(.55,.69,.84)*dayLeft,.32*smoothstep(0.,streetDepth,-p.y));
     else if (k==2.) color=pool(color,p,px.rgb,visibility,clouds);
     if (polished) {
         vec4 mirror=Texel(reflections,reflectedUV(p));
@@ -984,7 +993,7 @@ vec4 effect(vec4 col, Image tex, vec2 uv, vec2 screen) {
     if (!actor && !decal && indoors<.5) {
         // Sun through leaves, with an aerial tint in the distance.
         float veil=smoothstep(3.,13.,centre.y-p.z)*.158;
-        color=mix(color,mix(vec3(.70,.832,.855),vec3(.882,.62,.585),dusk),veil);
+        color=mix(color,mix(vec3(.70,.832,.855),vec3(.882,.62,.585),dusk)*dayLeft,veil);
     }
     if (!actor && !decal && k!=16.) color=mix(color,vec3(1.),backgroundFlash);
     return vec4(color,k==-4. ? .52 : px.a);
