@@ -39,21 +39,27 @@ vec2 lightingAt(vec2 uv,float depth,float defocus) {
     // Read texel centres so the depth test precedes any interpolation
     // between an actor and the floor. The weights sum to four.
     vec2 cell=uv*volumeSize;
-    const int taps=4;
     vec2 start=floor(cell-.5)-.5;
+    // The tent is separable, the depth test isn't. Compute eight axis
+    // weights once but still test each of the sixteen original depths.
+    vec4 x=start.x+vec4(0.,1.,2.,3.);
+    vec4 wx=max(vec4(0.),1.-.5*abs(x-cell.x));
+    highp vec4 u=x/volumeSize.x;
     vec3 total=vec3(0.);
     float hazeLight=0.;
-    for (int j=0;j<taps;j++) {
-        for (int i=0;i<taps;i++) {
-            vec2 at=start+vec2(float(i),float(j));
-            vec3 q=Texel(atmosphere,at/volumeSize).rgb;
-            float distance=abs((q.b-.5)*32.-depth);
-            vec2 weight=max(vec2(0.),1.-.5*abs(at-cell));
-            float affinity=1.-smoothstep(.079,.306,distance);
-            float w=weight.x*weight.y;
-            total+=vec3(q.rg,1.)*(affinity*w);
-            hazeLight+=q.r*w;
-        }
+    for (int j=0;j<4;j++) {
+        float y=start.y+float(j);
+        highp float v=y/volumeSize.y;
+        vec3 a=Texel(atmosphere,vec2(u.x,v)).rgb;
+        vec3 b=Texel(atmosphere,vec2(u.y,v)).rgb;
+        vec3 c=Texel(atmosphere,vec2(u.z,v)).rgb;
+        vec3 d=Texel(atmosphere,vec2(u.w,v)).rgb;
+        vec4 light=vec4(a.r,b.r,c.r,d.r);
+        vec4 distance=abs((vec4(a.b,b.b,c.b,d.b)-.5)*32.-depth);
+        vec4 w=wx*max(0.,1.-.5*abs(y-cell.y));
+        vec4 visible=w*(1.-smoothstep(.079,.306,distance));
+        total+=vec3(dot(light,visible),dot(vec4(a.g,b.g,c.g,d.g),visible),dot(vec4(1.),visible));
+        hazeLight+=dot(light,w);
     }
     // A blurred silhouette needs the surrounding haze too. Fall back
     // to the same four phases where none resolve a thin foreground edge.

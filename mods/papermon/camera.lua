@@ -32,22 +32,44 @@ end
 -- native overlay pass tied to the original viewport. A single slow frame
 -- (including a map switch) must not cost a quality step.
 local budgets={1024,832,704,608,528}
-function Camera.budget(state,now,moving,cap)
-    -- Start dense screens at roughly half a megapixel. Allow a faster
-    -- panel to earn back the higher settings after a stable interval.
-    local level=state.level or 3
-    if state.cap~=cap then
+-- On smaller screens the top tier is native. Skip any step that saves
+-- less than 10% of the pixels: changing size also rebuilds field targets.
+local function nativeLevel(pixels)
+    if not pixels or pixels>budgets[1]^2 then return end
+    for i=#budgets,1,-1 do
+        if budgets[i]^2>=pixels*.9 then return i end
+    end
+end
+function Camera.budget(state,now,moving,cap,ctx)
+    local pixels=ctx and ctx.width*ctx.height
+    if state.cap~=cap or state.pixels~=pixels then
+        if state.pixels~=pixels then
+            state.pixels,state.nativeLevel=pixels,nativeLevel(pixels)
+            state.level,state.walk=nil,nil
+        end
         state.last,state.fastUntil,state.cap=nil,nil,cap
         state.stable=0
     end
-    if moving then state.walk=now end
-    local active=state.walk and now-state.walk<.08
+    if state.nativeLevel==#budgets then return budgets[1] end
+    -- Dense panels still start at roughly half a megapixel.
+    local level=state.level or state.nativeLevel or 3
+    if ctx and ctx.transition then state.walk=nil
+    elseif moving then state.walk=now end
+    -- At low frame rates the single stationary tick between two steps
+    -- can take longer than the normal grace period. Keep that one gap.
+    local active=state.walk and (now-state.walk<.08 or state.walk==state.last and now-state.walk<.25)
     local dt=state.last and now-state.last
     state.last=active and now or nil
-    if not active or not dt or dt<=0 or dt>.08 then
-        state.time,state.frames,state.slow=0,0,false
-    else
-        state.time=state.time+math.min(dt,.04)
+    if not active or not dt or dt<=0 then
+        state.time,state.frames,state.slow,state.stalled=0,0,false,false
+    elseif moving and dt>.08 and not state.stalled then
+        -- Ignore one hitch per window, but keep sampling even when
+        -- consecutive frames take longer than 80 ms.
+        state.stalled=true
+    elseif moving then
+        -- A brief stop between steps keeps the sample, but only walking
+        -- frames can trigger a resize.
+        state.time=state.time+math.min(dt,.08)
         state.frames=state.frames+1
         if state.time>=.24 then
             local rate=state.frames/state.time
@@ -69,7 +91,8 @@ function Camera.budget(state,now,moving,cap)
                 state.slow=false
                 -- Try a higher tier after sustained headroom. Even a
                 -- display locked to the target gets a periodic retry.
-                if level>3 or level>1 and rate>=90 then
+                local best=state.nativeLevel or (rate>=90 and 1 or 3)
+                if level>best then
                     state.stable=(state.stable or 0)+state.time*(rate>=90 and 3 or 1)
                     if state.stable>=45 then
                         level=level-1
@@ -81,9 +104,10 @@ function Camera.budget(state,now,moving,cap)
                 end
             end
             state.level=level
-            state.time,state.frames=0,0
+            state.time,state.frames,state.stalled=0,0,false
         end
     end
+    if level==state.nativeLevel then return budgets[1] end
     return budgets[level]
 end
 

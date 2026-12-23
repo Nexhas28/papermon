@@ -526,6 +526,7 @@ function Water.render(g,mesh,actors,gate,cam,centre,w,h,t,source,walker,props)
     local minZ,maxZ=math.max(wt.z-4,centre[2]-dz),math.min(wt.Z+4,centre[2]+dz)
     uBounds.minX,uBounds.maxX,uBounds.minZ,uBounds.maxZ=minX,maxX,minZ,maxZ
     Mesh.drawBounds(mesh,g,minX,maxX,minZ,maxZ)
+    uBounds.cam,uBounds.centre,uBounds.scale,uBounds.w,uBounds.h=cam,centre,uCam[3],W,H
     Instances.draw(g,mirror,true,false,uBounds)
     if gate then G.draw(gate) end
     if actors then G.draw(actors) end

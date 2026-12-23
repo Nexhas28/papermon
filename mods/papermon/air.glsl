@@ -40,6 +40,9 @@ float contact(highp vec2 uv,highp float depth,vec2 screen,float rayY) {
         vec2 dz=vec2(depthAt(uv-t),depthAt(uv+t))-depth;
         vec2 invLength=inversesqrt(vec2(r*r+.00001)+dz*dz);
         vec2 rise=dz*invLength;
+        // Opposing samples on a plane cancel. Only a crease can darken it.
+        float crease=max(0.,rise.x+rise.y-.055);
+        if (crease==0.) continue;
         float peak=max(abs(dz.x),abs(dz.y));
         float range=1.-smoothstep(.19+r,.57+r,peak);
         // A grassy incline meeting level ground is a crease in view
@@ -51,7 +54,7 @@ float contact(highp vec2 uv,highp float depth,vec2 screen,float rayY) {
             vec2 elevation=height*invLength;
             range*=smoothstep(.42,.64,max(elevation.x,elevation.y));
         }
-        a+=max(0.,rise.x+rise.y-.055)*range;
+        a+=crease*range;
     }
     return min(.32,a*(.024-.006*outdoors)*(16./float(contactPairs)));
 }
@@ -77,6 +80,9 @@ vec4 effect(vec4 tint, Image depthImage, vec2 uv, vec2 screen) {
     if(outdoors<.5) return vec4(0.,occlusion,encoded,1.);
     highp vec3 p=atZero+ray*t;
     float span=clamp(3.60+eyeLevel-p.y,0.,3.85);
+    // Above the shaft ceiling the integral has zero length. Keep contact
+    // and depth, but skip all six sun samples and the moving plume.
+    if (span==0.) return vec4(0.,occlusion,encoded,1.);
     highp vec3 march=ray*(span/(float(shaftSteps)*max(.36,ray.y)));
     // Stagger the samples across neighbouring rays. Advancing
     // every ray from its midpoint draws a repeated canopy silhouette

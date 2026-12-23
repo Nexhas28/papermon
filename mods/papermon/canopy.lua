@@ -104,6 +104,7 @@ end
 local function grown(boughs,phase)
     return function(m)
         local wide=boughs==broad or boughs==park
+        m.canopy=true
         trunk(m,phase,wide)
         local initial=#m.vertices
         shell(m,wide and broadLevels or pineLevels,12,phase)

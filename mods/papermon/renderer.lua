@@ -20,6 +20,7 @@ local compact=Camera.compact(renderer,device)
 Scenery.compact=compact
 local mobile=renderer=="OpenGL ES" and not compact
 Scenery.mobile=mobile
+Instances.mobile=mobile
 -- LÖVE's compatibility Texel overload demotes coordinates and depth
 -- samples to mediump. Use native lookups for the scene and its lighting.
 local language=mobile and G.getSupported().glsl3 and "#pragma language glsl3\n" or ""
@@ -46,7 +47,7 @@ local function pixelShader(name)
     if not mobile and name=="lens" then source="#define RESOLVE_EDGES\n"..source end
     return own(G.newShader(source))
 end
-local light,blur,lens,air,shadow,coverage,contactMask,scratch,softMask,environment
+local light,blur,lens,air,shadow,coverage,contactMask,scratch,softMask,environment,combined
 local Targets=module("targets")
 local formats=G.getCanvasFormats(true)
 -- Keep 24 height samples per tile across the district, including the
@@ -103,7 +104,8 @@ local function initialize()
         moving,receivers=shadowMask(),shadowMask()
         casters=pixelShader("casters")
     else
-        shadow=heightMap()
+        combined=heightMap()
+        shadow=combined
         shadow:setFilter("linear","linear")
         coverage:send("texel",1/shadow:getWidth())
         contactMask,scratch,softMask=shadowMask(),shadowMask(),shadowMask()
@@ -154,7 +156,7 @@ local function entrance(id,dx,dz)
     return doorMesh
 end
 local slopes={cave={-1.14,-.69},indoor={-.52,.34},outdoor={-.84,.48}}
-local U={sheet={0,0},offset={0,0},res={0,0},step={0,0},
+local U={sheet={0,0},offset={0,0},res={0,0},step={0,0,0},
     crop={0,0},gridBounds={0,0,0,0},
     gameSize={0,0},pixel={0,0},viewSize={0,0},origin={0,0},volumeSize={0,0},
     centres={0,0,0,0},pose={0,0,0,0},focus={0,0},walker={0,0},centre={0,0},shadowCentre={0,0},
@@ -233,10 +235,10 @@ local function beginLighting(target)
     G.setCanvas(target)
     if mobile then G.clear(0,0,0,1) end
 end
-local function soften(src,dst,x,y)
+local function soften(src,dst,x,y,side)
     overwrite(dst)
     G.setShader(blur)
-    U.step[1],U.step[2]=x,y
+    U.step[1],U.step[2],U.step[3]=x,y,side or 0
     blur:send("stepSize",U.step)
     G.draw(src,0,0,0,dst:getWidth()/src:getWidth(),dst:getHeight()/src:getHeight())
 end
@@ -249,8 +251,10 @@ local function floorShadows(slope,extent)
     coverage:send("datum",grid.datum or 0)
     coverage:send("diffusion",diffusion)
     G.draw(shadow,0,0,0,1/3,1/3)
-    soften(contactMask,scratch,step,0)
-    soften(scratch,softMask,0,step)
+    local side
+    if mobile then step,side=Sunmap.maskFilter(step,contactMask:getWidth()) end
+    soften(contactMask,scratch,step,0,side)
+    soften(scratch,softMask,0,step,side)
     if wide then
         soften(softMask,scratch,wide,0)
         soften(scratch,softMask,0,wide)
@@ -267,20 +271,34 @@ local function sunlight(centre,slope,extent,now,shadowCentre,walker,people,props
         -- Reuse the combined map only after comparing the actual packed
         -- vertices and atlas. Water and foliage still draw at display rate.
         if samePoses and people and lastSun.people==people and not props then return shadowCentre end
-        light:send("moment",now%7200)
-        light:send("walkAt",walker)
+        if dynamic then
+            light:send("moment",now%7200)
+            light:send("walkAt",walker)
+        end
     else
         lastSun=scenerySun(centre,slope,extent,now,shadowCentre,walker,across)
     end
-    -- Height increases toward the sun. MAX against the clean scenery
-    -- gives the same top blocker without storing a second depth buffer.
     lastSun.filtered,lastSun.people=nil,nil
-    beginLighting(shadow)
-    G.setDepthMode()
-    G.setShader()
     G.setBlendMode("replace","premultiplied")
-    G.draw(environment)
-    if dynamic then movingSun(people,props) end
+    if mobile and not dynamic then
+        -- With no extra casters, sample the clean scenery directly.
+        -- Match the combined map's filter for the floor, scene and air.
+        if shadow~=environment then
+            environment:setFilter("linear","linear")
+            shadow=environment
+        end
+    else
+        -- Copy exact heights before blending the moving casters with MAX.
+        if shadow==environment then
+            environment:setFilter("nearest","nearest")
+            shadow=combined
+        end
+        beginLighting(shadow)
+        G.setDepthMode()
+        G.setShader()
+        G.draw(environment)
+        if dynamic then movingSun(people,props) end
+    end
     floorShadows(slope,extent)
     lastSun.filtered=not dynamic
     if dynamic and not props then lastSun.people=people end
@@ -357,10 +375,7 @@ local motion={}
 local function pacing(ctx,now)
     if not mobile then return end
     local cap=frameCap and frameCap.current
-    local budget
-    if ctx.width*ctx.height>1024*1024 then
-        budget=Camera.budget(loadState,now,not ctx.transition and Player.moving,cap)
-    end
+    local budget=Camera.budget(loadState,now,Player.moving,cap,ctx)
     local hz=refresh and refresh.hz and refresh.hz() or cap
     if not hz or hz<90 or cap and cap>0 and cap<90 then return budget end
     local phase=0
@@ -438,6 +453,10 @@ local function drawSceneBounds(bounds,ctx,view,centre,slope,extent,t,shadowCentr
         applyMaterial(plain,ctx,U.cam,flash,radius)
     end
     Mesh.drawBounds(scenery,grid,bounds.minX,bounds.maxX,bounds.minZ,bounds.maxZ,false,crop,plain)
+    if mobile then
+        bounds.cam,bounds.centre,bounds.scale=U.cam,centre,U.cam[3]
+        bounds.w,bounds.h=view:getDimensions()
+    end
     Instances.draw(grid,scene,false,false,bounds,remaining)
     if mosaic>0 and bounds==U.mainBounds then
         FieldFX.mosaic(ctx,mosaic,mosaicShader,background,view,fieldDepth)
@@ -508,12 +527,14 @@ local function render(ctx)
     local officeDepth=indoors and Camera.officeDepth(primary,ctx.level) or nil
     local x,z,width,height=Camera.frame(ctx,def.midLayout,indoors)
     if movement then x,z=x+movement.x/16,z+movement.y/16 end
-    -- A mode change clears the field and pose atlases even when the
-    -- resolution budget rounds two different windows to the same target.
+    -- A display change clears the atlases. Changing just the field scale
+    -- leaves tile art, poses and world-space shadows intact. Never reuse
+    -- an idle room's final image after replacing the field buffers.
     local resized=loadState.outputWidth~=ctx.width or loadState.outputHeight~=ctx.height
-        or not buffers or buffers.view:getWidth()~=w or buffers.view:getHeight()~=h
+    local nextBuffers=Targets.group(buffers,w,h,targets)
+    if nextBuffers~=buffers then prior=nil end
+    buffers=nextBuffers
     loadState.outputWidth,loadState.outputHeight=ctx.width,ctx.height
-    buffers=Targets.group(buffers,w,h,targets)
     local view,final,ping,pong=buffers.view,buffers.final,buffers.ping,buffers.pong
     local volume,depth=buffers.volume,buffers.depth
     local previous,relative=grid
@@ -647,6 +668,7 @@ local function render(ctx)
         U.crop[1],U.crop[2]=framing.left,framing.top
         scene:send("cropOrigin",U.crop)
         U.crop[1],U.crop[2]=0,0
+        U.cutoutBounds.crop=framing
         U.cutoutBounds.minX,U.cutoutBounds.maxX=U.focus[1]-4,U.focus[1]+4
         U.cutoutBounds.minZ,U.cutoutBounds.maxZ=U.focus[2]-3,U.focus[2]+7
         drawSceneBounds(U.cutoutBounds,ctx,view,U.centre,slope,extent,t,shadowCentre,U.walker,flash,radius,
