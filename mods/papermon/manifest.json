@@ -1,7 +1,7 @@
 {
   "id": "papermon",
   "name": "Papermon • HD-2D",
-  "version": "1.10.7",
+  "version": "1.11.0",
   "github": "Nexhas28/papermon",
   "api": 2,
   "entry": "main.lua",
