@@ -209,6 +209,23 @@ int main() { edges::run(); }
 """
 
 
+def check_datum(folder):
+    # Every pass has to store and read shadow heights from the same level.
+    # Otherwise rock below zero is clipped, or shaded by nothing at all.
+    light = (folder / "light.glsl").read_text()
+    if "clamp((p.y-datum)*.1,0.,1.)" not in light or "result.z=.85-(p.y-datum)*.16;" not in light:
+        raise SystemExit("Store sun map heights from the datum")
+    reads = 0
+    for name in ("light", "coverage", "air", "casters"):
+        for line in (folder / (name + ".glsl")).read_text().splitlines():
+            if re.search(r"(?:\.r|height|mask\.g)\*10\.", line):
+                reads += 1
+                if "*10.+datum" not in line:
+                    raise SystemExit(f"{name}.glsl reads a sun map height without the datum")
+    if reads != 4:
+        raise SystemExit(f"Expected 4 sun map reads, found {reads}")
+
+
 def check_outlines(source):
     block = source.partition("#ifdef RESOLVE_EDGES\n")[2].partition("#endif")[0]
     assert "resolveEdge(" in block, "Keep the desktop outline filter in lens.glsl"
@@ -234,6 +251,7 @@ check_lighting_targets()
 check_air_contact()
 check_outlines(Path("mods/papermon/lens.glsl").read_text())
 check_water_lighting(Path("mods/papermon/light.glsl").read_text())
+check_datum(Path("mods/papermon"))
 compiler = shutil.which("glslangValidator")
 if not compiler:
     print("Skipping OpenGL ES shader checks (glslangValidator unavailable)")
@@ -290,6 +308,9 @@ def check(folder, shader, variant=""):
         "air": {"effect": ("sampleUV", "depth", "p", "coord")},
         "lens": {"distanceAt": ("z",)},
     }
+    body = result.stdout.partition("Linker Objects")[0]
+    if shader.stem == "light" and "MIRROR_PASS" not in variant and not re.search(r"'datum' \( uniform", body):
+        raise SystemExit(f"{variant!r} never reads the datum that the renderer sends")
     if shader.stem == "light" and variant == "#define COMPACT\n":
         coordinates["light"]["waterMark"] = ("at", "edge", "q", "foam")
     if shader.stem == "light" and "COMPACT" not in variant:

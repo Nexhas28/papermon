@@ -17,6 +17,10 @@ local officeDepth
 local recycled,held,indices
 -- Rock this far beyond a streamed patch still supports the ridges in it.
 local S={footing=8}
+-- How far the rock beyond a map follows its edge in the current view, and
+-- how much its patches survey for that.
+local sight,survey
+local Outskirts=module("outskirts")
 local margin=7.4
 local function distance(g,x,z)
     return math.max(0,math.abs(x-g.cx)-(g.extraX or 0),math.abs(z-g.cz)-(g.extraZ or 0))
@@ -157,6 +161,8 @@ local function geometry(g,interior)
     return m
 end
 local function construct(def,x,z,rx,rz,checkpoint,interior,maps)
+    -- A paced build must not mix two views.
+    local far,ring=sight,survey
     local started=not checkpoint and now()
     -- Budget the actual padded grid. A 48x40 town on the Brick needs
     -- 87x81 cells; larger layouts still stream as the camera moves.
@@ -181,7 +187,7 @@ local function construct(def,x,z,rx,rz,checkpoint,interior,maps)
     end
     -- A resident town never swaps its patch, so it needs no wider survey.
     local outdoor=(tonumber(def.mapType) or 1)<=3
-    local wide=outdoor and extraX+extraZ==0 and S.footing or nil
+    local wide=outdoor and extraX+extraZ==0 and ring or nil
     -- Use the same connection reach for initial and streamed patches.
     -- Short routes can put several more layouts inside the camera bounds.
     local fringe
@@ -205,6 +211,7 @@ local function construct(def,x,z,rx,rz,checkpoint,interior,maps)
     local g=Grid.new(def,x,z,rx+extraX-inset,rz+extraZ-inset,checkpoint,S.compact,fringe,inset>0,maps,nil,wide)
     if not g then return end
     g.officeDepth=officeDepth
+    g.sight=far
     if extraX+extraZ>0 then
         g.rx,g.rz,g.extraX,g.extraZ=rx,rz,extraX,extraZ
         g.resident=true
@@ -413,6 +420,7 @@ function S.acquire(def,x,z,width,height,force,maps,requestedDepth)
         rx=rx+pad
         rz=math.min(rz+pad,math.ceil(Camera.depthReach(height)+limit+1))
     end
+    sight,survey=Outskirts.view(width,height,rx,rz,limit,S.footing,S.mobile or S.compact)
     local cx,cz=math.floor(x+.5),math.floor(z+.5)
     -- Keep the outdoor patch and its instance streams untouched during
     -- a visit indoors. Bound the second slot to a single small room.

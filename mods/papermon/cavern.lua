@@ -39,13 +39,14 @@ local function iceStone(g,x,z,c)
     end
     return matches(g:at(x,z-1)) or matches(g:at(x,z+1)) or matches(g:at(x-1,z)) or matches(g:at(x+1,z))
 end
--- The roof of a bank can carry a crystal or a few pebbles. Compare the
--- stamp with the plain caps so it is not mistaken for an open floor.
+-- The roof of a bank can carry a crystal or a few pebbles, and ends in
+-- a rear rim. Compare the stamp with the plain caps and that rim so it
+-- is not mistaken for an open floor.
 local function capArt(ts,id,top)
     if id==top then return true end
     local t=Art.tile(ts,id)
     if not t then return false end
-    if t.capArt==nil then t.capArt=Art.matchRock(ts,t,{top,0x2cf})~=false end
+    if t.capArt==nil then t.capArt=Art.matchRock(ts,t,{top,0x2cf,0x289})~=false end
     return t.capArt
 end
 -- A collision-free region can be a painted cap surrounded by rock.
@@ -134,7 +135,7 @@ local function classify(g)
                     c.tread=true
                 elseif border or c.fringe then
                     c.trim=true
-                elseif not built and not island and (c.coll==0x2b or c.coll==0 and c.beh==0)
+                elseif not built and not island and (c.coll==0x2b or c.coll==0 and (c.beh==0 or c.beh==0x32))
                     and capArt(ts,id,top) and isolated(g,x,z,top,ts) then
                     c.cliff,c.crag=true,true
                     g:stand(x,z,g.bankHeight or crest(x+.5,z+.78))
@@ -275,9 +276,9 @@ local function darkness(m,g,x,z,fill)
         m:box({x,0,z},{x+1,fill,z+1},0,1)
     end
 end
--- The median minimises the total exposed wall where the repeated
--- backdrop meets several different levels. Keep a real cap height
--- even when the middle two samples disagree.
+-- The darkness around a floating chamber meets several levels at once.
+-- The median leaves the least wall exposed. Keep a real cap height even
+-- when the middle two samples disagree.
 function Cave.borderHeight(caps,default)
     if #caps==0 then return default end
     table.sort(caps)
@@ -293,6 +294,22 @@ function Cave.draw(m,g)
     classify(g)
     Forms.join(g)
     Plateau.join(g,wall)
+    local function outside(x,z)
+        local c=g:at(x,z)
+        return c and (c.void or c.coll==255)
+    end
+    if not (g.geology.sky or g.geology.built) then
+        for z=s.z0,s.z1 do
+            if g.checkpoint and (z-s.z0)%4==0 then g.checkpoint(g) end
+            for x=s.x0,s.x1 do
+                if outside(x,z) then
+                    local c=g:at(x,z)
+                    local stamp=c.mid==g.geology.top and c.mid or Forms.fill(c.pair,g.geology.top)
+                    if c.mid==stamp or c.mid==0x71 and stamp==0x351 then c.fillStamp=stamp end
+                end
+            end
+        end
+    end
     if not g.geology.built then
         if g.relief then
             for z=s.z0,s.z1 do
@@ -313,18 +330,10 @@ function Cave.draw(m,g)
         Banks.plan(g,wall)
     end
     local caps,flat={}
-    local function outside(x,z)
-        local c=g:at(x,z)
-        return c and (c.void or c.coll==255)
-    end
     for z=s.z0,s.z1 do
         if g.checkpoint and (z-s.z0)%4==0 then g.checkpoint(g) end
         for x=s.x0,s.x1 do
             local c=g:at(x,z)
-            if outside(x,z) and not g.geology.sky and not g.geology.built then
-                local stamp=c.mid==g.geology.top and c.mid or Forms.fill(c.pair,g.geology.top)
-                if c.mid==stamp or c.mid==0x71 and stamp==0x351 then c.fillStamp=stamp end
-            end
             if c.layered and c.rockScale==0 then flat=true
             elseif c.bankEdges and c.bankEdges[1]==1 and c.bankEdges[3]==1 and c.bankEdges[2]==1 and c.bankEdges[4]==1
                 and not outside(x,z) and (outside(x-1,z) or outside(x+1,z) or outside(x,z-1) or outside(x,z+1)) then
@@ -345,9 +354,7 @@ function Cave.draw(m,g)
             if c.plate then Plateau.begin(m,g,c) end
             -- The host repeats the layout's perimeter beyond collision bounds.
             -- Draw only the rock fill. Sky and empty stamps keep their own backdrop.
-            if c.fillStamp then
-                local u,v=g:sample(c.fillStamp,c.pair)
-                if u then m:floor(x,z,1,1,fill,u,v,1,5) end
+            if c.outer then Banks.draw(m,g,x,z,c)
             elseif not g.geology.built and not g.geology.sky and matte(g,x,z) and chambers(g) then
                 darkness(m,g,x,z,fill)
             elseif c.doorRug then

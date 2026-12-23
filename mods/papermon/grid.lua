@@ -194,8 +194,9 @@ function Grid:source(x,z)
     end
     -- A destination can have several distinct offsets along one edge.
     -- Only fill gaps, using the nearest exit in the outward half-plane.
-    if self.coast and best>0 then l,u,v,pair=self.coast(x,z) end
-    if not self.passages then return l,u,v,pair,best end
+    local cross
+    if self.coast and best>0 then l,u,v,pair,cross=self.coast(x,z) end
+    if not self.passages then return l,u,v,pair,best,nil,cross end
     local nearest=math.huge
     for _,n in ipairs(self.passages) do
         local p=n.passage
@@ -207,7 +208,7 @@ function Grid:source(x,z)
             l,u,v,pair,best=other,a,b,other.pair or n.def.pair,0
         end
     end
-    return l,u,v,pair,best
+    return l,u,v,pair,best,nil,cross
 end
 function Grid:swatch(x,z)
     return self.x1+1+x,self.z0+z
@@ -671,13 +672,13 @@ populate=function(g,tiles,fringe,trim)
     for z=s.z0,s.z1 do
         if checkpoint then checkpoint(g) end
         for x=s.x0,s.x1 do
-            local L,u,v,pair,distance,visualOnly=g:source(x,z)
-            local mid,void
+            local L,u,v,pair,distance,visualOnly,cross=g:source(x,z)
+            local mid,void,coastX,coastZ
             if g.outdoor then
                 mid=L:midAt(u,v)
                 if distance>0 then
                     void=true
-                    if inland then mid,pair=inland(x,z,mid,pair) end
+                    if inland then mid,pair,coastX,coastZ=inland(x,z,mid,pair) end
                 end
             else
                 mid,pair,void=World.worldMidAt(x,z,def)
@@ -704,6 +705,20 @@ populate=function(g,tiles,fringe,trim)
                 c.coll,c.elev=g.layout:collAt(x,z),g.layout:elevAt(x,z)
             end
             g.cells[index(x,z)]=c
+            if void or c.coll==255 then
+                -- The real cell this one lies straight out from.
+                local w,h=L.trueWidth or L.width,L.trueHeight or L.height
+                if not g.outdoor then u,v=x,z end
+                c.edgeX=x-u+math.max(0,math.min(u,w-1))
+                c.edgeZ=z-v+math.max(0,math.min(v,h-1))
+                if coastX then
+                    -- Rock behind a coast continues the coast, not the border.
+                    c.edgeX,c.edgeZ,c.inland=coastX,coastZ,true
+                elseif cross then
+                    c.crossX=math.max(cross.x,math.min(x,cross.x+cross.w-1))
+                    c.crossZ=math.max(cross.z,math.min(z,cross.z+cross.h-1))
+                end
+            end
             if trim and void and distance>24*24 then
                 c.distant=true
             elseif (g.outdoor or not void) and x>=g.x0 and x<=g.x1 and z>=g.z0 and z<=g.z1 then

@@ -6,6 +6,7 @@ local Water,Mesh,Outcrops=module("water"),module("mesh"),module("outcrops")
 local Art,Strata=module("art"),module("strata")
 local C=module("contour")
 local RidgeWall=module("ridgewall")
+local Tiers,Outskirts=module("tiers"),module("outskirts")
 local B={}
 
 -- In model pixels, art rows = Z * depth + Y * rise at the field pitch.
@@ -615,7 +616,9 @@ function B.smooth(m,g)
                     x,y,z=x/length,y/length,z/length
                     for i=4,#group do
                         local p=group[i]
-                        p[6],p[7],p[8]=x,y,z
+                        -- Only faces turned to the camera are drawn. The
+                        -- hidden back of a rim must not turn one away.
+                        if y+z>1e-6 or p[7]+p[8]<=1e-6 then p[6],p[7],p[8]=x,y,z end
                     end
                 end
             end
@@ -634,15 +637,21 @@ end
 local function ridgeCap(m,g,x,z,c,top)
     -- Only count neighbours that draw this crown. A sloped end or the
     -- rim of an upper shelf keeps a level edge at the measured height.
+    local beyond
     local function joins(i,j)
         local n=g:at(x+i,z+j)
+        local q=beyond and n and n.outer and n.capCorners
+        if q then return math.max(unpack(q))-top<1e-4 and top-math.min(unpack(q))<1e-4 end
         return n and n.ridgeCap and n.bankBase==c.bankBase and not n.bankEnd
             and not (n.upperBank and n.bankEdges[1]=="back")
     end
-    local function point(i,j)
-        local inside=joins(i,0) and joins(0,j) and joins(i,j)
-        return {x+(i+1)/2,top+(inside and 2/16 or 0),z+(j+1)/2}
+    local function crown(i,j)
+        return joins(i,0) and joins(0,j) and joins(i,j) and 2/16 or 0
     end
+    local function point(i,j) return {x+(i+1)/2,top+crown(i,j),z+(j+1)/2} end
+    -- Level rock can run on past the edge of the map. Light the crown as if
+    -- it did too, or its last slope would draw a line between the two.
+    beyond=true
     local first=#m.vertices+1
     local centre=point(0,0)
     local ring={point(-1,-1),point(0,-1),point(1,-1),point(1,0),point(1,1),point(0,1),point(-1,1),point(-1,0)}
@@ -653,6 +662,11 @@ local function ridgeCap(m,g,x,z,c,top)
         a=b
     end
     B.collectNormals(m,first)
+    beyond=false
+    for k=first,#m.vertices do
+        local p=m.vertices[k]
+        p[2]=top+crown((p[1]-x)*2-1,(p[3]-z)*2-1)
+    end
 end
 -- A stacked or stretched front keeps one pitch from toe to crest.
 local function tallFace(c)
@@ -1067,16 +1081,64 @@ local function doorway(g,c,x,z)
     local a,b=g:at(x-1,z+1),g:at(x+1,z+1)
     return a and b and a.bankEdges and b.bankEdges and a.bankEdges[1]==1 and b.bankEdges[1]==1 and a
 end
+-- The base of a course, read from the ground beside it. Scenery only
+-- counts when asked for. So does ground at the end of a flank, which can
+-- run out against a path at any height.
+local function anchorage(g,c,x,z,scenery,ends)
+    local base,flight
+    for i,edge in ipairs(c.bankEdges) do
+        local n=g:at(x+dx[i],z+dz[i])
+        -- A front that turns away still stands on the ground before it,
+        -- unless the ground beside it has already fixed its crest.
+        local turned=i==3 and c.bankEdges[1]==1 and type(edge)=="string"
+        if n and n.steps and n.steps.flight and edge=="face" then
+            base,flight=n.steps.base or n.steps.low,true
+            break
+        elseif n and n.layered and i==3 and (edge=="west" or edge=="east") then
+            -- A side running into a painted lower layer ends at its foot.
+            base=base or 0
+        elseif n and n.climb and not n.steps and c.bankEdges[1]~="back"
+            and (type(edge)=="number" or turned and not base or ends and i==3 and not turned)
+            and (scenery or (n.coll~=7 or n.bankDoor) and not (i==1 and c.bankEdges==shapes[0x71])) then
+            -- A rounded rear shoulder can include an apron on a
+            -- different level. The straight face fixes its height.
+            -- A flank's high edge fixes the crest even if scenery
+            -- beside its toe inherited the same landing height.
+            -- A path can wrap around a cliff at the same elevation.
+            -- Its far rim cannot lift a section of the continuous crest.
+            if not (g.cave and i==3 and edge==0 and base and n.plate==base+g.bankHeight) then
+                base=(n.plate or 0)-((edge==0 or turned) and 0 or g.bankHeight)
+                -- A roof or a tree hides the face behind it. Only a path
+                -- can prove that the rock drops away below the ground.
+                if n.coll==7 then base=math.max(base,0) end
+                -- A doorway fills the face below. This one starts
+                -- on its lintel, not on the floor at its step.
+                if n.bankDoor and i==3 and edge==0 then base=base+bankRise(g,n) end
+                -- The painted rear rim hides the foot of a wall
+                -- standing on the ground beyond this floor.
+                if n.rearRim and i==3 and edge==0 then base=base-g.bankHeight end
+            end
+            if edge==1 and (c.bankEdges[1]=="west" or c.bankEdges[1]=="east") then break end
+        end
+    end
+    if c.bankDoor then
+        -- A cave mouth in the crag has no level of its own.
+        local entry=g:at(x,z+1)
+        base=c.plate or entry and entry.entry and entry.plate or 0
+        if doorway(g,c,x,z) then base=base+g.bankHeight end
+    end
+    return base,flight
+end
 -- A passage can lift a whole map to meet the next one.
 local function lowest(g,c) return g.grounds and g.grounds[c.layout] or 0 end
 -- Once a flight has established both walking levels, follow the
 -- painted slope in either direction from the nearest known edge.
 -- A long ridge can return to the same face several courses lower.
-local function measure(g,cells,slopes)
+local function measure(g,cells,slopes,grounded)
     local queue,caps={},{}
     local k=1
     local function seed(c,x,z,h)
-        c.bankBase=math.max(lowest(g,c),h)
+        c.bankBase=grounded and math.max(h,lowest(g,c)) or h
         queue[#queue+1]={c,x,z}
     end
     local function open(x,z) local n=g:at(x,z);return n and n.bankEdges and not (n.bankBase or n.void) and n end
@@ -1160,7 +1222,7 @@ local function measure(g,cells,slopes)
                     elseif n and edge==other then
                         if edge~="back" and not (slopes and edge==1) then seed(n,a,b,c.bankBase) end
                     elseif n and slopes and edge==0 and n.bankEdges==shapes[0x71] then
-                        caps[#caps+1]={c,x,z,i,math.max(lowest(g,c),c.bankBase-g.bankHeight)}
+                        caps[#caps+1]={c,x,z,i,c.bankBase-g.bankHeight}
                     elseif n and type(edge)=="number" and type(other)=="number" then
                         seed(n,a,b,c.bankBase+(edge-other)*g.bankHeight)
                     end
@@ -1176,105 +1238,171 @@ local function measure(g,cells,slopes)
     for pass=1,2 do
         for _,q in ipairs(cells) do
             local c,x,z=unpack(q)
-            local base
-            for i,edge in ipairs(not c.bankBase and c.bankEdges or {}) do
-                local n=g:at(x+dx[i],z+dz[i])
-                if n and n.steps and n.steps.flight and edge=="face" then
-                    base=n.steps.base or n.steps.low
-                    break
-                elseif n and n.climb and not n.steps and c.bankEdges[1]~="back" and (type(edge)=="number" or i==3)
-                    and (pass==2 or n.coll~=7 or n.bankDoor) then
-                    -- A rounded rear shoulder can include an apron on a
-                    -- different level. The straight face fixes its height.
-                    -- A flank's high edge fixes the crest even if scenery
-                    -- beside its toe inherited the same landing height.
-                    -- A path can wrap around a cliff at the same elevation.
-                    -- Its far rim cannot lift a section of the continuous crest.
-                    if not (g.cave and i==3 and edge==0 and base and n.plate==base+g.bankHeight) then
-                        base=(n.plate or 0)-(edge==0 and 0 or g.bankHeight)
-                        -- A doorway fills the face below. This one starts
-                        -- on its lintel, not on the floor at its step.
-                        if n.bankDoor and i==3 and edge==0 then base=base+bankRise(g,n) end
-                        -- The painted rear rim hides the foot of a wall
-                        -- standing on the ground beyond this floor.
-                        if n.rearRim and i==3 and edge==0 then base=base-g.bankHeight end
-                    end
-                    if edge==1 and (c.bankEdges[1]=="west" or c.bankEdges[1]=="east") then break end
-                end
-            end
-            if c.bankDoor and not c.bankBase then
-                -- A cave mouth in the crag has no level of its own.
-                local entry=g:at(x,z+1)
-                base=c.plate or entry and entry.entry and entry.plate or 0
-                if doorway(g,c,x,z) then base=base+g.bankHeight end
-            end
+            local base=not c.bankBase and anchorage(g,c,x,z,pass==2,true)
             if base and not c.void then seed(c,x,z,base) end
         end
         flood()
     end
     return queue
 end
--- Painted tiers can merge where no real ones could, so some join has
--- to give. Read the rock once from its level caps and once from its
--- slopes. Wherever the two disagree, keep the one whose edges meet best
--- there. Joins elsewhere have no say, as they may lie beyond the patch.
-local function landings(g,cells)
-    -- How far a pair of joined edges ends up apart.
-    local function gap(c,n,i,a,b)
-        local edge,other=c.bankEdges[i],n.bankEdges[opposite[i]]
-        if turns(c,n,i) then return math.abs(b-a)
-        elseif edge~="back" and (edge==other and edge~=0 or type(edge)=="number" and type(other)=="number" and edge~=other) then
-            return math.abs(b-a-(edge==other and 0 or (edge-other)*g.bankHeight))
-        end
-        return 0
+-- Openings, pools, shorelines and ridges are built to an exact height.
+local function rigid(c)
+    return c.plate or c.lowBank or c.upperBank or c.bankDoor or c.portal or c.layered or c.capFloor
+        or c.ridgeCap or c.ridgeSide or c.divider or c.continues or c.continued or c.flankFace
+        or c.wetCorner or c.shoreWater or c.poolSlope or c.poolSide or c.wallTop or c.wallApron
+end
+-- Floors that can meet wild Pokemon have a collision code of their own.
+local function openFloor(c)
+    return (c.coll==0 or c.coll==0x2b) and not (c.bankEdges or c.void or c.cliff or c.weld or c.steps)
+end
+-- How far a pair of joined edges ends up apart.
+local function gap(g,c,n,i,a,b)
+    local edge,other=c.bankEdges[i],n.bankEdges[opposite[i]]
+    if turns(c,n,i) then return math.abs(b-a)
+    elseif edge~="back" and (edge==other or type(edge)=="number" and type(other)=="number" and edge~=other) then
+        return math.abs(b-a-(edge==other and 0 or (edge-other)*g.bankHeight))
     end
-    local function read(slopes)
-        local queue,levels=measure(g,cells,slopes),{}
-        for _,q in ipairs(queue) do levels[q[1]]=q[1].bankBase end
-        return queue,levels
-    end
-    local queue,flat=read()
-    local torn=false
-    for _,q in ipairs(queue) do
+    return 0
+end
+local function torn(g,cells,levels)
+    for idx,q in ipairs(cells) do
+        if g.checkpoint and idx%256==0 then g.checkpoint(g) end
         local c,x,z=unpack(q)
         for i=2,3 do
-            local n=g:at(x+dx[i],z+dz[i])
-            if n and n.bankEdges and flat[n] and gap(c,n,i,flat[c],flat[n])>1e-6 then torn=true;break end
+            local n=levels[c] and g:at(x+dx[i],z+dz[i])
+            if n and n.bankEdges and levels[n] and gap(g,c,n,i,levels[c],levels[n])>1e-6 then return true end
         end
-        if torn then break end
     end
-    if not torn then return end
-    for _,q in ipairs(queue) do q[1].bankBase=nil end
-    local other,steep=read(true)
-    for _,q in ipairs(other) do q[1].bankBase=nil end
-    for _,q in ipairs(other) do if not flat[q[1]] then queue[#queue+1]=q end end
+end
+-- Two readings agree over most of a map. Compare them one patch of
+-- disagreement at a time, and take the second only where it meets better,
+-- counting the paths beside the rock as well as the rock itself. A step
+-- between a path and its rock shows at once, while one between two flanks
+-- side by side hardly does, so contact with a path weighs more.
+local contact=4
+-- How far the foot of a cell ends below the open ground beside it. Trees
+-- and buildings stand on that ground too, but they hide part of the drop.
+local function trench(g,c,x,z,level)
+    local depth=0
+    for i=1,4 do
+        local n=c.bankEdges[i]==0 and g:at(x+dx[i],z+dz[i])
+        if n and not (n.bankEdges or n.cliff or n.weld or n.void or n.water or n.deck or n.steps or n.form or n.layered) then
+            local floor=n.plate or lowest(g,n)
+            depth=depth+math.max(0,floor-level)*(n.coll==7 and 1 or contact)
+        end
+    end
+    return depth
+end
+local function choose(g,cells,first,second,anchor,grounded)
     local seen={}
-    for _,first in ipairs(queue) do
-        if not seen[first[1]] then
-            local area,k={first},1
-            local differs=flat[first[1]]~=steep[first[1]]
+    for _,start in ipairs(cells) do
+        if not seen[start[1]] then
+            local area,k={start},1
+            local differs=first[start[1]]~=second[start[1]]
             local strain={0,0}
-            seen[first[1]]=true
+            local function add(which,apart,weight)
+                strain[which]=strain[which]+apart/g.bankHeight*weight
+            end
+            seen[start[1]]=true
             while differs and k<=#area do
+                if g.checkpoint and k%128==0 then g.checkpoint(g) end
                 local c,x,z=unpack(area[k])
+                if anchor then
+                    local base,_,certainty=anchor(c,x,z)
+                    if base and certainty==1 then
+                        local function off(level)
+                            local d=math.abs(level-base)
+                            return grounded and math.min(d,math.abs(level-math.max(base,lowest(g,c)))) or d
+                        end
+                        if first[c] then add(1,off(first[c]),contact) end
+                        if second[c] then add(2,off(second[c]),contact) end
+                    elseif grounded then
+                        if first[c] then add(1,trench(g,c,x,z,first[c]),1) end
+                        if second[c] then add(2,trench(g,c,x,z,second[c]),1) end
+                    end
+                end
                 for i=1,4 do
                     local a,b=x+dx[i],z+dz[i]
                     local n=g:at(a,b)
-                    if n and n.bankEdges and (flat[n] or steep[n]) then
-                        local same=flat[n]==steep[n]
+                    if n and n.bankEdges and (first[n] or second[n]) then
+                        local same=first[n]==second[n]
                         if not same and not seen[n] then seen[n]=true;area[#area+1]={n,a,b} end
                         if same or i==2 or i==3 then
-                            if flat[c] and flat[n] then strain[1]=strain[1]+gap(c,n,i,flat[c],flat[n]) end
-                            if steep[c] and steep[n] then strain[2]=strain[2]+gap(c,n,i,steep[c],steep[n]) end
+                            if first[c] and first[n] then add(1,gap(g,c,n,i,first[c],first[n]),1) end
+                            if second[c] and second[n] then add(2,gap(g,c,n,i,second[c],second[n]),1) end
                         end
                     end
                 end
                 k=k+1
             end
-            local level=strain[2]<strain[1]-1e-6 and steep or flat
-            for _,q in ipairs(area) do q[1].bankBase=level[q[1]] end
+            local level=strain[2]<strain[1]-1e-6 and second or first
+            for _,q in ipairs(area) do
+                local c=q[1]
+                c.bankBase=level[c] or first[c] or second[c]
+            end
         end
     end
+end
+-- Where a reading does not hold together, follow each painted edge from
+-- end to end instead and compare the two.
+local function retrace(g,cells,anchor,grounded)
+    local settled,rock={},{}
+    for _,q in ipairs(cells) do
+        if not q[1].void then
+            rock[#rock+1]=q
+            settled[q[1]]=q[1].bankBase
+        end
+    end
+    if not torn(g,rock,settled) then return end
+    local traced=Tiers.levels(g,rock,g.bankHeight,turns,anchor)
+    -- An edge that no ground anchors keeps the level it had.
+    for _,q in ipairs(rock) do
+        local c=q[1]
+        if traced[c]==nil then traced[c]=settled[c]
+        elseif grounded then traced[c]=math.max(traced[c],lowest(g,c)) end
+    end
+    choose(g,rock,settled,traced,anchor)
+end
+-- Painted tiers can merge where no real ones could, so some join has
+-- to give. Read the rock once from its level caps and once from its
+-- slopes. Wherever the two disagree, keep the one whose edges meet best
+-- there. Joins elsewhere have no say, as they may lie beyond the patch.
+local function landings(g,cells)
+    -- A path running onto a plain cap would show a rim or a face at any
+    -- step between them, so that landing counts twice.
+    local function anchor(c,x,z)
+        for certainty=1,3 do
+            local base,flight=anchorage(g,c,x,z,certainty>1,certainty>2)
+            if base then return base,flight and 3 or c.bankEdges==shapes[0x71] and 2 or 1,certainty end
+        end
+    end
+    local queue,listed={},{}
+    local function read(slopes,grounded)
+        local levels={}
+        for _,q in ipairs(measure(g,cells,slopes,grounded)) do
+            local c=q[1]
+            levels[c],c.bankBase=c.bankBase,nil
+            if not listed[c] then listed[c]=true;queue[#queue+1]=q end
+        end
+        return levels
+    end
+    local function settle(levels)
+        for _,q in ipairs(queue) do q[1].bankBase=levels[q[1]] end
+    end
+    local flat=read()
+    if torn(g,queue,flat) then choose(g,queue,flat,read(true))
+    else settle(flat) end
+    retrace(g,cells,anchor)
+    -- Rock beside a path can lie level with it or stand on it. It only
+    -- sinks below the ground where a lower tier would tear away otherwise.
+    local levels,sunk={},false
+    for _,q in ipairs(queue) do
+        local c=q[1]
+        levels[c],sunk=c.bankBase,sunk or c.bankBase and c.bankBase<lowest(g,c)
+        c.bankBase=nil
+    end
+    if not sunk then return settle(levels) end
+    choose(g,queue,read(true,true),levels,anchor,true)
 end
 -- A cave pool has no walking level. Fill it to the lowest foot of the
 -- rock around it, so no wall stops short of the surface. Open water
@@ -1641,7 +1769,7 @@ end
 -- starts directly on the first, without a second layer of geometry.
 function B.plan(g,rock)
     local rise=g.bankHeight
-    local cells,rims,gaps={},{},{}
+    local cells,rims,gaps,voids={},{},{},{}
     -- Classify the entire patch first. A level map may have no
     -- walkable plateau at all and still contain several rock courses.
     local s=g.survey or g
@@ -1649,8 +1777,14 @@ function B.plan(g,rock)
         if g.checkpoint and z%4==0 then g.checkpoint(g) end
         for x=s.x0,s.x1 do
             local c=g:at(x,z)
-            local edges,face=profile(g,x,z,c,rock,gaps)
-            if c.layered then
+            local edges,face
+            if not c.fillStamp then edges,face=profile(g,x,z,c,rock,gaps) end
+            -- The border is planned last, around the finished map.
+            local level=edges==shapes[0x71] and (c.mid==0x71 or c.mid==0x351)
+            if c.fillStamp or c.void and edges and (level or g.outdoor and not c.layered) then
+                c.outer=true
+                voids[#voids+1]={c,x,z}
+            elseif c.layered then
                 if edges==shapes[0x289] and not c.upperBank then rims[#rims+1]={c,x,z} end
             elseif edges then
                 c.bankEdges,c.bankFace=edges,face
@@ -1733,7 +1867,7 @@ function B.plan(g,rock)
             for i,edge in ipairs(c.bankEdges) do
                 local n=edge==0 and c.bankEdges[1]~="back" and not doorway(g,c,x,z) and g:at(x+dx[i],z+dz[i])
                 local lower=n and n.bankEdges and n.bankEdges[opposite[i]]==1 and n.course
-                if n and n.coll==0 and not (n.bankEdges or n.void or n.cliff or n.weld or n.plate or n.steps) then
+                if n and openFloor(n) and not n.plate then
                     settle(q,0)
                     break
                 elseif lower and lower~=course and lower.grounded and not lower.below then
@@ -1868,6 +2002,22 @@ function B.plan(g,rock)
     end
     solve(false)
     if g.checkpoint then g.checkpoint(g) end
+    if not g.climb then
+        -- Only a foot on open ground is sure of its level here. A crest
+        -- can stop at a doorway or a wall of any height.
+        retrace(g,cells,function(c,x,z)
+            local crest
+            for i,edge in ipairs(c.bankEdges) do
+                local n=type(edge)=="number" and c.bankEdges[1]~="back" and g:at(x+dx[i],z+dz[i])
+                if n and openFloor(n) then
+                    if edge==0 then return n.plate or 0,1,1 end
+                    crest=true
+                end
+            end
+            if crest then return 0,1,3 end
+        end,true)
+        if g.checkpoint then g.checkpoint(g) end
+    end
     local edge={}
     for _,q in ipairs(cells) do
         if q[1].bankBase and not q[1].void then edge[#edge+1]=q end
@@ -1894,6 +2044,25 @@ function B.plan(g,rock)
     -- painted neighbours may have carried the floor level along the
     -- wall. Start it on that roof, then lift the faces stacked above.
     if g.cave then
+        -- The wall keeps its crest over the ridge. Where the two sides
+        -- differ, the lower one runs across.
+        local function crestBeside(c,x,z)
+            local crest
+            for d=-1,1,2 do
+                local a=x+d
+                local n,below=g:at(a,z),g:at(a,z+1)
+                while n and n.bankEdges==c.bankEdges and below and below.bankEdges and below.bankEdges[1]==1
+                    and below.bankEdges~=c.bankEdges do
+                    a=a+d
+                    n,below=g:at(a,z),g:at(a,z+1)
+                end
+                if n and n.bankEdges==c.bankEdges and n.bankBase then
+                    local h=n.bankBase+bankRise(g,n)
+                    crest=math.min(crest or h,h)
+                end
+            end
+            return crest
+        end
         for idx=#cells,1,-1 do
             if g.checkpoint and idx%128==0 then g.checkpoint(g) end
             local c,x,z=unpack(cells[idx])
@@ -1905,6 +2074,7 @@ function B.plan(g,rock)
                 local overhang=n.ridgeCap and not c.continued and support and c.bankBase>support
                 if support and (c.bankBase<support or overhang) and not hasLanding(g,x,z,c.bankEdges) then
                     local crest=c.bankBase+bankRise(g,c)
+                    if n.bankEdges~=c.bankEdges then crest=math.max(crest,crestBeside(c,x,z) or crest) end
                     c.bankBase=support
                     c.bankRise=crest-support>rise and crest-support or nil
                 end
@@ -2226,6 +2396,20 @@ function B.plan(g,rock)
                 and not (c.plate or c.upperBank or c.bankEnd) then openingLip(g,unpack(q)) end
         end
     end
+    if g.checkpoint then g.checkpoint(g) end
+    Tiers.ease(g,cells,rise,bankRise,rigid)
+    if g.checkpoint then g.checkpoint(g) end
+    Outskirts.plan(g,voids,rise,shapes,Water.wet)
+    -- A mountain can descend past the level that its paths start from.
+    -- The sun map measures every height from the lowest rock.
+    local datum=0
+    for _,list in ipairs({cells,voids}) do
+        for idx,q in ipairs(list) do
+            if g.checkpoint and idx%256==0 then g.checkpoint(g) end
+            if q[1].bankBase then datum=math.min(datum,unpack(Tiers.heights(q[1],bankRise(g,q[1])))) end
+        end
+    end
+    g.datum=datum
 end
 -- A flank can end above a lower course, or start below the edge of a
 -- level cap. Its art runs on over the exposed step, so the painted side
@@ -2294,11 +2478,47 @@ end
 -- Adjacent rows may end at different levels, especially at the
 -- back of a new outcrop. Close only unmatched edges, using the
 -- actual vertices so the side follows every break in the slope.
+-- Keep the part of an outline above or below a height. Each point carries
+-- its fraction along the edge for the u coordinate.
+local function clip(outline,y,keep)
+    local out={}
+    for i=1,#outline do
+        local p,q=outline[i],outline[i%#outline+1]
+        local pin,qin=(p[1][2]-y)*keep>=0,(q[1][2]-y)*keep>=0
+        if pin then out[#out+1]=p end
+        if pin~=qin then
+            local f=(y-p[1][2])/(q[1][2]-p[1][2])
+            local P,Q=p[1],q[1]
+            out[#out+1]={{P[1]+(Q[1]-P[1])*f,y,P[3]+(Q[3]-P[3])*f},p[2]+(q[2]-p[2])*f}
+        end
+    end
+    return out
+end
+-- Fill an outline with full tile lengths of rock from the top down. Every
+-- point samples the row at its own depth, so a sloped edge never stretches.
+local function bands(m,outline,high,low,l,r,w)
+    while high>low do
+        local foot=math.max(low,high-1)
+        local piece=clip(clip(outline,high,-1),foot,1)
+        for i=3,#piece do
+            local p,q,s=piece[1],piece[i-1],piece[i]
+            m:tri(p[1],q[1],s[1],l+(r-l)*p[2],w+high-p[1][2],l+(r-l)*q[2],w+high-q[1][2],
+                l+(r-l)*s[2],w+high-s[1][2],1,nil,21)
+        end
+        high=foot
+    end
+end
 local function closeEdges(m,g,x,z,c,edges,first)
-    local open,shared
+    local open,shared,sunk
     for i,edge in ipairs(edges) do
         local n=g:at(x+dx[i],z+dz[i])
         if n then
+            -- Plain ground has no wall of its own. Where a tier drops
+            -- below it, the tier closes the step from underneath.
+            if c.bankBase<0 and not (n.bankEdges or n.plate or n.void or n.water or n.form or n.steps) then
+                sunk=sunk or {}
+                sunk[i]=0
+            end
             local other=n.bankEdges and n.bankEdges[opposite[i]]
             local same=other==edge and sameCourse(c,n) and edge~="back"
             local foot=n.bankBase or n.plate or 0
@@ -2329,10 +2549,9 @@ local function closeEdges(m,g,x,z,c,edges,first)
             -- rear corner or an interpolated cap above the landing.
             local landing=g.outdoor and c.weld and n.plate and not (n.steps or n.bankEdges or n.water)
                 and c.lowBank==n.lowBank and (c.capCorners or edge==1 or edge=="back" or n.plate>c.bankBase)
-            if (n.fillStamp or landing) and not c.plate then
-                local y=n.fillStamp and g.fillHeight or n.plate
+            if landing and not c.plate then
                 shared=shared or {}
-                shared[i]={{x,y,z},{x+1,y,z+1},border=true}
+                shared[i]={{x,n.plate,z},{x+1,n.plate,z+1},border=true}
                 same=true
             elseif m.bankRuns and n.bankEdges and not (c.plate or n.plate or c.wetCorner or n.wetCorner
                 or c.shoreWater or n.shoreWater or (c.bankDoor or n.bankDoor) and not g.cave or c.portal or n.portal) then
@@ -2351,14 +2570,14 @@ local function closeEdges(m,g,x,z,c,edges,first)
                     same=true
                 end
             end
-            if c.wallTop and not (n.bankEdges or n.fillStamp) then same=false end
+            if c.wallTop and not n.bankEdges then same=false end
             if not same then
                 open=open or {}
                 open[i]=foot
             end
         end
     end
-    if not open and not shared then return end
+    if not (open or shared or sunk) then return end
     local u,v=g:sampleOr(c.wallRock or c.bankFace,x,z,c.pair)
     local function join(a,b)
         local side
@@ -2382,6 +2601,22 @@ local function closeEdges(m,g,x,z,c,edges,first)
             end
             return
         end
+        local ledge=sunk and sunk[side]
+        if ledge and math.min(a[2],b[2])<ledge-1e-6 then
+            -- Start where the slope passes below the ground beside it.
+            local p,q=a,b
+            if a[2]~=b[2] then
+                local f=(ledge-a[2])/(b[2]-a[2])
+                local cross={a[1]+(b[1]-a[1])*f,ledge,a[3]+(b[3]-a[3])*f}
+                if a[2]>ledge then p=cross elseif b[2]>ledge then q=cross end
+            end
+            local outline={}
+            if q[2]<ledge then outline[1]={{q[1],ledge,q[3]},0} end
+            if p[2]<ledge then outline[#outline+1]={{p[1],ledge,p[3]},1} end
+            outline[#outline+1]={p,1}
+            outline[#outline+1]={q,0}
+            bands(m,outline,ledge,math.min(p[2],q[2]),u,u+math.abs(q[1]-p[1])+math.abs(q[3]-p[3]),v)
+        end
         local level=open and open[side]
         if not level or math.max(a[2],b[2])<=level then return end
         local l,w=u,v
@@ -2396,34 +2631,8 @@ local function closeEdges(m,g,x,z,c,edges,first)
         if math.min(a[2],b[2])<bottom then
             -- A steep diagonal drops below the first band. Clip every band
             -- to the edge, or a full-width band stands above the low end.
-            -- Each point carries its fraction along a-b for the u coordinate.
-            local function clip(outline,y,keep)
-                local out={}
-                for i=1,#outline do
-                    local p,q=outline[i],outline[i%#outline+1]
-                    local pin,qin=(p[1][2]-y)*keep>=0,(q[1][2]-y)*keep>=0
-                    if pin then out[#out+1]=p end
-                    if pin~=qin then
-                        local f=(y-p[1][2])/(q[1][2]-p[1][2])
-                        local P,Q=p[1],q[1]
-                        out[#out+1]={{P[1]+(Q[1]-P[1])*f,y,P[3]+(Q[3]-P[3])*f},p[2]+(q[2]-p[2])*f}
-                    end
-                end
-                return out
-            end
             local low=math.min(level,a[2],b[2])
-            local outline={{a,0},{b,1},{{b[1],low,b[3]},1},{{a[1],low,a[3]},0}}
-            local high=top
-            while high>level do
-                local foot=math.max(level,high-1)
-                local piece=clip(clip(outline,high,-1),foot,1)
-                for i=3,#piece do
-                    local p,q,s=piece[1],piece[i-1],piece[i]
-                    m:tri(p[1],q[1],s[1],l+(r-l)*p[2],w+high-p[1][2],l+(r-l)*q[2],w+high-q[1][2],
-                        l+(r-l)*s[2],w+high-s[1][2],1,nil,21)
-                end
-                high=foot
-            end
+            bands(m,{{a,0},{b,1},{{b[1],low,b[3]},1},{{a[1],low,a[3]},0}},top,level,l,r,w)
             return
         end
         if b[2]>bottom then m:tri(a,b,{b[1],bottom,b[3]},l,av,r,bv,r,t,1,nil,21) end
@@ -2516,9 +2725,24 @@ local function paintedCorner(m,g,x,z,c)
     end
     return true
 end
+-- Level rock with nothing but more void on every side needs no edges.
+local function level(g,x,z,c)
+    local q=c.capCorners
+    if not q or math.max(unpack(q))-math.min(unpack(q))>1e-4 then return false end
+    for i=1,4 do
+        local n=g:at(x+dx[i],z+dz[i])
+        if n and not n.outer then return false end
+    end
+    return true
+end
 function B.draw(m,g,x,z,c)
     local edges=c.bankEdges
     if not edges then return end
+    if c.outer and g.cave and level(g,x,z,c) then
+        local u,v=g:sample(c.fillStamp,c.pair)
+        if u then m:floor(x,z,1,1,c.capCorners[1],u,v,1,5) end
+        return true
+    end
     local first=#m.indices+1
     local base,h=c.bankBase-(c.plate or 0),bankRise(g,c)
     local start=#m.vertices+1
@@ -2541,6 +2765,14 @@ function B.draw(m,g,x,z,c)
         else fold(m,g,x,z,c,edges,base,h) end
     end
     C.shadeFace(m,start,base,h,21)
+    if c.warp then
+        local straight={}
+        for i=1,4 do
+            local n=type(edges[i])=="string" and edges[i]~="back" and g:at(x+dx[i],z+dz[i])
+            straight[i]=n and n.capCorners and not n.capFloor
+        end
+        Tiers.bend(m,start,x,z,c.warp,Tiers.heights(c,h),straight)
+    end
     if c.bankDoor and g.cave then
         closeEdges(m,g,x,z,c,edges,first)
         module("archway")(m,g,x,z,c.bankFace,c.pair,h,1/h,1,base)

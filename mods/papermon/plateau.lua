@@ -654,7 +654,7 @@ function P.plan(g,stairEdge,loose,bank)
     if not (g.high or stairEdge) or g.marine or g.grade then return end
     local rise=g.bankHeight or (g.cave and caveRise or .78)
     local lift=g.passages and align(g,stairEdge,loose,bank)
-    -- Rock cannot sink below the lowest ground of its own map.
+    -- The lowest ground of each map. Its rock starts from here.
     g.grounds=nil
     for l,courses in pairs(lift or {}) do
         g.grounds=g.grounds or {}

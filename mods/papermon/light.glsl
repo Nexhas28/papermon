@@ -1,6 +1,8 @@
 // Match shared precision across ES stages without changing LÖVE’s effect signature.
 extern highp float originY;
 extern highp float streetDepth;
+// The lowest rock on the map, at or below zero. Shadows measure from it.
+extern highp float datum;
 // Orthographic light projection. The field camera can use either lens.
 #ifdef COMPACT
 extern highp vec4 fieldCentres;
@@ -228,7 +230,7 @@ vec4 position(mat4 tp,vec4 vertex) {
 #ifdef SUN_PASS
     vec2 xy=((p.xz-shadowCentre-p.y*sunSlope)/extent+.5)*resolution;
     vec4 result=tp*vec4(xy,0.,1.);
-    result.z=.85-p.y*.16;
+    result.z=.85-(p.y-datum)*.16;
     return result;
 #else
 #ifdef MIRROR_PASS
@@ -503,7 +505,7 @@ extern Image contactMask;
 mediump vec3 sunlight() {
     mediump float y=sunCoord.z;
     mediump vec2 mask=Texel(contactMask,sunCoord.xy).rg;
-    mediump float raised=clamp((mask.g*10.-y-.08)*6.,0.,1.);
+    mediump float raised=clamp((mask.g*10.+datum-y-.08)*6.,0.,1.);
     mediump float cover=mix(mask.r,raised,clamp(y*12.,0.,1.));
     return 1.-vec3(.63,.48,.30)*(cover*sunWeight);
 }
@@ -719,7 +721,7 @@ float surfaceShadow(highp vec2 uv,highp vec3 p,vec3 n) {
             vec2 w=max(vec2(0.),1.-r2*falloff);
             w*=w;
             float height=Texel(shadows,(at+.5)*spacing).r;
-            float h=height*10.-receiver-dot(rise,delta);
+            float h=height*10.+datum-receiver-dot(rise,delta);
             float covered=smoothstep(.024,.095,h-bias);
             weight+=w;
             total+=w*covered;
@@ -874,7 +876,7 @@ vec4 effect(vec4 col, Image tex, vec2 uv, vec2 screen) {
     return vec4(reflected,clamp(.65+p.y*.43,0.,1.));
 #elif defined(SUN_PASS)
     if (decal || px.a<.42 || k==13. || k==2. || k==5. || k==23. || k==24.) discard;
-    return vec4(clamp(p.y*.1,0.,1.),smoothstep(.04,.15,p.y),0.,1.);
+    return vec4(clamp((p.y-datum)*.1,0.,1.),smoothstep(.04,.15,p.y),0.,1.);
 #else
     if (px.a<.007) discard;
     if (removeForeground && !ledgeFace && !actor && !decal && k!=3. && k!=5.
@@ -950,7 +952,7 @@ vec4 effect(vec4 col, Image tex, vec2 uv, vec2 screen) {
     }
     if (!below) {
         illumination*=1.-obscured*(actor ? .14 : .78);
-        if (p.y<0.) illumination*=max(.52,1.+p.y*.37);
+        if (p.y<datum) illumination*=max(.52,1.+(p.y-datum)*.37);
     } else {
         illumination*=.82+.18*smoothstep(0.,2.,-p.y);
     }

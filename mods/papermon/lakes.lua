@@ -1,6 +1,8 @@
 -- Recover a lake between connected layouts from open water on their
 -- edges. Coordinates here are half-open, in the current map's space.
+local _,module=...
 local Lakes={}
+local Outskirts=module("outskirts")
 local Interactions=require("src.core.game3.scripting.interaction_scripts")
 
 local function wet(r,x,z)
@@ -126,15 +128,17 @@ local function inland(g,maps)
     local function sample(lines,pos)
         for _,line in ipairs(lines) do
             if pos>=line.first and pos<line.last then
-                return (pos-line.edge)%2==0 and line.a or line.b,line.pair
+                return (pos-line.edge)%2==0 and line.a or line.b,line.pair,line.edge
             end
         end
     end
     return function(x,z,mid,pair)
-        local id,host
-        if rows[z] then id,host=sample(rows[z],x) end
-        if not id and columns[x] then id,host=sample(columns[x],z) end
-        return id or mid,host or pair
+        local id,host,edge
+        if rows[z] then id,host,edge=sample(rows[z],x) end
+        if id then return id,host,edge,z end
+        if columns[x] then id,host,edge=sample(columns[x],z) end
+        if id then return id,host,x,edge end
+        return mid,pair
     end
 end
 
@@ -202,6 +206,10 @@ local function lakePlan(g,maps)
             if dz==1 then return dx==1 and 0x7d or 0x7c end
             if dz>1 and dx==1 then return 0x75 end
         end
+        -- Both shores of the river run on up to the turn of the bank.
+        if outlet and z<stop and (x==neck and z>=south.top.z or x==east-1 and z>=north.base.z) then
+            return outlet.layout:midAt(x-outlet.x,river)
+        end
         local top=x<north.base.x and west.base.z or x<north.right and north.bottom or north.base.z
         local bottom=x<neck and south.top.z or stop
         return x<east and z>=top and z<bottom and south.top.mid or mid
@@ -258,14 +266,28 @@ local function coast(g,maps)
         end
         return best,dist
     end
+    local owner=Outskirts.owner(land)
     return function(x,z)
-        local dry,d=nearest(land,x,z)
+        local _,d=nearest(land,x,z)
         local ocean,w=nearest(sea,x,z)
         -- Island shelves have finite width even on a side with no
         -- neighbouring ocean map. Mainland bays follow both banks.
         local limit=island and 4 or w*.83
-        local source=d<=limit and dry or ocean
-        return source.layout,x-source.x,z-source.z,source.pair
+        if d>limit then return ocean.layout,x-ocean.x,z-ocean.z,ocean.pair end
+        local source,cross=owner(x,z)
+        return source.layout,x-source.x,z-source.z,source.pair,cross
+    end
+end
+
+-- With no shore between them, the borders only have to part neatly.
+local function divide(g,maps)
+    if #maps<2 then return end
+    g.fringe=g.fringe or {}
+    for _,r in ipairs(maps) do g.fringe[r.layout]=r.layout._revision or 0 end
+    local owner=Outskirts.owner(maps)
+    return function(x,z)
+        local r,cross=owner(x,z)
+        return r.layout,x-r.x,z-r.z,r.pair,cross
     end
 end
 
@@ -286,6 +308,6 @@ function Lakes.plan(g,fringe)
     for _,n in ipairs(fringe) do
         if not n.across and not n.passage then add(n.def,n.ox,n.oy) end
     end
-    return lakePlan(g,maps),inland(g,maps),coast(g,maps)
+    return lakePlan(g,maps),inland(g,maps),coast(g,maps) or divide(g,maps)
 end
 return Lakes
