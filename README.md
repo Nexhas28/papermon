@@ -34,7 +34,17 @@ Papermon needs an up-to-date Gen1Recomp build and your own game import. No ROM o
 
 ## Battle Scenes add-on
 
-**Papermon • Battle Scenes** is a separate mod that needs Papermon. Single battles take place inside a 3D scene that matches the place, from Viridian Forest to the Champion's room. Each version has its own ZIP on the [releases page](https://github.com/Nexhas28/papermon/releases), called `Papermon-Battle-Scenes`. The [add-on's guide](docs/Battle%20Scenes.md) covers installation and options.
+**Papermon • Battle Scenes** brings single battles into 3D settings that match where you are in FireRed or LeafGreen.
+
+| Viridian Forest | Route 19 beach |
+| --- | --- |
+| ![Charizard facing Pikachu in a forest clearing](docs/images/battle-forest.png) | ![Pikachu facing Snorlax on the sand beside the sea](docs/images/battle-beach.png) |
+| **Cave** | **Lance's room** |
+| ![Pikachu facing Onix among glowing crystals](docs/images/battle-cave.png) | ![Venusaur facing Lance's Gyarados on the red carpet](docs/images/battle-lance.png) |
+
+These screenshots show animated sprites from an optional Pokémon Black or White import. Without it, battles use your game's original sprites.
+
+Battle Scenes requires Papermon. Download the separate `Battle-Scenes-for-Papermon` ZIP alongside Papermon on the [latest release](https://github.com/Nexhas28/papermon/releases/latest) and follow the [add-on guide](docs/Battle%20Scenes.md).
 
 ## Build from source
 
@@ -50,9 +60,9 @@ Papermon needs an up-to-date Gen1Recomp build and your own game import. No ROM o
 
 `make pack GEN1RECOMP=/path/to/gen1recomp` validates both mods with Gen1Recomp's modkit and writes one ZIP for each to `dist/`. Each ZIP works on all platforms.
 
-To publish a release, bump `version` in `mods/papermon/manifest.json`, add a matching section to `CHANGELOG.md`, update the ZIP name here and in the guide, then push to `main`. The [release workflow](.github/workflows/release.yml) tests the mod, builds the ZIP and publishes it. Pushes without a new version publish nothing.
+To publish a release, bump `version` in `mods/papermon/manifest.json`, add a matching section to `CHANGELOG.md`, update the ZIP name here and in the guide, then push to `main`. The [release workflow](.github/workflows/release.yml) tests both mods and publishes both ZIPs on the same release page. Pushes without a new Papermon version publish nothing.
 
-The add-on has its own version and its own [release workflow](.github/workflows/release-battles.yml). To publish it, bump `version` in `mods/papermon_battles/manifest.json`, update the ZIP name in its guide, add a `## Battle Scenes 1.2.3` section to `CHANGELOG.md` and push to `main`. Without that section nothing is published. A release of one mod never publishes the other.
+When Battle Scenes changes, bump its version in `mods/papermon_battles/manifest.json`, update the ZIP name in its guide and include its improvements in the Papermon release notes. If the add-on is unchanged, the release still includes its current version.
 
 The changelog section becomes the release notes, and the release stops if it is missing or has no bullet list. Write it for players:
 

@@ -1,6 +1,6 @@
 name: Release
 
-# Publishes Papermon-<version>.zip as a GitHub Release when the version in
+# Publishes Papermon and Battle Scenes together as a GitHub Release when the version in
 # mods/papermon/manifest.json is ahead of every existing vX.Y.Z tag. Any other
 # push stops after the version check, so existing releases are never touched.
 #
@@ -73,12 +73,9 @@ jobs:
           version = os.environ["VERSION"]
           section = re.search(rf"^## {re.escape(version)}[^\n]*\n(.*?)(?=^## |\Z)",
                               Path("CHANGELOG.md").read_text(), re.M | re.S)
-          if not section or not re.search(r"^- \S", section[1], re.M):
+          if not section or not re.fullmatch(r"(- \S.*\n)+", section[1].strip() + "\n"):
               sys.exit(f"::error::Add a '## {version}' section with a bullet list to CHANGELOG.md")
           print(section[1].strip())
-          print(f"\n## Install\n\nDownload `Papermon-{version}.zip`, drop it onto **Mods** in the "
-                "Gen1Recomp launcher and enable **Papermon** for FireRed or LeafGreen. "
-                "The same ZIP works on every platform Gen1Recomp supports.")
           PY
           cat "$RUNNER_TEMP/notes.md"
 
@@ -103,15 +100,9 @@ jobs:
 
       # The runner has no imported game data, so modkit checks against its
       # ROM-free fixture here. `make pack` checks against the real import.
-      - name: Build the ZIP
+      - name: Build and verify both ZIPs
         if: steps.ver.outputs.new == 'true'
-        env:
-          VERSION: ${{ steps.ver.outputs.version }}
-        run: |
-          set -euo pipefail
-          mkdir -p dist
-          python3 -B .local/gen1recomp/tools/modkit.py pack mods/papermon --base fixture -o "dist/Papermon-$VERSION.zip"
-          python3 -B tools/release.py
+        run: make pack BASE=fixture
 
       - name: Publish the release
         if: steps.ver.outputs.new == 'true'
@@ -119,7 +110,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.ver.outputs.version }}
         run: |
-          gh release create "v$VERSION" "dist/Papermon-$VERSION.zip" \
+          set -euo pipefail
+          addon=$(python3 -c 'import json; print(json.load(open("mods/papermon_battles/manifest.json"))["version"])')
+          gh release create "v$VERSION" "dist/Papermon-$VERSION.zip" "dist/Battle-Scenes-for-Papermon-$addon.zip" \
             --target "$GITHUB_SHA" \
             --title "Papermon $VERSION" \
             --notes-file "$RUNNER_TEMP/notes.md"

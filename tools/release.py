@@ -11,7 +11,7 @@ LEGAL = ("LICENSE", "ATTRIBUTION.md")
 # The name of each mod's ZIP, and the page with its installation steps.
 PACKAGES = {
     "papermon": ("Papermon", "docs/Papermon Guide.md"),
-    "papermon_battles": ("Papermon-Battle-Scenes", "docs/Battle Scenes.md"),
+    "papermon_battles": ("Battle-Scenes-for-Papermon", "docs/Battle Scenes.md"),
 }
 
 

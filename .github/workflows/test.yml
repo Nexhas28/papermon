@@ -70,15 +70,5 @@ jobs:
           fi
 
       # The runner has no imported game data, so modkit uses its ROM-free fixture.
-      - name: Validate the mods
-        run: |
-          python3 -B .local/gen1recomp/tools/modkit.py validate mods/papermon --base fixture
-          python3 -B .local/gen1recomp/tools/modkit.py validate mods/papermon_battles --base fixture
-
-      - name: Build the ZIP
-        run: |
-          set -euo pipefail
-          version=$(python3 -c 'import json; print(json.load(open("mods/papermon/manifest.json"))["version"])')
-          mkdir -p dist
-          python3 -B .local/gen1recomp/tools/modkit.py pack mods/papermon --base fixture -o "dist/Papermon-$version.zip"
-          python3 -B tools/release.py
+      - name: Validate and build both ZIPs
+        run: make pack BASE=fixture
