@@ -1,14 +1,14 @@
-# Papermon Battle Scenes 1.0.0
+# Papermon Battle Scenes 1.1.0
 
-An add-on for Papermon. Single battles in FireRed take place inside a 3D scene that matches the place.
+An add-on for Papermon. Single battles in FireRed and LeafGreen take place inside a 3D scene that matches the place.
 
 ## Install
 
-You need [Papermon](https://github.com/Nexhas28/papermon/releases/latest) 1.10.7 or newer, Gen1Recomp 0.4.20 or newer, and your own FireRed import.
+You need [Papermon](https://github.com/Nexhas28/papermon/releases/latest) 1.10.7 or newer, Gen1Recomp 0.4.20 or newer, and your own FireRed or LeafGreen import. LeafGreen requires Papermon 1.12.0 or newer.
 
-1. Install and enable Papermon for FireRed first.
-2. Drop `Papermon-Battle-Scenes-1.0.0.zip` onto **Mods** in the Gen1Recomp launcher.
-3. Enable **Papermon • Battle Scenes** for FireRed. It does not load without Papermon.
+1. Install and enable Papermon for your game first.
+2. Drop `Papermon-Battle-Scenes-1.1.0.zip` onto **Mods** in the Gen1Recomp launcher.
+3. Enable **Papermon • Battle Scenes** for the same game. It does not load without Papermon.
 
 The launcher does not look for updates of this add-on. Download a new version here and drop it onto the launcher in the same way.
 
@@ -26,7 +26,7 @@ Gen1Recomp still runs the battle and draws every move, so the rules and the timi
 
 Import Pokémon Black or White under **Extra Importers** in the Gen1Recomp launcher to see both Pokémon with their animations, and your own from head to toe. On computers, the add-on fills in the poses between the original frames. The Pokémon and moving scenery animate at up to 30 frames per second. This leaves the game’s controls, menus and move effects at their usual speed. Phones show the original poses against a still background.
 
-Without the import, FireRed’s own sprites are used. FireRed cuts its back sprites off at the waist, so they stand at the lower edge of the screen.
+Without the import, the game uses its own sprites. Both games crop back sprites at the waist, so they stand at the lower edge of the screen.
 
 ## Turn it off
 

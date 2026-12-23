@@ -1,15 +1,15 @@
 {
   "id": "papermon",
   "name": "Papermon • HD-2D",
-  "version": "1.11.0",
+  "version": "1.12.0",
   "github": "Nexhas28/papermon",
   "api": 2,
   "entry": "main.lua",
-  "games": ["firered", "crystal"],
+  "games": ["firered", "leafgreen", "crystal"],
   "game_version": "0.0.0-dev || >=0.4.13 <2.0.0",
   "profile": "content",
   "category": "GRAPHICS",
   "permissions": ["engine_internals"],
   "conflicts": ["supervoxel69", "voxel_world_gen3", "gmarcs_gen2_voxel_mod"],
-  "description": "Builds a 3D FireRed field from your imported tiles and sprites, with connected streets, furnished interiors, animated water, shadows and depth of field. F7 cycles 3D, Original, HGSS and Off. Includes a Crystal preview of the player’s upstairs bedroom and Route 29, where F7 cycles 3D, HGSS and Off."
+  "description": "Builds a 3D field for FireRed and LeafGreen from your imported tiles and sprites, with connected streets, furnished interiors, animated water, shadows and depth of field. F7 cycles 3D, Original, HGSS and Off. Includes a Crystal preview of the player’s upstairs bedroom and Route 29, where F7 cycles 3D, HGSS and Off."
 }

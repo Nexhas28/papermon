@@ -1,12 +1,12 @@
-# Papermon 1.11.0 guide
+# Papermon 1.12.0 guide
 
 ## Install
 
-You need an up-to-date [Gen1Recomp](https://github.com/bryanthaboi/gen1recomp) build with the Gen 3 world rendering hook, and your own FireRed import. Papermon needs Gen1Recomp 0.4.13 or newer. The original 0.2.62 application bundle lacks the hook.
+You need an up-to-date [Gen1Recomp](https://github.com/bryanthaboi/gen1recomp) build with the Gen 3 world rendering hook, and your own FireRed or LeafGreen import. Papermon needs Gen1Recomp 0.4.13 or newer. The original 0.2.62 application bundle lacks the hook.
 
 1. Open **Mods** in the Gen1Recomp launcher. If an older Papermon is installed, remove that version first.
-2. Drop `Papermon-1.11.0.zip` onto the launcher. Enable **Papermon** for **FireRed**. Its engine permission gives the renderer access to the live layout, textures, actor poses and field effects.
-3. Launch FireRed. Papermon stays off while SuperVoxel69, Voxel Diorama or Gmarc's Gen 2 Voxel Mod is enabled, so disable those first. If another world renderer takes precedence, switch it off.
+2. Drop `Papermon-1.12.0.zip` onto the launcher. Enable **Papermon** for **FireRed** or **LeafGreen**. Its engine permission gives the renderer access to the live layout, textures, actor poses and field effects.
+3. Launch your game. Papermon stays off while SuperVoxel69, Voxel Diorama or Gmarc's Gen 2 Voxel Mod is enabled, so disable those first. If another world renderer takes precedence, switch it off.
 
 The same ZIP works on every platform Gen1Recomp supports. It includes the Lua source, shaders and a manifest. Gen1Recomp gets the game data from your import.
 
@@ -27,7 +27,7 @@ The 3D camera tilts 41.32° from overhead and uses a 16.18° vertical field of v
 
 Use the host’s normal controls. Defaults include arrows or WASD to walk, Z to confirm, X to cancel and Escape for Start. Switch to **Off** to compare in place.
 
-### Restore Papermon after changing Tilt in FireRed
+### Restore Papermon after changing Tilt in FireRed or LeafGreen
 
 Turning on **Options → Extras → Tilt** saves Papermon as **Off**. Turning Tilt back off or reinstalling the mod leaves that setting in place.
 
@@ -35,7 +35,7 @@ Return to the main **Options** list, scroll down to **PAPERMON** and press Right
 
 ## What changes
 
-Papermon builds the field as you move. It reads tile artwork, neighboring tiles, collision and behavior data to separate the ground from structures and objects. It uses FireRed’s original pixels for surface textures and upright animated characters. Hidden faces, trim, thickness and lighting are inferred. Some uncommon details remain painted on surfaces.
+Papermon builds the field as you move. It reads tile artwork, neighboring tiles, collision and behavior data to separate the ground from structures and objects. It uses your game’s original pixels for surface textures and upright animated characters. Hidden faces, trim, thickness and lighting are inferred. Some uncommon details remain painted on surfaces.
 
 Buildings share wall edges. Rails connect around turns. Furniture exposes the floor underneath, and the healing animation follows the machine. The camera can see through a small area of an obstruction when it covers the trainer. The field stays continuous as a connected route changes its coordinate system.
 

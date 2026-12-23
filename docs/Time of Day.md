@@ -16,7 +16,7 @@ The looks follow SuperVoxel69's hours and blend straight into each other:
 
 ## Register a clock
 
-FireRed only. Register once every mod has loaded, since Papermon may load after yours:
+FireRed and LeafGreen only. Register once every mod has loaded, since Papermon may load after yours:
 
 ```lua
 mod.events:on("mods.loaded", function()

@@ -71,7 +71,7 @@ jobs:
                   section[1].strip() + "\n\n## Install\n\n"
                   "This is an add-on. It needs [Papermon](https://github.com/Nexhas28/papermon/releases/latest). "
                   f"Download `Papermon-Battle-Scenes-{text}.zip`, drop it onto **Mods** in the Gen1Recomp launcher "
-                  "and enable **Papermon • Battle Scenes** beside Papermon for FireRed.\n")
+                  "and enable **Papermon • Battle Scenes** beside Papermon for FireRed or LeafGreen.\n")
           print(f"version={text}")
           print(f"new={str(new).lower()}")
           PY

@@ -77,7 +77,7 @@ jobs:
               sys.exit(f"::error::Add a '## {version}' section with a bullet list to CHANGELOG.md")
           print(section[1].strip())
           print(f"\n## Install\n\nDownload `Papermon-{version}.zip`, drop it onto **Mods** in the "
-                "Gen1Recomp launcher and enable **Papermon** for FireRed. "
+                "Gen1Recomp launcher and enable **Papermon** for FireRed or LeafGreen. "
                 "The same ZIP works on every platform Gen1Recomp supports.")
           PY
           cat "$RUNNER_TEMP/notes.md"

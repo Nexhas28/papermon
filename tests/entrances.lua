@@ -163,6 +163,9 @@ flight(false,true)
 -- rules as one that reports their header addresses.
 do
     assert(Grid.canonical("general__rom_082d4e54")=="general__rom_082d4e54" and Grid.canonical("sevii_outdoor")=="sevii_outdoor")
+    assert(Grid.canonical("general__rom_082d4e34")=="general__rom_082d4e54","LeafGreen Cerulean Cave")
+    assert(Grid.canonical("rom_082d4bdc__rom_082d50bc")=="rom_082d4bfc__rom_082d50dc","LeafGreen cave and Hall of Fame")
+    assert(Grid.canonical("rom_082d50d4")=="rom_082d50d4","outside the tileset table")
     local labelled=assert(loadfile("mods/papermon/grid.lua"))
     local symbols={[0x000]="General",[0x270]="PewterGym",[0x390]="SeafoamIslands",[0x3c0]="CeruleanCave"}
     setfenv(labelled,setmetatable({love={},require=function(name)
