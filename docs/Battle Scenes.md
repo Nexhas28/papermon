@@ -18,11 +18,15 @@ The place decides the scene: Viridian Forest, open routes, long grass, lakes, th
 
 Each Pokémon’s size follows its height in the Pokédex. Heights near a person’s keep their true proportions. The smallest and largest Pokémon are brought closer together, so that a Diglett stays visible and an Onix still fits.
 
+On high-resolution displays, the 3D background scales up from a 1080p view to save graphics memory. The Pokémon, move effects and text keep their usual resolution.
+
 Gen1Recomp still runs the battle and draws every move, so the rules and the timing do not change. Double battles, the Safari Zone, ghosts, tutorials, link battles and the Trainer Tower keep the original picture. When another mod shows battles in its own way and hides the game’s names and HP bars, this add-on leaves those battles to it.
 
 ## Animated Pokémon
 
-Import Pokémon Black or White under **Extra Importers** in the Gen1Recomp launcher to see both Pokémon with their animations, and your own from head to toe. Those sprites change their pose about ten times in a second. The add-on works out the poses in between, so they move as smoothly as your screen allows. Phones show the original poses. Without the import, FireRed’s own sprites are used. FireRed cuts its back sprites off at the waist, so they stand at the lower edge of the screen.
+Import Pokémon Black or White under **Extra Importers** in the Gen1Recomp launcher to see both Pokémon with their animations, and your own from head to toe. On computers, the add-on fills in the poses between the original frames. The Pokémon and moving scenery animate at up to 30 frames per second. This leaves the game’s controls, menus and move effects at their usual speed. Phones show the original poses against a still background.
+
+Without the import, FireRed’s own sprites are used. FireRed cuts its back sprites off at the waist, so they stand at the lower edge of the screen.
 
 ## Turn it off
 

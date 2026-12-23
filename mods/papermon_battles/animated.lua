@@ -21,6 +21,13 @@ vec4 effect(vec4 color,Image sheet,vec2 uv,vec2 screen) {
 local changing={[201]=true,[327]=true,[351]=true,[386]=true}
 local shader
 
+-- Both sides and the scenery share one sample of the clock. The import
+-- still runs at 60 ticks per second, even when a display skips a frame.
+A.fps=30
+function A.frame()
+    return math.floor(love.timer.getTime()*A.fps)
+end
+
 local function sheet(id,w,h,look)
     local bytes=assert(mod.packs:read(importer,pack,id))
     local file=love.filesystem.newFileData(bytes,"sprite.png")
@@ -108,8 +115,12 @@ local function parts(s)
     return p
 end
 
-local function load(id)
+local function load(id,fallback)
     local entry=mod.packs:entry(importer,pack,id)
+    if not entry and fallback then
+        id=fallback
+        entry=mod.packs:entry(importer,pack,id)
+    end
     local s=entry and entry.sprite
     if not s then return end
     if s.cycleCapped then
@@ -194,13 +205,23 @@ function A.between(s,tick)
     return pose,A.after(s,pose),math.max(0,1-(ticks-since)/math.min(ticks,change))
 end
 
-local function drawParts(p,tick)
+-- The same pose can recur at many ticks. For a sprite made of parts its
+-- track states, in order, identify the exact picture we will paint.
+local function poseAt(p,at,byTick)
+    if p.kind=="frames" then
+        local frame=byTick and A.index(p,at) or at
+        return frame,frame
+    end
+    local chosen={}
+    for i,track in ipairs(p.meta.tracks) do chosen[i]=A.state(track,at)*9-9 end
+    return chosen,table.concat(chosen,",")
+end
+
+local function drawParts(p,chosen)
     local tracks,pieces=p.meta.tracks,p.meta.pieces
     local x,y,X,Y=math.huge,math.huge,-math.huge,-math.huge
-    local chosen={}
     for i,track in ipairs(tracks) do
-        local at=A.state(track,tick)*9-9
-        chosen[i]=at
+        local at=chosen[i]
         local s=track.states
         if s[at+1]==1 then
             x,y=math.min(x,s[at+2]),math.min(y,s[at+3])
@@ -259,17 +280,21 @@ local function side(name)
     local current,lastId
     -- Twice the density of FireRed's 64 pixels, for the host's own effects on
     -- the sprite. small is the same picture for effects that make copies of it.
-    local full,small,tick
-    -- Moves from one pose to the next. The next one is worked out bit by bit
-    -- before its turn. A short cycle keeps them all and then costs nothing.
-    local moves,solve,busy,turn={},nil,nil,0
+    local full,small,tick,drawn
+    -- Three pictures cover the current move and the next. Keep the more
+    -- expensive motion between pairs of pictures for the rest of the cycle.
+    local pictures,moves,solve,busy,turn={},{},nil,nil,0
 
     local function drop()
         if current then
             for _,key in ipairs({"image","inks","quad"}) do if current[key] then current[key]:release() end end
         end
-        current,lastId=nil,nil
-        for _,move in ipairs(moves) do move.from=nil end
+        current,lastId,drawn=nil,nil,nil
+        if full then full.pose=nil end
+        if small then small.pose=nil end
+        for _,pic in ipairs(pictures) do pic.from,pic.at=nil,nil end
+        for _,move in ipairs(moves) do move.from,move.work=nil,nil end
+        busy=nil
     end
 
     local function guarded(work,...)
@@ -284,89 +309,129 @@ local function side(name)
         return ok
     end
     local function still(entry,density)
-        local pose=math.floor(tick)
-        if current.kind=="frames" then pose=A.index(current,pose) end
-        if guarded(paint,entry.image,current,pose,density) then return true end
+        local pose,key=poseAt(current,math.floor(tick),true)
+        if entry.pose==key then return true end
+        if guarded(paint,entry.image,current,pose,density) then
+            entry.pose=key
+            return true
+        end
         current=nil
     end
 
-    local function advance(move)
+    -- Keep consecutive passes on the GPU. Restore the host's target
+    -- when the solver yields, not between every pair of small canvases.
+    local function advance(move,steps)
         if not move.work then return end
-        local ok,err=coroutine.resume(move.work)
+        G.push("all")
+        G.reset()
+        G.setBlendMode("replace","premultiplied")
+        local ok,err
+        repeat
+            ok,err=coroutine.resume(move.work)
+            if coroutine.status(move.work)=="dead" then move.work,busy=nil,nil end
+            steps=steps-1
+        until not ok or not move.work or steps==0
+        G.pop()
         if not ok then error(err,0) end
-        if coroutine.status(move.work)=="dead" then move.work,busy=nil,nil end
     end
-    local function take(from,to)
+    local function slot(pool,limit,from,to)
         turn=turn+1
-        local oldest
-        for _,move in ipairs(moves) do
-            if move.from==from and move.to==to then
-                move.turn=turn
-                return move
+        local oldest,free
+        for _,item in ipairs(pool) do
+            if item.from==from and item.to==to then
+                item.turn=turn
+                return item
             end
-            if not oldest or move.turn<oldest.turn then oldest=move end
+            if not item.from then free=item end
+            if not oldest or item.turn<oldest.turn then oldest=item end
         end
-        local keep=not current.pace and current.frames<=40 and current.frames+1 or 3
-        local move=oldest
-        if #moves<keep then
-            move={a=Tween.pose(),b=Tween.pose(),ways=Tween.ways()}
-            moves[#moves+1]=move
+        if free then
+            oldest=free
+        elseif #pool<limit then
+            oldest={}
+            pool[#pool+1]=oldest
         end
-        if busy then busy.from,busy.work,busy=nil,nil,nil end
-        move.from,move.to,move.turn,move.work=from,to,turn,nil
-        for i,pose in ipairs({from,to}) do
-            if current.kind=="frames" and current.pace then pose=A.index(current,pose) end
-            paint((i==1 and move.a or move.b)[1],current,pose,2)
+        -- A skipped frame can displace an unfinished move or one of its
+        -- source pictures. Never treat a partial solution as a cache hit.
+        if busy and (pool==moves or busy.from==oldest.from or busy.to==oldest.from) then
+            busy.from,busy.work,busy=nil,nil,nil
         end
-        if from~=to then
+        oldest.from,oldest.to,oldest.turn=from,to,turn
+        return oldest,true
+    end
+    local function picture(at)
+        -- Skip looking up the tracks again while a pose is on screen.
+        for _,pic in ipairs(pictures) do
+            if pic.at==at then
+                turn=turn+1
+                pic.turn=turn
+                return pic
+            end
+        end
+        local pose,key=poseAt(current,at,current.pace)
+        local pic,fresh=slot(pictures,3,key)
+        pic.at=at
+        if fresh then
+            pic.image=pic.image or Tween.pose()
+            paint(pic.image,current,pose,2)
+        end
+        return pic
+    end
+    local function take(a,b)
+        local move,fresh=slot(moves,Tween.capacity,a.from,b.from)
+        if fresh and a~=b then
+            solve=solve or Tween.solver()
+            move.ways=move.ways or Tween.ways()
             busy,move.work=move,coroutine.create(function()
-                Tween.shrink(move.a)
-                Tween.shrink(move.b)
-                solve(move.a,move.b,move.ways,coroutine.yield)
+                solve(a.image,b.image,move.ways,coroutine.yield)
             end)
         end
         return move
     end
     local function glide()
-        solve=solve or Tween.solver()
         local from,to,part=A.between(current,tick)
-        local now=take(from,to)
+        local a,b=picture(from),picture(to)
+        local now=take(a,b)
         -- A sprite that keeps its last pose has no way to go.
-        if from==to then part=0 end
-        if part>0 then while now.work do advance(now) end end
-        if now.work then
-            advance(now)
-        else
-            local soon=take(to,A.after(current,to))
-            for _=1,2 do advance(soon) end
+        if now.from==now.to then part=0 end
+        advance(now,part>0 and math.huge or 1)
+        if not now.work then
+            local soon=take(b,picture(A.after(current,to)))
+            advance(soon,2)
         end
+        if part==0 and full.pose==now.from then return end
+        full.pose=part==0 and now.from or nil
         G.setCanvas(full.image)
         G.clear(0,0,0,0)
         G.origin()
         G.scale(.5)
         G.setBlendMode("replace","premultiplied")
-        Tween.draw(now.a,now.b,now.ways,part)
-        if not current.box then current.box=Size.box(now.a[1]:newImageData()) end
+        Tween.draw(a.image,b.image,now.ways,part)
+        if not current.box then current.box=Size.box(a.image:newImageData()) end
     end
 
     -- Choose the sprite of this Pokémon and paint its frame for this moment.
     -- Returns false when FireRed's own sprite has to do.
-    function B.update(battler,species)
+    function B.update(battler,species,frame)
         if not mod.packs or not battler or not species then return false end
         local sp,shiny,pid,mon=Ui.picArgs(battler,species)
         local dex=Pokemon.national(sp)
         if not mon or not dex or changing[dex] then return false end
         local gender=mon.gender or Pokemon.gender(sp,pid)
-        local id=(shiny and "shiny/" or "normal/")..string.format("%03d/",dex)..name
-        if (gender=="F" or gender=="female") and mod.packs:entry(importer,pack,id.."/female") then id=id.."/female" end
+        -- Each pack lookup reads and validates the whole manifest. Remember
+        -- the requested variant even when it falls back to the base sprite.
+        local base=(shiny and "shiny/" or "normal/")..string.format("%03d/",dex)..name
+        local id=(gender=="F" or gender=="female") and base.."/female" or base
         if id~=lastId then
             drop()
             lastId=id
-            local ok,result=pcall(load,id)
+            local ok,result=pcall(load,id,id~=base and base or nil)
             if ok then current=result else print("[papermon_battles] Sprite "..id..": "..tostring(result)) end
-            if current then current.started=love.timer.getTime() end
         end
         if not current then return false end
+        -- Check for a switch or a changed form even within a single frame.
+        frame=frame or A.frame()
+        if drawn==frame and full.glides==smooth then return true end
         if full and full.glides~=smooth then full.image:release();full=nil end
         if not full then
             full={image=G.newCanvas(64,64,{dpiscale=smooth and 8 or 2}),w=64,h=64,glides=smooth}
@@ -376,11 +441,12 @@ local function side(name)
             small={image=G.newCanvas(64,64,{dpiscale=1}),w=64,h=64}
             small.image:setFilter("nearest","nearest")
         end
-        tick=(love.timer.getTime()-current.started)*60
+        current.started=current.started or frame
+        tick=(frame-current.started)*(60/A.fps)
         if smooth and not guarded(glide) then
             -- This computer can't do it. Show the poses as they are.
             smooth=false
-            return B.update(battler,species)
+            return B.update(battler,species,frame)
         end
         if not smooth and not still(full,2) then return false end
         -- How large it stands, in pixels of the native picture.
@@ -390,7 +456,7 @@ local function side(name)
             current.box,current.sized=box,box
             if current.ground then box.foot=current.ground*size(current,2)*2 end
         end
-        B.full,B.box=full,box
+        B.full,B.box,drawn=full,box,frame
         return true
     end
 

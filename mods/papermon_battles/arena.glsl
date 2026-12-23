@@ -12,9 +12,15 @@ extern highp vec4 mapArea;
 #ifdef VERTEX
 attribute vec4 Surface;
 attribute vec4 Pigment;
+#ifdef INSTANCED
+attribute vec4 site;
+attribute vec4 pose;
+attribute vec4 tone;
+#else
 extern vec4 site;
 extern vec4 pose;
 extern vec4 tone;
+#endif
 extern vec4 lens;
 vec4 position(mat4 tp,vec4 vertex) {
     vec3 size=vec3(pose.x,pose.y,pose.x);
@@ -25,7 +31,7 @@ vec4 position(mat4 tp,vec4 vertex) {
     paint=vec4(Pigment.rgb*tone.rgb,Surface.w);
     uv=VertexTexCoord.xy;
     float wind=Pigment.a*tone.a;
-    if (wind>0.) {
+    if (!shadowPass && wind>0.) {
         float gust=sin(moment*1.15+p.x*.55+p.z*.35)+.45*sin(moment*2.7+p.x*1.7-p.z*1.1);
         p.x+=gust*wind;
         p.y-=abs(gust)*wind*.12;

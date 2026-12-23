@@ -1,6 +1,6 @@
 -- Poses in between. The Black and White sprites hold each pose for about a
 -- tenth of a second. This works out how each part of a pose moves to the next
--- one, so that a sprite can move in every picture the screen shows.
+-- one, so the sprite can move between the original poses.
 local mod=...
 local G=love.graphics
 local T={}
@@ -18,8 +18,11 @@ local function setup()
     local vertices,map={},{}
     for y=0,size-1 do for x=0,size-1 do
         local n,u,v=#vertices,(x+.5)/size,(y+.5)/size
-        for _,q in ipairs({{x,y},{x+1,y},{x+1,y+1},{x,y+1}}) do vertices[#vertices+1]={q[1],q[2],u,v} end
-        for _,i in ipairs({1,2,3,1,3,4}) do map[#map+1]=n+i end
+        vertices[n+1],vertices[n+2]={x,y,u,v},{x+1,y,u,v}
+        vertices[n+3],vertices[n+4]={x+1,y+1,u,v},{x,y+1,u,v}
+        local i=#map
+        map[i+1],map[i+2],map[i+3]=n+1,n+2,n+3
+        map[i+4],map[i+5],map[i+6]=n+1,n+3,n+4
     end end
     grid=G.newMesh(vertices,"triangles","static")
     grid:setVertexMap(map)
@@ -30,38 +33,34 @@ local function send(shader,values)
     for key,value in pairs(values) do if shader:hasUniform(key) then shader:send(key,value) end end
 end
 
--- A pose with smaller copies of itself.
-function T.pose()
+function T.pose(s)
+    local c=G.newCanvas(s or size,s or size,{dpiscale=1})
+    c:setFilter("linear","linear")
+    return c
+end
+
+-- A side solves only one move at a time. The smaller copies can live
+-- with the solver instead of taking up six extra canvases per saved move.
+local function pyramid()
     local pose={}
-    for i=1,levels do
-        local s=size/2^(i-1)
-        pose[i]=G.newCanvas(s,s,{dpiscale=1})
-        pose[i]:setFilter("linear","linear")
-    end
+    for i=2,levels do pose[i]=T.pose(size/2^(i-1)) end
     return pose
 end
-function T.shrink(pose)
-    G.push("all")
-    G.reset()
-    G.setBlendMode("replace","premultiplied")
+local function shrink(pose,image)
+    pose[1]=image
     for i=2,levels do
         G.setCanvas(pose[i])
         G.draw(pose[i-1],0,0,0,.5,.5)
     end
-    G.pop()
 end
 
 local function pass(name,to,from,values)
-    G.push("all")
-    G.reset()
-    G.setBlendMode("replace","premultiplied")
     G.setCanvas(to)
     G.setShader(shaders[name])
     values.size=to:getWidth()
     send(shaders[name],values)
     local s=to:getWidth()/from:getWidth()
     G.draw(from,0,0,0,s,s)
-    G.pop()
 end
 
 -- How much a move costs for its length, and for leaving its neighbours.
@@ -80,10 +79,8 @@ local function seek(ladder,here,there,out,rest)
             flow=a
         end
         if i==levels then
-            G.push("all")
             G.setCanvas(a)
             G.clear(0,0,0,0)
-            G.pop()
             go("look",1,true)
         else
             go("search",1)
@@ -96,40 +93,47 @@ local function seek(ladder,here,there,out,rest)
         if i==1 then go("refine",.5) end
         rest()
     end
-    G.push("all")
-    G.reset()
-    G.setBlendMode("replace","premultiplied")
+    G.setShader()
     G.setCanvas(out)
     G.draw(flow)
-    G.pop()
 end
 
-local function canvas(s,filter)
-    local c=G.newCanvas(s,s,{format="rgba16f",dpiscale=1})
+local function canvas(s,filter,format)
+    local c=G.newCanvas(s,s,{format=format or "rgba16f",dpiscale=1})
     c:setFilter(filter,filter)
     return c
 end
--- Room for the way from one pose to another, and for the way back.
-function T.ways() return {canvas(size,"linear"),canvas(size,"linear")} end
+-- Once a move is finished only its X and Y offsets matter. Keep at most
+-- 12 MiB of these per side, including the way back.
+local compact=G.getCanvasFormats().rg16f
+T.capacity=compact and 96 or 48
+function T.ways()
+    local format=compact and "rg16f" or "rgba16f"
+    return {canvas(size,"linear",format),canvas(size,"linear",format)}
+end
 
 -- Returns a function that works out the ways between two poses. It calls
 -- rest() now and then, where the work can wait for the next picture.
 function T.solver()
     setup()
+    local a,b=pyramid(),pyramid()
     local raw={canvas(size,"nearest"),canvas(size,"nearest")}
-    local spare=canvas(size,"linear")
+    local work,spare=canvas(size,"linear"),canvas(size,"linear")
+    local strides={1,2,4,8,4,2,1,1}
     -- Two flows for each size, to read from one and write to the other.
     local ladder={}
     for i=1,levels do ladder[i]={canvas(size/2^(i-1),"nearest"),canvas(size/2^(i-1),"nearest")} end
-    return function(a,b,ways,rest)
+    return function(from,to,ways,rest)
+        shrink(a,from)
+        shrink(b,to)
         seek(ladder,a,b,raw[1],rest)
         seek(ladder,b,a,raw[2],rest)
         for i=1,2 do
             local here,there=i==1 and a or b,i==1 and b or a
-            pass("trust",ways[i],raw[i],{here=here[1],there=there[1],back=raw[3-i]})
-            for _,stride in ipairs({1,2,4,8,4,2,1,1}) do
-                pass("mend",spare,ways[i],{stride=stride})
-                ways[i],spare=spare,ways[i]
+            pass("trust",work,raw[i],{here=here[1],there=there[1],back=raw[3-i]})
+            for j,stride in ipairs(strides) do
+                pass("mend",j==#strides and ways[i] or spare,work,{stride=stride})
+                work,spare=spare,work
             end
         end
     end
@@ -139,7 +143,13 @@ end
 -- first half shows the old pose on its way, the second half the new one.
 function T.draw(a,b,ways,t)
     local first=t<.5
-    local pose=first and a[1] or b[1]
+    local pose=first and a or b
+    if t==0 then
+        pose:setFilter("nearest","nearest")
+        G.draw(pose)
+        pose:setFilter("linear","linear")
+        return
+    end
     G.setShader(shaders.move)
     send(shaders.move,{flow=ways[first and 1 or 2],here=pose,size=size,part=first and t or 1-t})
     grid:setTexture(pose)

@@ -62,6 +62,68 @@ do
     end
 end
 
+-- Reuse a still backdrop until the view changes. Water in a basin moves
+-- even in an indoor venue, and a change of daylight needs only the lens.
+do
+    local draws,lens,instances=0,nil,0
+    local function arena(renderer,instanced)
+        local graphics=setmetatable({
+            getRendererInfo=function() return renderer end,
+            getSupported=function() return {instancing=instanced} end,
+            newCanvas=function(w,h) return {w=w,h=h,setFilter=noop,setMipmapFilter=noop,setWrap=noop,generateMipmaps=noop,release=noop} end,
+            newMesh=function() return {setVertexMap=noop,attachAttribute=noop,release=noop} end,
+            newShader=function() return {hasUniform=function() return true end,
+                send=function(_,name,value) if name=="lens" then lens=value end end} end,
+            draw=function() draws=draws+1 end,
+            drawInstanced=function(_,count) draws,instances=draws+1,instances+count end,
+        },{__index=function() return noop end})
+        local loader=setmetatable({love={graphics=graphics}},{__index=_G})
+        return setfenv(assert(loadfile("mods/papermon_battles/arena.lua")),loader)({read=function() return "" end},module)
+    end
+    local desktop=arena("OpenGL")
+    assert(desktop.open("gym.rock"))
+    local image=desktop.draw(1280,720,1,0,0,1)
+    assert(image.w==1280 and image.h==720)
+    draws=0
+    assert(desktop.draw(1280,720,1,0,0,2)==image and draws==0,"redrew a still room")
+    desktop.draw(1280,720,1,1,0,2)
+    assert(draws>1 and lens[3]==641,"missed a camera change")
+    image=desktop.draw(3840,2160,3,0,0,3)
+    assert(image.w==1920 and image.h==1080 and lens[1]==1350 and lens[3]==960,"wrong high-density view")
+    for _,name in ipairs({"gym.water","gym.poison","gym.fire","forest"}) do
+        assert(desktop.open(name))
+        desktop.draw(1280,720,1,0,0,1)
+        draws=0
+        desktop.draw(1280,720,1,0,0,2)
+        assert(draws>1,"froze "..name)
+    end
+    local phone,shade=arena("OpenGL ES"),{.1,.2,.3}
+    assert(phone.open("forest"))
+    phone.draw(1280,720,1,0,0,1,shade)
+    draws=0
+    phone.draw(1280,720,1,0,0,2,shade)
+    assert(draws==0,"redrew the forest on a phone")
+    shade[2]=.4
+    phone.draw(1280,720,1,0,0,3,shade)
+    assert(draws==1,"missed changed daylight or redrew all the models")
+
+    -- In the ice room, some copies of a model cast a shadow and others
+    -- don't. Batching may change the draw count but not the placements.
+    local fast=arena("OpenGL",true)
+    for _,name in ipairs({"league.ice","tallgrass","forest"}) do
+        local count,shadows=1,0 -- the floor has no shadow
+        Venues[name].place(function(_,_,_,_,options)
+            count=count+1
+            if not options or options.cast~=false then shadows=shadows+1 end
+        end)
+        instances=0
+        assert(fast.open(name) and instances==shadows,"wrong shadow count in "..name)
+        draws,instances=0,0
+        fast.draw(1280,720,1,0,0,1)
+        assert(instances==count and draws<count,"missed or unbatched models in "..name)
+    end
+end
+
 -- The place decides the scene, then the ground. Water wins over both.
 do
     local Battle=module("battle")
@@ -138,6 +200,22 @@ do
     assert(host.bg.draw~=keep.bg.draw)
     -- The host skipped the rest of that frame. The next one starts clean.
     assert(Battle.prepare({player=fighter}) and hooked==1,"hooked the window twice")
+    -- Both sides and the backdrop keep the same sample even if loading
+    -- the first sprite takes longer than one animation frame.
+    local sprites=module("animated")
+    local originalOwn,originalFoe=sprites.own.update,sprites.foe.update
+    local timer,draw=env.love.timer.getTime,Arena.draw
+    local now,own,foe,scene=1.01
+    env.love.timer.getTime=function() return now end
+    sprites.own.update=function(_,_,frame) own=frame;now=now+.08 end
+    sprites.foe.update=function(_,_,frame) foe=frame end
+    Arena.draw=function(_,_,_,_,_,time) scene=time end
+    host.ui._st={player=fighter,enemy=fighter}
+    assert(Battle.prepare(host.ui._st) and host.bg.draw())
+    Battle.compose({ww=1280,wh=720})
+    assert(own==30 and foe==own and scene==1,"the battle used different animation clocks")
+    sprites.own.update,sprites.foe.update=originalOwn,originalFoe
+    env.love.timer.getTime,Arena.draw,host.ui._st=timer,draw,nil
     -- A frame without a battle goes to the game, and gives the window back.
     assert(present(function() return "game" end,nil,{worldActive=true})=="game" and hooked==0,"kept the window after the battle")
     untouched()
@@ -289,6 +367,103 @@ do
     assert(Animated.ground({})==nil)
     -- Without the import FireRed's own sprite is used.
     assert(Animated.own.update({mon={}},6)==false and Animated.foe.update({mon={}},6)==false)
+end
+
+-- A pack lookup reparses every entry in the import. Look up a variant only
+-- when the requested sprite changes, even when the variant or pack is absent.
+do
+    local clock,requests,reads,paints=0,{},0,0
+    local packs={}
+    function packs:entry(_,_,id)
+        requests[#requests+1]=id
+        if id=="normal/006/back/female" or id:find("/007/") then return end
+        return {sprite={width=2,height=2,frames=2,columns=2,durations={6,6}}}
+    end
+    function packs:read(_,_,id) reads=reads+1;return id end
+    local texture={getWidth=function() return 4 end,getHeight=function() return 2 end,
+        getDimensions=function() return 4,2 end,setFilter=noop,setWrap=noop,setViewport=noop,release=noop,newImageData=noop}
+    local graphics=setmetatable({
+        getRendererInfo=function() return "OpenGL ES" end,
+        newImage=function() return texture end,newQuad=function() return texture end,newCanvas=function() return texture end,
+        draw=function() paints=paints+1 end,
+    },{__index=function() return noop end})
+    local stub={graphics=graphics,timer={getTime=function() return clock end},
+        filesystem={newFileData=function() return texture end},
+        image={newImageData=function() return {getPixel=function() return 1,1,1,1 end,setPixel=noop,release=noop} end}}
+    local function requireHost(name)
+        if name:match("pokemon$") then return {national=function(sp) return sp end} end
+        return {picArgs=function(b,sp) return sp,b.shiny,0,b.mon end}
+    end
+    local function part(name)
+        if name=="battlesize" then return {box=function() return {} end} end
+    end
+    local loader=setmetatable({love=stub,require=requireHost},{__index=_G})
+    local side=setfenv(assert(loadfile("mods/papermon_battles/animated.lua")),loader)({packs=packs},part).own
+    local fighter={mon={gender="F"}}
+    for i=1,60 do assert(side.update(fighter,25)) end
+    assert(#requests==1 and requests[1]=="normal/025/back/female" and reads==1)
+    assert(paints==1,"repainted a held pose")
+    side.copy()
+    side.copy()
+    assert(paints==2,"copies must use their own cached pose")
+    clock=.11
+    assert(side.update(fighter,25) and paints==3,"missed a new pose")
+    fighter.mon.gender="M"
+    assert(side.update(fighter,25) and requests[2]=="normal/025/back")
+    fighter.shiny=true
+    assert(side.update(fighter,25) and requests[3]=="shiny/025/back" and paints==5,"reused a previous sprite")
+    fighter.shiny,fighter.mon.gender=false,"female"
+    for i=1,60 do assert(side.update(fighter,6)) end
+    assert(#requests==5 and requests[4]=="normal/006/back/female" and requests[5]=="normal/006/back" and reads==4)
+    for i=1,60 do assert(not side.update(fighter,7)) end
+    assert(#requests==7 and reads==4,"retried a missing import every frame")
+
+    -- On desktop the two poses repeat forever at different ticks. A move
+    -- that was still in progress when we skipped ahead cannot be reused.
+    clock=0
+    function graphics.getRendererInfo() return "OpenGL" end
+    function graphics.getCanvasFormats() return {rgba16f=true} end
+    function graphics.newShader() return {send=noop} end
+    function packs:entry() return {sprite={cycleCapped=true,partsEntry="parts",partsPalette="normal"}} end
+    local track={intro=0,period=12,runs={6,1,6,2},states={1,0,0,2,2,1,0,0,0, 1,0,0,2,2,2,0,0,0}}
+    function packs:metadata()
+        return {format="gen5-parts",version=1,width=2,height=2,atlasWidth=4,atlasHeight=2,
+            palettes={normal={0,0,0,0,255,255,255,255}},tracks={track},pieces={0,0,2,2,0,0,2,0,2,2,2,0}}
+    end
+    local solves,created,samples=0,0,{}
+    local tween={capacity=3,pose=function() return texture end}
+    function tween.ways() created=created+1;return {} end
+    function tween.solver()
+        return function(_,_,ways,rest)
+            solves=solves+1
+            ways.ready=false
+            rest()
+            rest()
+            ways.ready=true
+        end
+    end
+    function tween.draw(_,_,ways,t)
+        assert(t==0 or ways.ready,"drew an unfinished move")
+        samples[#samples+1]=t
+    end
+    local function animated(name) return name=="tween" and tween or part(name) end
+    side=setfenv(assert(loadfile("mods/papermon_battles/animated.lua")),loader)({packs=packs},animated).own
+    local function step(tick,species)
+        clock=tick/60
+        assert(side.update(fighter,species) and side.full.glides)
+    end
+    -- One second at 120 Hz gives 30 pictures. Each six-tick move still
+    -- takes a tenth of a second and has two in-between pictures.
+    for i=0,119 do step(i/2,25) end
+    assert(#samples==30,"did not limit sprite animation to 30 fps")
+    for i,t in ipairs(samples) do assert(near(t,(i-1)%3/3),"changed the speed of a move") end
+    for tick=60,120 do step(tick,25) end
+    assert(solves==2 and created==2,"solved a repeated pair of poses again")
+    track.period,track.runs=24,{6,1,6,2,6,3,6,4}
+    for i=1,18 do track.states[i+18]=track.states[i] end
+    step(121,6)
+    for _,tick in ipairs({134,122,128,140,146,153,159}) do step(tick,6) end
+    assert(solves>5 and created==tween.capacity,"kept growing the motion cache or reused another sprite")
 end
 assert(near(module("arena").project(0,1.9,9),640))
 print("battle scenes passed")

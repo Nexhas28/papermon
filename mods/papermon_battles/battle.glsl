@@ -4,8 +4,17 @@
 varying highp vec2 spot;
 #ifdef VERTEX
 extern highp vec4 span;
+extern highp vec3 ownEnd;
+extern highp vec3 foeEnd;
 vec4 position(mat4 tp,vec4 vertex) {
-    spot=span.z>0. ? span.xy+vertex.xy*span.zw : VertexTexCoord.xy;
+#ifndef SCENE
+    if (span.z>0.) {
+        spot=span.xy+vertex.xy*span.zw;
+    } else {
+        spot=VertexTexCoord.xy;
+        vertex.xy=mix(ownEnd.xy+spot*ownEnd.z,foeEnd.xy+spot*foeEnd.z,vertex.x);
+    }
+#endif
     return tp*vertex;
 }
 #endif
