@@ -8,6 +8,10 @@
 
 - Single battles in LeafGreen now use 3D scenes that match your surroundings. Requires Papermon 1.12.0 or newer for LeafGreen.
 
+## 1.11.1
+
+- LeafGreen support from Papermon 1.12.0 is now available in the 1.11 series. If you already have 1.12.0, keep it installed.
+
 ## 1.11.0
 
 - Cliffs, woods and lake banks now carry on naturally past the edge of a map. You notice it most at Mt. Ember Summit and on Route 3. (@Nexhas28)

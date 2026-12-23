@@ -4,7 +4,7 @@ An add-on for Papermon. Single battles in FireRed and LeafGreen take place insid
 
 ## Install
 
-You need [Papermon](https://github.com/Nexhas28/papermon/releases/latest) 1.10.7 or newer, Gen1Recomp 0.4.20 or newer, and your own FireRed or LeafGreen import. LeafGreen requires Papermon 1.12.0 or newer.
+You need [Papermon](https://github.com/Nexhas28/papermon/releases/latest) 1.10.7 or newer, Gen1Recomp 0.4.20 or newer, and your own FireRed or LeafGreen import. For LeafGreen, use Papermon 1.11.1 or 1.12.0 and later.
 
 1. Install and enable Papermon for your game first.
 2. Drop `Papermon-Battle-Scenes-1.1.0.zip` onto **Mods** in the Gen1Recomp launcher.
