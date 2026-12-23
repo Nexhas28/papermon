@@ -29,8 +29,8 @@ class WorkspaceTests(unittest.TestCase):
             (mod / name).write_text(name)
         # Finder adds this to the linked folder. Modkit never packs it.
         (mod / ".DS_Store").write_text("finder")
-        (self.root / "docs/Papermon Guide.md").write_text("# Guide\nPapermon-1.0.0.zip")
-        source = self.root / "dist/Papermon-1.0.0.zip"
+        (self.root / "docs/Papermon Guide.md").write_text("# Guide\npapermon-1.0.0.zip")
+        source = self.root / "dist/papermon-1.0.0.zip"
         with ZipFile(source, "w") as archive:
             archive.writestr(".modkit/pack.json", manifest)
             archive.writestr("manifest.json", manifest)
@@ -51,15 +51,15 @@ class WorkspaceTests(unittest.TestCase):
         (mod / "manifest.json").write_text(manifest)
         for name in release.LEGAL:
             (mod / name).write_text(name)
-        with ZipFile(self.root / "dist/Battle-Scenes-for-Papermon-2.0.0.zip", "w") as archive:
+        with ZipFile(self.root / "dist/papermon_battles-2.0.0.zip", "w") as archive:
             archive.writestr(".modkit/pack.json", manifest)
             for path in mod.iterdir():
                 archive.writestr(path.name, path.read_text())
         guide = self.root / "docs/Battle Scenes.md"
-        guide.write_text("Battle-Scenes-for-Papermon-1.0.0.zip")
+        guide.write_text("papermon_battles-1.0.0.zip")
         with self.assertRaisesRegex(ValueError, "Update the installation steps"):
             release.verify(self.root, "papermon_battles")
-        guide.write_text("Battle-Scenes-for-Papermon-2.0.0.zip")
+        guide.write_text("papermon_battles-2.0.0.zip")
         with patch("builtins.print"):
             release.verify(self.root, "papermon_battles")
 

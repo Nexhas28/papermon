@@ -8,20 +8,20 @@ from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 LEGAL = ("LICENSE", "ATTRIBUTION.md")
-# The name of each mod's ZIP, and the page with its installation steps.
+
 PACKAGES = {
-    "papermon": ("Papermon", "docs/Papermon Guide.md"),
-    "papermon_battles": ("Battle-Scenes-for-Papermon", "docs/Battle Scenes.md"),
+    "papermon": "docs/Papermon Guide.md",
+    "papermon_battles": "docs/Battle Scenes.md",
 }
 
 
 def verify(root, mod_id="papermon"):
     mod = root / "mods" / mod_id
-    title, guide = PACKAGES[mod_id]
+    guide = PACKAGES[mod_id]
     version = json.loads((mod / "manifest.json").read_bytes())["version"]
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
         raise ValueError(f"Invalid release version {version!r}")
-    package = root / "dist" / f"{title}-{version}.zip"
+    package = root / "dist" / f"{mod_id}-{version}.zip"
     with ZipFile(package) as archive:
         # Modkit leaves out hidden files, such as the .DS_Store Finder adds.
         files = {path.name for path in mod.iterdir() if not path.name.startswith(".")}
