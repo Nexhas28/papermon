@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.11.0
+
+- Cliffs, woods and lake banks now carry on naturally past the edge of a map. You notice it most at Mt. Ember Summit and on Route 3. (@Nexhas28)
+- Android devices now slow down less in places with many trees, such as Pallet Town. (@Nexhas28)
+- Fixed a rare problem that could make a Pokémon Center counter disappear. (@Nexhas28)
+- Battles can now take place in 3D scenes with the new [Battle Scenes add-on](https://github.com/Nexhas28/papermon/releases/tag/battles-1.0.0). It is a separate download. (@Nexhas28)
+
+## Battle Scenes 1.0.0
+
+- New add-on for Papermon: battles now take place in 3D scenes that match where you are, such as forests, routes, caves, the sea, gyms and the Elite Four. (@Nexhas28)
+- If you import Pokémon Black or White in Gen1Recomp, both Pokémon are animated in battle. On computers they move smoothly. (@Nexhas28)
+- Pokémon now have the right size next to each other, based on their Pokédex height. (@Nexhas28)
+
 ## 1.10.7
 
 - With a compatible clock mod, outdoor light now changes from dawn to dusk and windows glow at night. Without a clock mod, it stays daylight. (@poooooby)
