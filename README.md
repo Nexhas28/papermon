@@ -41,7 +41,7 @@ Papermon needs an up-to-date Gen1Recomp build and your own game import. No ROM o
 | [tests](tests/) | Regression tests that run without game data |
 | [docs](docs/) | Player guide, [geometry library reference](docs/Geometry.md) and [time of day for other mods](docs/Time%20of%20Day.md) |
 
-`make check` runs the linter and tests. It needs LuaJIT, Luacheck and Python 3.
+`make check` runs the linter and tests. It needs LuaJIT, Luacheck and Python 3. GitHub [runs the same checks](.github/workflows/test.yml) on every pull request to `main`.
 
 `make pack GEN1RECOMP=/path/to/gen1recomp` validates the mod with Gen1Recomp's modkit and writes one ZIP for all platforms to `dist/`.
 

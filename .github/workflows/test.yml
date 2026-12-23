@@ -1,0 +1,82 @@
+name: Test
+
+# Runs the release workflow's tests and packaging on every pull request to main.
+# Nothing here publishes a release.
+#
+# Pull requests from forks run their own code in this job. The pull_request
+# trigger gives them a read-only token and no secrets. pull_request_target would
+# give them both, so do not switch to it.
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # Read from the release workflow so that both always use the same version.
+      - name: Find the Gen1Recomp version
+        id: engine
+        run: |
+          set -euo pipefail
+          ref=$(sed -n 's/^  GEN1RECOMP_REF: *//p' .github/workflows/release.yml)
+          if [[ ! "$ref" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Expected one GEN1RECOMP_REF such as v1.2.3 in release.yml, found '$ref'"
+            exit 1
+          fi
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+
+      - name: Get the Gen1Recomp modkit
+        uses: actions/checkout@v7
+        with:
+          repository: bryanthaboi/gen1recomp
+          ref: ${{ steps.engine.outputs.ref }}
+          path: .local/gen1recomp
+          persist-credentials: false
+
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends luajit lua-check glslang-tools python3-pil
+
+      # make check still passes when it leaves out a test because a tool or an
+      # engine file is missing, so look for that in its output.
+      - name: Test
+        run: |
+          set -euo pipefail
+          make check 2>&1 | tee "$RUNNER_TEMP/check.log"
+          if grep '^Skipping' "$RUNNER_TEMP/check.log"; then
+            echo "::error::make check skipped the tests listed above"
+            exit 1
+          fi
+          if ! grep -qx 'FireRed Tilt recovery passed' "$RUNNER_TEMP/check.log"; then
+            echo "::error::make check did not run tests/tilt.lua"
+            exit 1
+          fi
+
+      # The runner has no imported game data, so modkit uses its ROM-free fixture.
+      - name: Validate the mod
+        run: python3 -B .local/gen1recomp/tools/modkit.py validate mods/papermon --base fixture
+
+      - name: Build the ZIP
+        run: |
+          set -euo pipefail
+          version=$(python3 -c 'import json; print(json.load(open("mods/papermon/manifest.json"))["version"])')
+          mkdir -p dist
+          python3 -B .local/gen1recomp/tools/modkit.py pack mods/papermon --base fixture -o "dist/Papermon-$version.zip"
+          python3 -B tools/release.py
