@@ -5,6 +5,7 @@ import re
 
 ROOT = Path(__file__).resolve().parents[1]
 LEGAL = ("LICENSE", "ATTRIBUTION.md")
+MODS = ("papermon", "papermon_battles")
 
 # Consume Lua comments and strings as whole tokens so examples and disabled
 # calls cannot keep an otherwise unreachable dependency in the package.
@@ -17,18 +18,18 @@ LUA_IMPORTS = re.compile(
 )
 
 
-def check_mod(root=ROOT):
-    mod = root / "mods/papermon"
+def check_mod(root=ROOT, mod_id="papermon"):
+    mod = root / "mods" / mod_id
     for path in mod.iterdir():
         if path.is_symlink() or not path.is_file() or (
             path.name not in {"manifest.json", *LEGAL} and path.suffix not in {".lua", ".glsl"}
         ):
-            raise SystemExit(f"Unexpected Papermon package file: {path}")
+            raise SystemExit(f"Unexpected package file: {path}")
     manifest = json.loads((mod / "manifest.json").read_text())
-    if manifest.get("id") != "papermon" or manifest.get("entry") != "main.lua" or not (mod / "main.lua").is_file():
-        raise SystemExit("Expected Papermon manifest and main.lua at the mod root")
+    if manifest.get("id") != mod_id or manifest.get("entry") != "main.lua" or not (mod / "main.lua").is_file():
+        raise SystemExit(f"Expected the manifest and main.lua of {mod_id} at the mod root")
 
-    # Papermon uses literal module and shader names. Follow them from the entry
+    # The mods use literal module and shader names. Follow them from the entry
     # point so an unused group of files cannot keep each other in the package.
     pending = {"main.lua"}
     seen = {"manifest.json"}
@@ -38,7 +39,7 @@ def check_mod(root=ROOT):
             continue
         seen.add(name)
         if not (mod / name).is_file():
-            raise SystemExit(f"Missing Papermon dependency: {name}")
+            raise SystemExit(f"Missing file of {mod_id}: {name}")
         if name.endswith(".lua"):
             source = (mod / name).read_text()
             for match in LUA_IMPORTS.finditer(source):
@@ -51,16 +52,17 @@ def check_mod(root=ROOT):
         raise SystemExit(f"Review files without a known import from main.lua: {sorted(unused)}")
 
 
-def check_legal(root=ROOT):
-    # The packaged mod carries its own copies, since players only get the ZIP.
+def check_legal(root=ROOT, mod_id="papermon"):
+    # A packaged mod carries its own copies, since players only get the ZIP.
     for name in LEGAL:
-        if (root / name).read_bytes() != (root / "mods/papermon" / name).read_bytes():
-            raise SystemExit(f"mods/papermon/{name} differs from the root copy")
+        if (root / name).read_bytes() != (root / "mods" / mod_id / name).read_bytes():
+            raise SystemExit(f"mods/{mod_id}/{name} differs from the root copy")
 
 
 def main():
-    check_mod()
-    check_legal()
+    for mod_id in MODS:
+        check_mod(ROOT, mod_id)
+        check_legal(ROOT, mod_id)
 
 
 if __name__ == "__main__":

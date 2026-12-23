@@ -372,7 +372,7 @@ def check(folder, shader, variant=""):
 
 with TemporaryDirectory() as folder:
     run = Path(folder)
-    for path in sorted(Path("mods/papermon").glob("*.glsl")):
+    for path in sorted(Path("mods").glob("*/*.glsl")):
         check(run, path)
         if path.name == "light.glsl":
             check(run, path, "#define NO_SPRAY\n")
@@ -383,4 +383,11 @@ with TemporaryDirectory() as folder:
             check(run, path, "#define COMPACT\n#define OPAQUE_PASS\n#define DAYLIGHT\n")
         if path.name == "lens.glsl":
             check(run, path, "#define RESOLVE_EDGES\n")
+        if path.name == "arenalens.glsl":
+            check(run, path, "#define GATHER\n")
+        if path.name == "tween.glsl":
+            for variant in ("SPREAD", "TRUST", "MEND", "MOVE"):
+                check(run, path, f"#define {variant}\n")
+        if path.name == "battle.glsl":
+            check(run, path, "#define SCENE\n")
 print("OpenGL ES shaders passed")

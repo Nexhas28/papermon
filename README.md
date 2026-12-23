@@ -32,20 +32,27 @@ All three screenshots show the same spot on Silph Co. 4F. **Off** shows FireRedâ
 
 Papermon needs an up-to-date Gen1Recomp build and your own game import. No ROM or game data is included. The [guide](docs/Papermon%20Guide.md) covers requirements, controls and compatibility.
 
+## Battle Scenes add-on
+
+**Papermon â€¢ Battle Scenes** is a separate mod that needs Papermon. Single battles take place inside a 3D scene that matches the place, from Viridian Forest to the Champion's room. Each version has its own ZIP on the [releases page](https://github.com/Nexhas28/papermon/releases), called `Papermon-Battle-Scenes`. The [add-on's guide](docs/Battle%20Scenes.md) covers installation and options.
+
 ## Build from source
 
 | Directory | Contents |
 | --- | --- |
 | [mods/papermon](mods/papermon/) | The installable mod |
+| [mods/papermon_battles](mods/papermon_battles/) | The Battle Scenes add-on, a mod of its own |
 | [tools](tools/) | Packaging script and test loader |
 | [tests](tests/) | Regression tests that run without game data |
 | [docs](docs/) | Player guide, [geometry library reference](docs/Geometry.md) and [time of day for other mods](docs/Time%20of%20Day.md) |
 
 `make check` runs the linter and tests. It needs LuaJIT, Luacheck and Python 3. GitHub [runs the same checks](.github/workflows/test.yml) on every pull request to `main`.
 
-`make pack GEN1RECOMP=/path/to/gen1recomp` validates the mod with Gen1Recomp's modkit and writes one ZIP for all platforms to `dist/`.
+`make pack GEN1RECOMP=/path/to/gen1recomp` validates both mods with Gen1Recomp's modkit and writes one ZIP for each to `dist/`. Each ZIP works on all platforms.
 
 To publish a release, bump `version` in `mods/papermon/manifest.json`, add a matching section to `CHANGELOG.md`, update the ZIP name here and in the guide, then push to `main`. The [release workflow](.github/workflows/release.yml) tests the mod, builds the ZIP and publishes it. Pushes without a new version publish nothing.
+
+The add-on has its own version and its own [release workflow](.github/workflows/release-battles.yml). To publish it, bump `version` in `mods/papermon_battles/manifest.json`, update the ZIP name in its guide, add a `## Battle Scenes 1.2.3` section to `CHANGELOG.md` and push to `main`. Without that section nothing is published. A release of one mod never publishes the other.
 
 The changelog section becomes the release notes, and the release stops if it is missing or has no bullet list. Write it for players:
 

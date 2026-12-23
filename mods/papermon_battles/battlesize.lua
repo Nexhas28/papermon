@@ -1,0 +1,88 @@
+-- How large a Pokémon stands in a battle scene: its height in the Pokédex,
+-- measured on the visible part of its sprite.
+local G=love.graphics
+local Dex=require("src.core.game3.pokedex_data")
+local S={}
+local min,max,floor,log,exp,tanh=math.min,math.max,math.floor,math.log,math.exp,math.tanh
+
+-- Sizes in the 1280x720 scene for a height of 1.5 m, the largest width, and
+-- how far apart the largest Pokémon may grow. In front there is less room.
+S.foe={tall=160,wide=400,grow=.68}
+S.own={tall=290,wide=560,grow=.44}
+
+-- Heights near a person's keep their true proportions. A Diglett is 0.2 m
+-- and an Onix 8.8 m, so toward both ends the differences get smaller.
+function S.tall(side,metres)
+    local x=log(metres/1.5)
+    local reach=x<0 and .75 or side.grow
+    return side.tall*exp(reach*tanh(x/reach))
+end
+
+-- In metres, or nothing when the Pokédex has no height.
+function S.height(species)
+    local ok,entry=pcall(Dex.getEntry,species)
+    local tenths=ok and entry and tonumber(entry.heightDm)
+    return tenths and tenths>0 and tenths/10 or nil
+end
+
+-- Pixels of the scene for one pixel of a sprite of this size.
+function S.fit(side,species,box)
+    local metres=box and S.height(species)
+    if not metres then return end
+    return min(S.tall(side,metres)/box.h,side.wide/box.w)
+end
+
+-- The part of a picture that can be seen, and what of it rests on the ground:
+-- up to 16 places along its lower edge, as distances from the middle of the
+-- picture and from the lowest point. foot is the empty edge below that.
+local places=16
+function S.box(data)
+    local w,h=data:getDimensions()
+    local left,right,top,bottom=w,-1,h,-1
+    local low={}
+    data:mapPixel(function(x,y,r,g,b,a)
+        if a>.5 then
+            left,right,top,bottom=min(left,x),max(right,x),min(top,y),max(bottom,y)
+            low[x]=max(low[x] or -1,y)
+        end
+        return r,g,b,a
+    end)
+    data:release()
+    if right<0 then return end
+    local box={w=right-left+1,h=bottom-top+1,foot=h-1-bottom,rests={},sink=0}
+    for i=1,places do
+        local from,to=left+floor((i-1)*box.w/places),left+floor(i*box.w/places)-1
+        local lowest=-1
+        for x=from,to do lowest=max(lowest,low[x] or -1) end
+        local gap=bottom-lowest
+        if lowest>=0 and gap<=box.h*.22 then
+            box.rests[#box.rests+1]={x=(from+to+1)/2-w/2,gap=gap,wide=box.w/places}
+            box.sink=box.sink+gap
+        end
+    end
+    -- A foot that reaches toward the viewer is lower in the picture than the
+    -- body behind it. The middle of all that rests stands on the spot.
+    box.sink=box.sink/#box.rests
+    return box
+end
+
+local boxes=setmetatable({},{__mode="k"})
+function S.measure(image)
+    if boxes[image]==nil then
+        local canvas=G.newCanvas(image:getWidth(),image:getHeight(),{dpiscale=1})
+        G.push("all")
+        G.setCanvas(canvas)
+        G.origin()
+        G.setScissor()
+        G.setShader()
+        G.setBlendMode("alpha")
+        G.setColor(1,1,1,1)
+        G.clear(0,0,0,0)
+        G.draw(image)
+        G.pop()
+        boxes[image]=S.box(canvas:newImageData()) or false
+        canvas:release()
+    end
+    return boxes[image] or nil
+end
+return S

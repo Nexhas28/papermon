@@ -70,8 +70,10 @@ jobs:
           fi
 
       # The runner has no imported game data, so modkit uses its ROM-free fixture.
-      - name: Validate the mod
-        run: python3 -B .local/gen1recomp/tools/modkit.py validate mods/papermon --base fixture
+      - name: Validate the mods
+        run: |
+          python3 -B .local/gen1recomp/tools/modkit.py validate mods/papermon --base fixture
+          python3 -B .local/gen1recomp/tools/modkit.py validate mods/papermon_battles --base fixture
 
       - name: Build the ZIP
         run: |
