@@ -28,5 +28,5 @@ validate: lint
 pack: validate
 	mkdir -p dist
 	$(MODKIT) pack $(MOD) -o dist/Papermon-$(call version,$(MOD)).zip
-	$(MODKIT) pack $(ADDON) -o dist/Papermon-Battle-Scenes-$(call version,$(ADDON)).zip
+	$(MODKIT) pack $(ADDON) -o dist/Battle-Scenes-for-Papermon-$(call version,$(ADDON)).zip
 	python3 -B tools/release.py papermon papermon_battles

@@ -75,10 +75,13 @@ jobs:
           python3 -B .local/gen1recomp/tools/modkit.py validate mods/papermon --base fixture
           python3 -B .local/gen1recomp/tools/modkit.py validate mods/papermon_battles --base fixture
 
-      - name: Build the ZIP
+      - name: Build the ZIPs
         run: |
           set -euo pipefail
-          version=$(python3 -c 'import json; print(json.load(open("mods/papermon/manifest.json"))["version"])')
+          version() { python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["version"])' "mods/$1/manifest.json"; }
           mkdir -p dist
-          python3 -B .local/gen1recomp/tools/modkit.py pack mods/papermon --base fixture -o "dist/Papermon-$version.zip"
-          python3 -B tools/release.py
+          python3 -B .local/gen1recomp/tools/modkit.py pack mods/papermon --base fixture \
+            -o "dist/Papermon-$(version papermon).zip"
+          python3 -B .local/gen1recomp/tools/modkit.py pack mods/papermon_battles --base fixture \
+            -o "dist/Battle-Scenes-for-Papermon-$(version papermon_battles).zip"
+          python3 -B tools/release.py papermon papermon_battles

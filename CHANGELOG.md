@@ -5,7 +5,7 @@
 - Cliffs, woods and lake banks now carry on naturally past the edge of a map. You notice it most at Mt. Ember Summit and on Route 3. (@Nexhas28)
 - Android devices now slow down less in places with many trees, such as Pallet Town. (@Nexhas28)
 - Fixed a rare problem that could make a Pokémon Center counter disappear. (@Nexhas28)
-- Battles can now take place in 3D scenes with the new [Battle Scenes add-on](https://github.com/Nexhas28/papermon/releases/tag/battles-1.0.0). It is a separate download. (@Nexhas28)
+- Battles can now take place in 3D scenes with the new Battle Scenes add-on. It has its own ZIP in this release. (@Nexhas28)
 
 ## Battle Scenes 1.0.0
 

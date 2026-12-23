@@ -8,10 +8,12 @@ from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 LEGAL = ("LICENSE", "ATTRIBUTION.md")
-# The name of each mod's ZIP, and the page with its installation steps.
+# The name of each mod's ZIP, and the page with its installation steps. Both
+# ZIPs are in one release, and the launcher updates Papermon from the first one
+# whose name starts with "papermon". No other name may start like that.
 PACKAGES = {
     "papermon": ("Papermon", "docs/Papermon Guide.md"),
-    "papermon_battles": ("Papermon-Battle-Scenes", "docs/Battle Scenes.md"),
+    "papermon_battles": ("Battle-Scenes-for-Papermon", "docs/Battle Scenes.md"),
 }
 
 
