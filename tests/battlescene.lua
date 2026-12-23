@@ -1,0 +1,294 @@
+-- Run from the repository root with luajit tests/battlescene.lua.
+local function noop() end
+local function near(a,b) return math.abs(a-b)<1e-6 end
+
+local loaded={}
+local host=setmetatable({},{__index=function(t,name)
+    local part={}
+    rawset(t,name,part)
+    return part
+end})
+local g=setmetatable({getRendererInfo=function() return "OpenGL" end,getCanvasFormats=function() return {rgba16f=true} end},{__index=function() return noop end})
+local env=setmetatable({love={graphics=g,timer={getTime=function() return 0 end},math={newTransform=noop}},
+    require=function(name) return host[name:match("[^.]+$")] end},{__index=_G})
+local mod={hooks={}}
+local function module(name)
+    if not loaded[name] then
+        loaded[name]=setfenv(assert(loadfile("mods/papermon_battles/"..name..".lua")),env)(mod,module)
+    end
+    return loaded[name]
+end
+local Venues=module("arenas")
+
+-- Every scene is built from sound models, and keeps clear of the places
+-- where both Pokémon stand. On water each place is a stone.
+do
+    local spots={{-1,4.75},{3.2,10.2}}
+    for name,venue in pairs(Venues) do
+        local forms,count,triangles,under={},0,0,{0,0}
+        venue.place(function(form,x,z,size,options)
+            count=count+1
+            triangles=triangles+#form.indices/3
+            options=options or {}
+            assert(x==x and z==z and size>0,name..": bad place")
+            if not forms[form] then
+                forms[form]=true
+                local last=#form.vertices
+                assert(last>0 and #form.indices%3==0,name..": empty model")
+                for _,i in ipairs(form.indices) do assert(i>=1 and i<=last,name..": index outside its model") end
+                local reach=0
+                for _,v in ipairs(form.vertices) do
+                    for _,n in ipairs(v) do assert(n==n and math.abs(n)<1e4,name..": bad vertex") end
+                    reach=math.max(reach,v[1]*v[1]+v[3]*v[3])
+                end
+                forms[form]=math.sqrt(reach)
+            end
+            -- Large shells and the land surround the fighters, and pebbles lie underfoot.
+            local reach=forms[form]*size
+            local high=(options.y or 0)>2 or size<.35
+            if reach<4 and not high then
+                for i,spot in ipairs(spots) do
+                    local apart=math.sqrt((x-spot[1])^2+(z-spot[2])^2)
+                    if apart<(venue.stand and reach*.8 or .45) then under[i]=under[i]+1 end
+                end
+            end
+        end)
+        for i=1,2 do
+            assert(venue.stand and under[i]>0 or not venue.stand and under[i]==0,name..": wrong ground at spot "..i)
+        end
+        assert(count>0 and triangles<400000,name..": "..triangles.." triangles")
+        assert(venue.light and venue.sun and venue.sky and venue.bounce and venue.floor and venue.hazeColor and venue.haze,
+            name..": light or floor missing")
+    end
+end
+
+-- The place decides the scene, then the ground. Water wins over both.
+do
+    local Battle=module("battle")
+    local expect={
+        {"FR_VIRIDIAN_FOREST",0,"forest"},{"FR_ROUTE_1",0,"route"},{"FR_ROUTE_1",1,"tallgrass"},{"FR_ROUTE_24",9,"route"},
+        {"FR_ROUTE_21_NORTH",4,"sea"},{"FR_ROUTE_25",5,"pond"},{"FR_ROUTE_19",2,"beach"},{"FR_ROUTE_3",6,"mountain"},
+        {"FR_MT_MOON_1F",7,"cave"},{"FR_SEAFOAM_ISLANDS_B4F",4,"cavepool"},{"FR_CERULEAN_CAVE_1F",5,"cavepool"},
+        {"FR_PEWTER_CITY_GYM",11,"gym.rock"},{"FR_CERULEAN_CITY_GYM",12,"gym.water"},{"FR_VERMILION_CITY_GYM",12,"gym.electric"},
+        {"FR_CELADON_CITY_GYM",12,"gym.grass"},{"FR_FUCHSIA_CITY_GYM",12,"gym.poison"},{"FR_SAFFRON_CITY_GYM",12,"gym.psychic"},
+        {"FR_CINNABAR_ISLAND_GYM",12,"gym.fire"},{"FR_VIRIDIAN_CITY_GYM",12,"gym.ground"},{"FR_SAFFRON_CITY_DOJO",11,"dojo"},
+        {"FR_POKEMON_LEAGUE_LORELEIS_ROOM",15,"league.ice"},{"FR_POKEMON_LEAGUE_BRUNOS_ROOM",16,"league.rock"},
+        {"FR_POKEMON_LEAGUE_AGATHAS_ROOM",17,"league.ghost"},{"FR_POKEMON_LEAGUE_LANCES_ROOM",18,"league.dragon"},
+        {"FR_POKEMON_LEAGUE_CHAMPIONS_ROOM",19,"league.champion"},{"FR_POKEMON_TOWER_6F",8,"tower"},
+        {"FR_SILPH_CO_7F",8,"office"},{"FR_MT_EMBER_EXTERIOR",6,"volcano"},{"FR_ROCKET_HIDEOUT_B2F",8,"works"},{"FR_POWER_PLANT",8,"works"},
+        {"FR_POKEMON_MANSION_1F",8,"indoors"},{"FR_SSANNE_1F_ROOM1",13,"indoors"},{"SOME_NEW_PLACE",7,"cave"},
+    }
+    for _,q in ipairs(expect) do
+        local got=Battle.venue(q[1],q[2])
+        assert(got==q[3],("%s on ground %d: %s"):format(q[1],q[2],tostring(got)))
+    end
+    -- Under water and in link rooms the game keeps its own picture.
+    assert(not Battle.venue("FR_ROUTE_1",3) and not Battle.venue("FR_UNION_ROOM",10))
+    for terrain=0,19 do
+        local got=Battle.venue("FR_ROUTE_1",terrain)
+        assert(not got or Venues[got],"no scene for ground "..terrain)
+    end
+end
+
+-- Only the battles a scene can show are taken, and nothing of the host's
+-- stays replaced after a frame.
+do
+    local Battle,Arena=module("battle"),module("arena")
+    host.map.current="FR_ROUTE_1"
+    host.bg.terrainId=function() return 0 end
+    host.ui.voiceoverDim=function() return 0 end
+    host.ui.sidePic=noop
+    host.anim.shownBattler=function(_,battler) return battler end
+    host.anim.present=function() return {} end
+    host.anim.stage=function() return {} end
+    host.anim.beginParticleFrame,host.anim.drawParticles=noop,noop
+    local opened
+    Arena.open=function(name) opened=name;return true end
+    function g.transformPoint() return 0,0 end
+    function g.newShader() return {send=noop} end
+    function g.newMesh() return {setTexture=noop,setVertexMap=noop} end
+    function g.newImage() return {} end
+    function g.newCanvas() return {setFilter=noop} end
+    env.love.image={newImageData=function() return {setPixel=noop,release=noop} end}
+    mod.read=function() return "" end
+    local hooked=0
+    local present
+    mod.hooks.wrap=function(_,name,callback)
+        assert(name=="render.compose")
+        present=callback
+        hooked=hooked+1
+        return function() hooked=hooked-1 end
+    end
+    local keep={}
+    for name,part in pairs(host) do
+        keep[name]={}
+        for key,value in pairs(part) do keep[name][key]=value end
+    end
+    local function untouched()
+        for name,part in pairs(host) do
+            for key,value in pairs(part) do assert(not keep[name] or keep[name][key]==value,name.."."..key.." stayed replaced") end
+        end
+    end
+    local fighter={mon={}}
+    for _,kind in ipairs({"double","safari","facility","ghostBattle","oldManTutorial","pokedude","link","multi"}) do
+        assert(not Battle.prepare({player=fighter,[kind]=true}),"took a battle it cannot show: "..kind)
+    end
+    assert(hooked==0)
+    assert(Battle.prepare({player=fighter}) and opened=="route" and hooked==1)
+    assert(host.bg.draw~=keep.bg.draw)
+    -- The host skipped the rest of that frame. The next one starts clean.
+    assert(Battle.prepare({player=fighter}) and hooked==1,"hooked the window twice")
+    -- A frame without a battle goes to the game, and gives the window back.
+    assert(present(function() return "game" end,nil,{worldActive=true})=="game" and hooked==0,"kept the window after the battle")
+    untouched()
+    keep.bg.terrainId=function() return 3 end
+    host.bg.terrainId=keep.bg.terrainId
+    assert(not Battle.prepare({player=fighter}))
+    untouched()
+end
+
+-- The add-on takes a battle only while Papermon draws the field in 3D, and
+-- leaves it to a mod that hides the names and HP bars to show it its own way.
+do
+    local level,option,hud=1,true,nil
+    local asked,left=0,0
+    local parts={["battle.lua"]="return {prepare=function(st) return st() end,leave=function() LEFT() end}"}
+    local entry=setmetatable({love={graphics={isActive=function() return true end,getCanvasFormats=function() return {depth24=true} end}},
+        require=function() return {level=function(id) assert(id=="papermon:hd") return level end} end},{__index=_G})
+    entry.load=function(source,name) return setfenv(assert(load(source,name)),{LEFT=function() left=left+1 end}) end
+    setfenv(assert(loadfile("mods/papermon_battles/main.lua")),entry)({
+        read=function(_,name) return parts[name] end,
+        options={define=noop,get=function() return option end},
+        hooks={wrap=function(_,name,callback,priority)
+            assert(name=="battle.status_hud_visible" and priority>0,"a mod that loads later would go unheard")
+            hud=callback
+        end}})
+    local function ask() asked=asked+1 return true end
+    local function shown() return true end
+    assert(hud(shown,ask)==false and asked==1,"left its own battle scene")
+    assert(hud(function() return false end,ask)==false and asked==1 and left==1,"took a battle from another mod")
+    level=0
+    assert(hud(shown,ask) and asked==1 and left==2,"took a battle while Papermon is off")
+    level,option=1,false
+    assert(hud(shown,ask) and asked==1 and left==3,"ignored its own switch")
+    option=true
+    entry.print=noop
+    assert(hud(shown,error) and hud(shown,ask) and asked==1,"kept trying after an error")
+end
+
+-- The light follows the hour that Papermon draws, and stays full without one.
+do
+    local hour
+    local papermon={exports={timeOfDay={api=1,hours=function() return hour end}}}
+    local daylight=setfenv(assert(loadfile("mods/papermon_battles/daylight.lua")),env)({find=function() return papermon end})
+    assert(not daylight())
+    for at,light in pairs({[12]=1,[18]=.9,[23]=.39,[3]=.39,[6]=.94,[16.5]=.95,[6.75]=.97}) do
+        hour=at
+        assert(near(daylight()[1],1-light),"wrong light at "..at)
+    end
+    papermon=nil
+    assert(not daylight())
+end
+
+-- A Pokémon keeps its feet on the ground while it shrinks into its ball or
+-- grows out of it. A jump or a fall at full size stays as the game wants it.
+do
+    local drop=module("battle").drop
+    local function feet(pres) return -32*(pres.scale or 1)+32-(pres.oy or 0)-drop(pres,32) end
+    for u=0,1,.1 do
+        assert(math.abs(feet({scale=math.max(.01,1-u)}))<1e-9,"a Pokémon that is called back leaves the ground")
+        assert(math.abs(feet({scale=.16+.84*u,oy=16*(1-u)}))<1e-9,"a Pokémon leaves the ground beside its ball")
+    end
+    -- The sharper sprites have a larger picture. A ball in the air pulls the
+    -- middle of a foe up to where the game holds it.
+    local middle=module("battle").middle
+    for u=0,1,.1 do
+        local scale=.16+.84*u
+        assert(near(middle({scale=scale,oy=16*(1-u)},{body=60,lift=10}),-70*scale),"a sharper sprite leaves the ground")
+    end
+    assert(middle({oy=-20},{body=60,lift=10})==-90 and middle({oy=64},{body=60,lift=10,sinks=1.5})==26)
+    assert(middle({},{body=60,lift=10,air=30})==-70)
+    assert(near(middle({scale=.01},{body=60,lift=10,air=30}),-30),"a foe misses the ball that catches it")
+    -- A move that squashes a Pokémon makes up for FireRed's smaller picture.
+    for _,sy in ipairs({.1,.5,.9}) do
+        assert(near(middle({sy=sy,oy=25*(1-sy)},{body=60,lift=0,half=25}),-60*sy),"a squashed Pokémon leaves the ground")
+    end
+    assert(middle({sy=1.5,oy=24},{body=60,lift=0,half=25})==-90,"a stretched Pokémon sinks into the ground")
+    for _,oy in ipairs({-20,0,24}) do assert(drop({scale=1,oy=oy},32)==0 and drop({oy=oy},32)==0,"changed a jump or a fall") end
+end
+
+-- The trainer stays in the picture until the ball is thrown, 32 frames into a
+-- slide of 50, and then leaves it without turning back.
+do
+    local Battle=module("battle")
+    local function at(frame) return 165+(80-72-120*frame/50+Battle.lean(-120*frame/50,78))*4.6 end
+    assert(at(0)==165+8*4.6 and at(32)>at(0)-70,"the throw is out of sight")
+    for frame=1,50 do assert(at(frame)<at(frame-1),"stepped back into the picture") end
+    assert(at(50)<-32*4.6,"still in the picture after the throw")
+    assert(Battle.lean(240,78)==0)
+end
+
+-- Pokédex heights decide the sizes: true near a person's height, always in the
+-- right order, and never too small to see or too large for the scene.
+do
+    local Size=module("battlesize")
+    host.pokedex_data.getEntry=function(species) return {heightDm=species} end
+    local box={w=40,h=50}
+    for _,side in ipairs({Size.own,Size.foe}) do
+        local last=0
+        for _,tenths in ipairs({2,3,4,6,7,10,15,17,20,25,35,65,88,145}) do
+            local tall=Size.fit(side,tenths,box)*box.h
+            assert(tall>last and tall>side.tall*.45 and tall<side.tall*2,"wrong size at "..tenths/10 .." m")
+            last=tall
+        end
+        assert(math.abs(Size.tall(side,1.7)/Size.tall(side,1.3)-1.7/1.3)<.05,"heights lost their proportions")
+        assert(Size.fit(side,88,{w=640,h=50})*640<=side.wide,"wider than the scene has room for")
+        assert(not Size.fit(side,0,box) and not Size.fit(side,17),"invented a size")
+    end
+    -- A body with one foot toward the viewer rests on all of its lower edge.
+    -- An arm high above the ground does not count.
+    local data={getDimensions=function() return 64,64 end,release=noop}
+    function data.mapPixel(_,visit)
+        for y=0,63 do for x=0,63 do
+            local solid=y>=20 and y<=47 and x>=10 and x<=25 or y>=48 and y<=51 and x>=14 and x<=17
+                or y>=24 and y<=27 and x>=26 and x<=41
+            visit(x,y,1,1,1,solid and 1 or 0)
+        end end
+    end
+    local found=Size.box(data)
+    assert(found.w==32 and found.h==32,"measured the empty edge of a sprite")
+    assert(#found.rests==8 and found.sink==3 and found.foot==12,"wrong place on the ground")
+end
+
+-- An imported sprite plays its opening once, then repeats the rest.
+do
+    local Animated=module("animated")
+    local s={durations={10,20,30},loopStartFrame=1,cycleTicks=60}
+    local at={[0]=0,[9]=0,[10]=1,[29]=1,[30]=2,[59]=2,[60]=1,[79]=1,[80]=2,[110]=1}
+    for tick,frame in pairs(at) do assert(Animated.index(s,tick)==frame,"frame at "..tick) end
+    -- A pose moves on to the next one in its last eight ticks.
+    s.kind,s.frames="frames",3
+    for _,q in ipairs({{5,0,1,3/8},{10,1,2,0},{24.5,1,2,2.5/8},{59,2,1,7/8},{64,1,2,0}}) do
+        local from,to,part=Animated.between(s,q[1])
+        assert(from==q[2] and to==q[3] and near(part,q[4]),"in-between pose at "..q[1])
+    end
+    -- Parts that change at different times share a pace.
+    local ticks={4,1,3,2,2,3,1,4,4,1}
+    assert(Animated.steady({durations={6,6,1,6}})==nil and Animated.steady({durations=ticks})==5)
+    assert(Animated.pace({},100)==6)
+    local from,to,part=Animated.between({pace=6},15)
+    assert(from==12 and to==18 and near(part,.5))
+    local track={intro=5,period=10,runs={5,1,4,2,6,3}}
+    at={[0]=1,[4]=1,[5]=2,[8]=2,[9]=3,[14]=3,[15]=2,[19]=3}
+    for tick,state in pairs(at) do assert(Animated.state(track,tick)==state,"part at "..tick) end
+    -- Feet that stay put stand on the ground, even when a tail hangs lower. A
+    -- jump comes back to it. Wings that never rest keep above it.
+    assert(Animated.ground({{6,30},{2,6},{5,10}})==6)
+    assert(Animated.ground({{0,30},{12,5},{25,5},{12,5}})==0)
+    assert(Animated.ground({{27,10},{20,10},{9,10},{0,10}})==0)
+    assert(Animated.ground({})==nil)
+    -- Without the import FireRed's own sprite is used.
+    assert(Animated.own.update({mon={}},6)==false and Animated.foe.update({mon={}},6)==false)
+end
+assert(near(module("arena").project(0,1.9,9),640))
+print("battle scenes passed")

@@ -1,0 +1,40 @@
+-- Copyright (C) 2026 Nexhas28. Licensed under GPLv3 with a required
+-- attribution term under Section 7(b). See LICENSE and ATTRIBUTION.md.
+-- This notice covers every file in this folder.
+local mod=...
+local imports={}
+local function module(name)
+    local cached=imports[name]
+    if cached then return cached end
+    local src=assert(mod:read(name..".lua"))
+    local exports=assert(load(src,"@papermon_battles/"..name..".lua"))(mod,module)
+    imports[name]=exports
+    return exports
+end
+local Pipelines=require("src.render.Pipelines")
+
+mod.options:define({{key="battle_scenes",label="BATTLE SCENES",type="toggle",default=true}})
+
+-- F7 Off in Papermon brings back the original battles too.
+local function wanted()
+    return Pipelines.level("papermon:hd")>0 and mod.options:get("battle_scenes")~=false
+        and love.graphics.isActive() and love.graphics.getCanvasFormats().depth24==true
+end
+
+-- The host asks this right before it draws a battle. A battle scene brings
+-- its own names and HP bars. A mod that already hides them shows battles in
+-- its own way, so go last and leave those battles to it.
+local failed
+mod.hooks:wrap("battle.status_hud_visible",function(nextHud,st)
+    local visible=nextHud(st)
+    if failed or visible==false or not wanted() then
+        if imports.battle then imports.battle.leave() end
+        return visible
+    end
+    local ok,claimed=pcall(function() return module("battle").prepare(st) end)
+    if ok then return not claimed and visible end
+    failed=true
+    if imports.battle then imports.battle.leave() end
+    print("[papermon_battles] Back to the original battles: "..tostring(claimed))
+    return visible
+end,1000)

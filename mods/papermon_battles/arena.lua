@@ -1,0 +1,270 @@
+-- Draw a battle scene. A venue lists its models, floor and light. The shadow
+-- map and the floor are painted once when the venue opens. After that a frame
+-- only draws the models and the lens.
+local mod,module=...
+local G=love.graphics
+local Venues=module("arenas")
+local Forms=module("arenaforms")
+local A={}
+-- The safe area every venue is composed for. Wider and taller windows see
+-- more of the scene around it.
+A.W,A.H=1280,720
+A.focal,A.horizon,A.eye=900,262,1.9
+local mobile=G.getRendererInfo()=="OpenGL ES"
+local shader,lens,gather
+local open,sheet
+local mapSize,floorSize=1024,1024
+
+local function setup()
+    if shader then return end
+    local scene,floor,glass=
+        assert(mod:read("arena.glsl")),assert(mod:read("arenafloor.glsl")),assert(mod:read("arenalens.glsl"))
+    gather=G.newShader("#define GATHER\n"..glass)
+    lens=G.newShader(glass)
+    A.floor=G.newShader(floor)
+    shader=G.newShader(scene)
+end
+
+local function mesh(shape)
+    local m=G.newMesh(Forms.format,shape.vertices,"triangles","static")
+    m:setVertexMap(shape.indices)
+    return m
+end
+
+function A.project(x,y,z)
+    local k=A.focal/z
+    return A.W/2+x*k,A.horizon-(y-A.eye)*k,k
+end
+
+local function send(sh,name,...)
+    if sh:hasUniform(name) then sh:send(name,...) end
+end
+
+local function models(list,sway)
+    for _,q in ipairs(list) do
+        shader:send("site",q.site)
+        shader:send("pose",q.pose)
+        q.tone[4]=sway and q.sway or 0
+        shader:send("tone",q.tone)
+        G.draw(q.mesh)
+    end
+end
+
+local function reset()
+    G.origin()
+    G.setScissor()
+    G.setShader()
+    G.setDepthMode()
+    G.setMeshCullMode("none")
+    G.setColorMask(true,true,true,true)
+    G.setColor(1,1,1,1)
+    G.setBlendMode("replace","premultiplied")
+end
+
+local function release(scene)
+    for _,object in ipairs(scene.own) do object:release() end
+end
+
+local function build(name)
+    local venue=Venues[name]
+    local scene={name=name,venue=venue,own={},list={}}
+    local function own(object) scene.own[#scene.own+1]=object;return object end
+    local shapes={}
+    local function add(list,form,x,z,size,options)
+        options=options or {}
+        local m=shapes[form]
+        if not m then m=own(mesh(form));shapes[form]=m end
+        local t=options.tint or {1,1,1}
+        list[#list+1]={mesh=m,site={x,options.y or 0,z,0},
+            pose={size,size*(options.tall or 1),options.turn or 0,0},
+            tone={t[1],t[2],t[3],0},sway=options.sway or 0,contact=options.contact,
+            cast=options.cast~=false}
+    end
+    local ok,err=pcall(function()
+        reset()
+        local area=venue.area or {-16,1,32,32}
+        scene.area=area
+        -- One huge quad for the ground and one behind everything.
+        local base=Forms.new()
+        local water=venue.water
+        local tint=water or {1,1,1}
+        local kind=water and 7 or 4
+        local a=base:vertex(-70,0,58,kind,tint[1],tint[2],tint[3])
+        local b=base:vertex(70,0,58,kind,tint[1],tint[2],tint[3])
+        local c=base:vertex(70,0,.9,kind,tint[1],tint[2],tint[3])
+        local d=base:vertex(-70,0,.9,kind,tint[1],tint[2],tint[3])
+        base:quad(a,d,c,b)
+        base:smooth()
+        for _,q in ipairs(base.vertices) do q[4],q[5],q[6]=0,1,0 end
+        if not venue.indoors then
+            local z=57.5
+            local function corner(x,y)
+                return base:vertex(x,y,z,5,1,1,1,0,x*A.focal/z/A.H,(y-A.eye)*A.focal/z/A.horizon)
+            end
+            base:quad(corner(-90,-20),corner(90,-20),corner(90,70),corner(-90,70))
+        end
+        add(scene.list,base,0,0,1)
+        venue.place(function(form,x,z,size,options) add(scene.list,form,x,z,size,options) end)
+        local floor=own(G.newCanvas(floorSize,floorSize,{dpiscale=1,mipmaps="manual"}))
+        floor:setFilter("linear","nearest")
+        floor:setMipmapFilter("linear")
+        floor:setWrap("mirroredrepeat","mirroredrepeat")
+        scene.floor=floor
+        G.setCanvas(floor)
+        G.clear(0,0,0,1)
+        local paint=A.floor
+        G.setShader(paint)
+        send(paint,"floorArea",area)
+        send(paint,"texels",{floorSize,floorSize})
+        for key,value in pairs(venue.floor) do send(paint,key,value) end
+        G.draw(own(G.newCanvas(1,1,{dpiscale=1})),0,0,0,floorSize,floorSize)
+        G.setShader()
+        -- Settle each model on the ground with a soft dark rim.
+        G.setBlendMode("multiply","premultiplied")
+        for _,q in ipairs(scene.list) do
+            local r=q.contact
+            if r then
+                local x=(q.site[1]-area[1])/area[3]*floorSize
+                local y=(q.site[3]-area[2])/area[4]*floorSize
+                for i=1,7 do
+                    local k=1-.085*(q.contactDepth or 1)
+                    G.setColor(k,k,k*1.012,1)
+                    G.ellipse("fill",x,y,r*(.45+i*.1)/area[3]*floorSize,r*(.40+i*.09)/area[4]*floorSize,24)
+                end
+            end
+        end
+        -- Daylight falls through the windows in slanted panes.
+        G.setBlendMode("add","alphamultiply")
+        G.setColor(1,.93,.76,.13)
+        for _,q in ipairs(venue.pools or {}) do
+            for j=0,1 do for i=0,1 do
+                local corners={}
+                for _,at in ipairs({{0,0},{.86,0},{.86,.92},{0,.92}}) do
+                    local u,v=i+at[1],j+at[2]
+                    corners[#corners+1]=(q[1]+u*.95+v*.42-area[1])/area[3]*floorSize
+                    corners[#corners+1]=(q[2]-v*1.25-area[2])/area[4]*floorSize
+                end
+                G.polygon("fill",corners)
+            end end
+        end
+        reset()
+        G.setCanvas()
+        floor:generateMipmaps()
+        local map=own(G.newCanvas(mapSize,mapSize,{dpiscale=1}))
+        map:setFilter("nearest","nearest")
+        scene.map=map
+        G.setCanvas({map,depth=true})
+        G.clear(0,0,0,1,0,1)
+        G.setDepthMode("less",true)
+        G.setShader(shader)
+        scene.light=venue.light
+        shader:send("toLight",venue.light)
+        shader:send("mapArea",venue.map or {-15,1,30,30})
+        send(shader,"moment",0)
+        shader:send("shadowPass",true)
+        G.scale(mapSize,mapSize)
+        for i=2,#scene.list do
+            local q=scene.list[i]
+            if q.cast then
+                shader:send("site",q.site)
+                shader:send("pose",q.pose)
+                shader:send("tone",q.tone)
+                G.draw(q.mesh)
+            end
+        end
+        shader:send("shadowPass",false)
+    end)
+    if not ok then
+        release(scene)
+        error(err,0)
+    end
+    return scene
+end
+
+-- Prepare a venue ahead of its first frame. Returns false when it can't.
+local failed={}
+function A.open(name)
+    if open and open.name==name then return true end
+    if failed[name] or not Venues[name] then return false end
+    G.push("all")
+    local ok,result=pcall(function() setup();return build(name) end)
+    G.pop()
+    if not ok then
+        failed[name]=true
+        print("[papermon_battles] Battle scene "..name..": "..tostring(result))
+        return false
+    end
+    if open then release(open) end
+    open,A.still=result,nil
+    return true
+end
+
+local function uniforms(scene,scale,ox,oy,time)
+    local v=scene.venue
+    shader:send("moment",time)
+    shader:send("toLight",v.light)
+    shader:send("mapArea",v.map or {-15,1,30,30})
+    shader:send("heights",scene.map)
+    shader:send("floorArt",scene.floor)
+    shader:send("floorArea",scene.area)
+    shader:send("sunColor",v.sun)
+    shader:send("skyColor",v.sky)
+    shader:send("bounceColor",v.bounce)
+    shader:send("hazeColor",v.hazeColor)
+    shader:send("haze",v.haze)
+    shader:send("focus",v.focus or {12.5,36,2.6,4.0})
+    send(shader,"zenith",v.zenith or v.hazeColor)
+    send(shader,"mossColor",v.moss or {.38,.46,.21})
+    send(shader,"lichen",v.lichen or 1)
+    send(shader,"cloudColor",v.cloud or {1,1,1})
+    shader:send("lens",{A.focal*scale,oy+A.horizon*scale,ox+A.W/2*scale,A.eye})
+end
+
+-- Returns a picture of the open venue, w by h pixels, with the safe area at
+-- the given scale and corner. shade darkens it for the time of day.
+function A.draw(w,h,scale,ox,oy,time,shade)
+    local scene=open
+    if not scene then return end
+    -- Phones draw the scene once and keep it. Desktops let it move.
+    local key=table.concat({w,h,scale,ox,oy,shade and shade[1] or 0,shade and shade[3] or 0},"/")
+    if mobile and A.still==key then return sheet.view end
+    G.push("all")
+    reset()
+    if not sheet or sheet.w~=w or sheet.h~=h then
+        if sheet then for _,canvas in ipairs({sheet.raw,sheet.half,sheet.view}) do canvas:release() end end
+        sheet=nil
+        local raw=G.newCanvas(w,h,{dpiscale=1,msaa=mobile and 0 or 4})
+        local half=G.newCanvas(math.ceil(w/2),math.ceil(h/2),{dpiscale=1})
+        local view=G.newCanvas(w,h,{dpiscale=1})
+        for _,canvas in ipairs({raw,half,view}) do canvas:setFilter("linear","linear") end
+        sheet={raw=raw,half=half,view=view,w=w,h=h}
+    end
+    G.setCanvas({sheet.raw,depth=true})
+    local back=scene.venue.hazeColor
+    G.clear(back[1],back[2],back[3],1,0,1)
+    G.setDepthMode("less",true)
+    G.setShader(shader)
+    uniforms(scene,scale,ox,oy,mobile and 0 or time%4096)
+    models(scene.list,not mobile)
+    reset()
+    G.setCanvas(sheet.half)
+    G.setShader(gather)
+    gather:send("stride",{8.5*scale/w,8.5*scale/h})
+    G.draw(sheet.raw,0,0,0,.5,.5)
+    G.setCanvas(sheet.view)
+    G.setShader(lens)
+    local v=scene.venue
+    send(lens,"soft",sheet.half)
+    send(lens,"warmth",v.warmth or {1.03,1.0,.96})
+    send(lens,"shade",shade or {0,0,0})
+    send(lens,"vignette",v.vignette or .34)
+    G.draw(sheet.raw)
+    G.pop()
+    A.still=key
+    return sheet.view
+end
+
+-- The row where something stands, given the row for level ground.
+function A.stand(row) return row-(open and open.venue.stand or 0)*(row-A.horizon)/A.eye end
+function A.indoors() return open and open.venue.indoors end
+return A

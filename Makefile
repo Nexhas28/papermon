@@ -1,10 +1,12 @@
-# Path to a Gen1Recomp source checkout, used to validate and package the mod.
+# Path to a Gen1Recomp source checkout, used to validate and package the mods.
 GEN1RECOMP ?= .local/gen1recomp
 MODKIT := python3 -B "$(GEN1RECOMP)/tools/modkit.py"
+# Papermon, and the add-on that shows battles in 3D scenes.
 MOD := mods/papermon
-VERSION = $(shell python3 -c 'import json; print(json.load(open("$(MOD)/manifest.json"))["version"])')
+ADDON := mods/papermon_battles
+version = $(shell python3 -c 'import json; print(json.load(open("$(1)/manifest.json"))["version"])')
 
-LUA_TESTS := battle camera catalogue cliffedges clinic_models entrances folds furniture_models \
+LUA_TESTS := battle battlescene camera catalogue cliffedges clinic_models entrances folds furniture_models \
              johto machine_models outdoor_models outskirts pipeline scenery shapes timeofday walls
 PY_TESTS := shaders workspace_test
 
@@ -16,13 +18,15 @@ check: lint
 
 lint:
 	python3 -B tests/workspace.py
-	luacheck $(MOD) --std luajit --globals love --max-line-length 140 --quiet
+	luacheck $(MOD) $(ADDON) --std luajit --globals love --max-line-length 140 --quiet
 	python3 -B -c 'from pathlib import Path; [compile(p.read_bytes(), str(p), "exec") for d in ("tools", "tests") for p in Path(d).glob("*.py")]'
 
 validate: lint
 	$(MODKIT) validate $(MOD) --base imported
+	$(MODKIT) validate $(ADDON) --base imported
 
 pack: validate
 	mkdir -p dist
-	$(MODKIT) pack $(MOD) -o dist/Papermon-$(VERSION).zip
-	python3 -B tools/release.py
+	$(MODKIT) pack $(MOD) -o dist/Papermon-$(call version,$(MOD)).zip
+	$(MODKIT) pack $(ADDON) -o dist/Papermon-Battle-Scenes-$(call version,$(ADDON)).zip
+	python3 -B tools/release.py papermon papermon_battles
