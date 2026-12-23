@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.10.7
+
+- With a compatible clock mod, outdoor light now changes from dawn to dusk and windows glow at night. Without a clock mod, it stays daylight. (@poooooby)
+- After enabling Tilt in FireRed, you can now switch back to 3D from the PAPERMON row in Options. This turns Tilt off automatically. (@Nexhas28)
+
 ## 1.10.6
 
 - Fixed black squares that could cover the 3D world on some Android phones. (@Nexhas28)
