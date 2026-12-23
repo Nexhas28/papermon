@@ -43,6 +43,26 @@ class WorkspaceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Stale packaged file main.lua"):
             release.verify(self.root)
 
+    def test_addon_package(self):
+        mod = self.root / "mods/papermon_battles"
+        for folder in (mod, self.root / "dist", self.root / "docs"):
+            folder.mkdir(parents=True)
+        manifest = '{"version":"2.0.0"}'
+        (mod / "manifest.json").write_text(manifest)
+        for name in release.LEGAL:
+            (mod / name).write_text(name)
+        with ZipFile(self.root / "dist/Papermon-Battle-Scenes-2.0.0.zip", "w") as archive:
+            archive.writestr(".modkit/pack.json", manifest)
+            for path in mod.iterdir():
+                archive.writestr(path.name, path.read_text())
+        guide = self.root / "docs/Battle Scenes.md"
+        guide.write_text("Papermon-Battle-Scenes-1.0.0.zip")
+        with self.assertRaisesRegex(ValueError, "Update the installation steps"):
+            release.verify(self.root, "papermon_battles")
+        guide.write_text("Papermon-Battle-Scenes-2.0.0.zip")
+        with patch("builtins.print"):
+            release.verify(self.root, "papermon_battles")
+
     def test_package(self):
         mod = self.root / "mods/papermon"
         mod.mkdir(parents=True)
