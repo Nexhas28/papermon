@@ -53,21 +53,29 @@ local hours,asked,last=nil,-math.huge,nil
 local stamp=0
 
 -- Other mods' clocks, highest priority first (ties by id, never load order).
-local providers={}
+local providers,ordered={},{}
 local function order(a,b)
     if a.priority~=b.priority then return a.priority>b.priority end
     return a.id<b.id
 end
+-- Replace the list on changes so a callback can't shift the active poll.
+local function setProvider(id,provider)
+    providers[id]=provider
+    ordered={}
+    for _,p in pairs(providers) do ordered[#ordered+1]=p end
+    table.sort(ordered,order)
+end
 local function ask()
-    for i=1,#providers do
-        local p=providers[i]
-        local ok,h=pcall(p.fn)
-        if not ok then
-            print("[papermon] time of day from "..p.id.." failed and is ignored: "..tostring(h))
-            table.remove(providers,i)
-            return ask()
+    for _,p in ipairs(ordered) do
+        if providers[p.id]==p then
+            local ok,h=pcall(p.fn)
+            if not ok then
+                print("[papermon] time of day from "..p.id.." failed and is ignored: "..tostring(h))
+                if providers[p.id]==p then setProvider(p.id,nil) end
+            elseif providers[p.id]==p and type(h)=="number" and h==h and h~=math.huge and h~=-math.huge then
+                return h%24
+            end
         end
-        if type(h)=="number" and h==h and h~=math.huge and h~=-math.huge then return h%24 end
     end
     return nil
 end
@@ -76,16 +84,12 @@ local api={api=1}
 -- fn() returns the hour, 0-24 with minutes as a fraction, or nil for no opinion.
 function api.register(id,fn,priority)
     if type(id)~="string" or type(fn)~="function" then return false end
-    api.unregister(id)
-    providers[#providers+1]={id=id,fn=fn,priority=tonumber(priority) or 0}
-    table.sort(providers,order)
+    setProvider(id,{id=id,fn=fn,priority=tonumber(priority) or 0})
     asked=-math.huge
     return true
 end
 function api.unregister(id)
-    for i=#providers,1,-1 do
-        if providers[i].id==id then table.remove(providers,i) end
-    end
+    if providers[id] then setProvider(id,nil) end
     asked=-math.huge
 end
 -- The hour Papermon is drawing, or nil when no mod gives one.
