@@ -2,7 +2,7 @@
 
 [![Watch the Papermon launch trailer](docs/images/trailer.jpg)](https://github.com/Nexhas28/papermon/releases/download/v1.10.4/Papermon-Launch-Trailer.mp4)
 
-**[Download Papermon 1.12.0](https://github.com/Nexhas28/papermon/releases/latest)** · [Watch the trailer](https://github.com/Nexhas28/papermon/releases/download/v1.10.4/Papermon-Launch-Trailer.mp4) · [Read the guide](docs/Papermon%20Guide.md)
+**[Download Papermon 1.12.1](https://github.com/Nexhas28/papermon/releases/latest)** · [Watch the trailer](https://github.com/Nexhas28/papermon/releases/download/v1.10.4/Papermon-Launch-Trailer.mp4) · [Read the guide](docs/Papermon%20Guide.md)
 
 Papermon is an HD-2D field renderer for FireRed or LeafGreen in [Gen1Recomp](https://github.com/bryanthaboi/gen1recomp). It turns the maps, tiles and sprites from your own import into a 3D field with connected streets, furnished interiors, animated water, shadows and depth of field. Press **F7** to cycle the views: 3D, Original, HGSS and Off.
 
@@ -27,7 +27,7 @@ All three screenshots show the same spot on Silph Co. 4F. **Off** shows FireRed�
 ## Install
 
 1. Open **Mods** in the Gen1Recomp launcher.
-2. Download `Papermon-1.12.0.zip` from the [latest release](https://github.com/Nexhas28/papermon/releases/latest). Drop it onto the launcher and enable **Papermon** for FireRed or LeafGreen.
+2. Download `papermon-1.12.1.zip` from the [latest release](https://github.com/Nexhas28/papermon/releases/latest). Drop it onto the launcher and enable **Papermon** for FireRed or LeafGreen.
 3. Start the game and press **F7** to choose a view.
 
 Papermon needs an up-to-date Gen1Recomp build and your own game import. No ROM or game data is included. The [guide](docs/Papermon%20Guide.md) covers requirements, controls and compatibility.
@@ -44,7 +44,7 @@ Papermon needs an up-to-date Gen1Recomp build and your own game import. No ROM o
 
 These screenshots show animated sprites from an optional Pokémon Black or White import. Without it, battles use your game's original sprites.
 
-Battle Scenes requires Papermon. Download the separate `Battle-Scenes-for-Papermon` ZIP alongside Papermon on the [latest release](https://github.com/Nexhas28/papermon/releases/latest) and follow the [add-on guide](docs/Battle%20Scenes.md).
+Battle Scenes requires Papermon. Download the separate `papermon_battles` ZIP alongside Papermon on the [latest release](https://github.com/Nexhas28/papermon/releases/latest) and follow the [add-on guide](docs/Battle%20Scenes.md).
 
 ## Build from source
 
@@ -60,9 +60,9 @@ Battle Scenes requires Papermon. Download the separate `Battle-Scenes-for-Paperm
 
 `make pack GEN1RECOMP=/path/to/gen1recomp` validates both mods with Gen1Recomp's modkit and writes one ZIP for each to `dist/`. Each ZIP works on all platforms.
 
-To publish a release, bump `version` in `mods/papermon/manifest.json`, add a matching section to `CHANGELOG.md`, update the ZIP name here and in the guide, then push to `main`. The [release workflow](.github/workflows/release.yml) tests both mods and publishes both ZIPs on the same release page. Pushes without a new Papermon version publish nothing.
+To publish a release, set the same new `version` in both manifests, add a matching section to `CHANGELOG.md`, update the ZIP names here and in both guides, then push to `main`. The [release workflow](.github/workflows/release.yml) tests and publishes both ZIPs together. Gen1Recomp compares both installed versions with the same release tag, even when only one mod changed.
 
-When Battle Scenes changes, bump its version in `mods/papermon_battles/manifest.json`, update the ZIP name in its guide and include its improvements in the Papermon release notes. If the add-on is unchanged, the release still includes its current version.
+Keep the filenames exactly `<mod_id>-<version>.zip` so the launcher can distinguish the overlapping IDs. Gen1Recomp 0.4.20 caches one selected ZIP per repository string. The lowercase owner in Battle Scenes’ top-level `github` field gives it a separate cache entry for the same GitHub release.
 
 The changelog section becomes the release notes, and the release stops if it is missing or has no bullet list. Write it for players:
 

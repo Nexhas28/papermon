@@ -1,4 +1,4 @@
-# Papermon Battle Scenes 1.1.0
+# Papermon Battle Scenes 1.12.1
 
 An add-on for Papermon. Single battles in FireRed and LeafGreen take place inside a 3D scene that matches the place.
 
@@ -7,10 +7,10 @@ An add-on for Papermon. Single battles in FireRed and LeafGreen take place insid
 You need [Papermon](https://github.com/Nexhas28/papermon/releases/latest) 1.10.7 or newer, Gen1Recomp 0.4.20 or newer, and your own FireRed or LeafGreen import. LeafGreen requires Papermon 1.11.1 or newer.
 
 1. Install and enable Papermon for your game first.
-2. Download `Battle-Scenes-for-Papermon-1.1.0.zip` from the [same release as Papermon](https://github.com/Nexhas28/papermon/releases/latest) and drop it onto **Mods** in the Gen1Recomp launcher.
+2. Download `papermon_battles-1.12.1.zip` from the [same release as Papermon](https://github.com/Nexhas28/papermon/releases/latest) and drop it onto **Mods** in the Gen1Recomp launcher.
 3. Enable **Papermon • Battle Scenes** for the same game. It does not load without Papermon.
 
-The launcher does not look for updates of this add-on. Download the Battle Scenes ZIP from the latest Papermon release and drop it onto the launcher in the same way.
+If you have Battle Scenes 1.1.0 or earlier, install the new ZIP manually once. From 1.12.1 onward, choose **Check for updates** in **Mods** to check both mods. They share a version number and release page but install separately.
 
 ## The scenes
 

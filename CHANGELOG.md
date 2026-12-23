@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.12.1
+
+- Battle Scenes now shares Papermon’s version number. Install the new Battle Scenes ZIP once to get future updates through the launcher.
+
 ## 1.12.0
 
 - You can now explore LeafGreen in 3D. (@Nexhas28)

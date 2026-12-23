@@ -15,6 +15,7 @@ PY_TESTS := shaders workspace_test
 check: lint
 	set -e; for suite in $(LUA_TESTS); do luajit tests/$$suite.lua; done
 	set -e; for suite in $(PY_TESTS); do python3 -B tests/$$suite.py; done
+	if test -f "$(GEN1RECOMP)/src/mods/ModUpdate.lua"; then luajit tests/updates.lua "$(GEN1RECOMP)"; fi
 	if test -f "$(GEN1RECOMP)/src/ui/game3/option_rows.lua"; then luajit tests/tilt.lua "$(GEN1RECOMP)" firered && luajit tests/tilt.lua "$(GEN1RECOMP)" leafgreen; fi
 
 lint:
@@ -28,6 +29,6 @@ validate: lint
 
 pack: validate
 	mkdir -p dist
-	$(MODKIT) pack $(MOD) --base $(BASE) -o dist/Papermon-$(call version,$(MOD)).zip
-	$(MODKIT) pack $(ADDON) --base $(BASE) -o dist/Battle-Scenes-for-Papermon-$(call version,$(ADDON)).zip
+	$(MODKIT) pack $(MOD) --base $(BASE) -o dist/papermon-$(call version,$(MOD)).zip
+	$(MODKIT) pack $(ADDON) --base $(BASE) -o dist/papermon_battles-$(call version,$(ADDON)).zip
 	python3 -B tools/release.py papermon papermon_battles

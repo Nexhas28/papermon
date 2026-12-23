@@ -111,8 +111,7 @@ jobs:
           VERSION: ${{ steps.ver.outputs.version }}
         run: |
           set -euo pipefail
-          addon=$(python3 -c 'import json; print(json.load(open("mods/papermon_battles/manifest.json"))["version"])')
-          gh release create "v$VERSION" "dist/Papermon-$VERSION.zip" "dist/Battle-Scenes-for-Papermon-$addon.zip" \
+          gh release create "v$VERSION" "dist/papermon-$VERSION.zip" "dist/papermon_battles-$VERSION.zip" \
             --target "$GITHUB_SHA" \
             --title "Papermon $VERSION" \
             --notes-file "$RUNNER_TEMP/notes.md"
