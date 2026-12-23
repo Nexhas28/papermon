@@ -59,7 +59,7 @@ end
 -- and climbs away from there one course a cell.
 do
     local function eased(rows)
-        local g={bankHeight=rise,cells={}}
+        local g={bankHeight=rise,cells={},x0=0,z0=0,x1=#rows[1]-1,z1=#rows-1}
         function g:at(x,z) return self.cells[z*1024+x] end
         local rock={}
         for z,row in ipairs(rows) do for x,c in ipairs(row) do

@@ -6,18 +6,22 @@ local T={}
 local dx,dz={0,1,0,-1},{-1,0,1,0}
 local opposite={3,4,1,2}
 
+-- A large hillside takes many frames to settle. Rest every few cells.
+local function rest(g,i,every)
+    if g.checkpoint and i%every==0 then g.checkpoint(g) end
+end
 -- The four corners of a profile, clockwise from the north-west, as a
 -- fraction of its course. A rear rim starts at its foot.
+local function west(v)
+    if v=="west" then return 0 elseif v=="east" or v=="face" then return 1 end
+    return v
+end
+local function east(v)
+    if v=="east" or v=="face" then return 0 elseif v=="west" then return 1 end
+    return v
+end
 local function corners(edges)
-    local n,_,s=unpack(edges)
-    local function west(v)
-        if v=="west" then return 0 elseif v=="east" or v=="face" then return 1 end
-        return v
-    end
-    local function east(v)
-        if v=="east" or v=="face" then return 0 elseif v=="west" then return 1 end
-        return v
-    end
+    local n,s=edges[1],edges[3]
     if n=="back" then return 0,0,east(s),west(s) end
     return west(n),east(n),east(s),west(s)
 end
@@ -43,35 +47,45 @@ end
 
 -- A rear turn is drawn wherever a flank has to stop. Several flanks can
 -- stop along one rim, so what touches a turn counts for less.
+local function rear(edges) return edges[1]=="back" or edges[2]=="back" or edges[4]=="back" end
 local function certain(c,n)
-    local function rear(edges) return edges[1]=="back" or edges[2]=="back" or edges[4]=="back" end
     return (rear(c.bankEdges) or rear(n.bankEdges)) and .5 or 1
 end
 
 -- Read a level for every edge that some landing anchors. landing returns
 -- the base that the ground beside a cell suggests, and how far to trust it.
 function T.levels(g,cells,rise,turns,landing)
-    local parent,step={},{}
-    local ground={}
+    -- Clusters go by number. The ground comes first.
+    local parent,step={false},{0}
+    local ground,count,number=1,1,{}
     local links={}
-    local function offset(a) return find(parent,step,a) end
+    local function cluster(c)
+        local i=number[c]
+        if not i then
+            count=count+1
+            i=count
+            number[c],parent[i],step[i]=i,false,0
+        end
+        return i
+    end
     -- One edge, and one unbroken cap, each keep a single level.
     for idx,q in ipairs(cells) do
-        if g.checkpoint and idx%256==0 then g.checkpoint(g) end
+        rest(g,idx,64)
         local c,x,z=unpack(q)
         if not c.void then
             for i=2,3 do
                 local n=g:at(x+dx[i],z+dz[i])
                 local a,b=c.bankEdges[i],n and not n.void and n.bankEdges and n.bankEdges[opposite[i]]
                 if b then
-                    if turns(c,n,i) then links[#links+1]={c,n,0,.5}
+                    local from,to=cluster(c),cluster(n)
+                    if turns(c,n,i) then links[#links+1]={from,to,0,.5}
                     elseif a==b and a~="back" and (type(a)=="string" or a==1 and c.bankEdges==n.bankEdges) then
-                        local p,h=offset(c)
-                        local r,k=offset(n)
+                        local p,h=find(parent,step,from)
+                        local r,k=find(parent,step,to)
                         if p~=r then union(parent,step,p,r,h-k) end
-                    elseif a==b and a==1 then links[#links+1]={c,n,0,certain(c,n)}
+                    elseif a==b and a==1 then links[#links+1]={from,to,0,certain(c,n)}
                     elseif type(a)=="number" and type(b)=="number" and a~=b then
-                        links[#links+1]={c,n,(a-b)*rise,certain(c,n)}
+                        links[#links+1]={from,to,(a-b)*rise,certain(c,n)}
                     end
                 end
             end
@@ -82,62 +96,78 @@ function T.levels(g,cells,rise,turns,landing)
     local function settle()
         repeat
             local votes,list={},{}
-            for idx,q in ipairs(links) do
-                if g.checkpoint and idx%256==0 then g.checkpoint(g) end
-                local p,h=offset(q[1])
-                local r,k=offset(q[2])
+            local open=0
+            for idx=1,#links do
+                rest(g,idx,64)
+                local q=links[idx]
+                links[idx]=nil
+                local p,h=find(parent,step,q[1])
+                local r,k=find(parent,step,q[2])
+                -- Once both ends are in one cluster they stay there.
                 if p~=r then
+                    open=open+1
+                    links[open]=q
                     local level=h+q[3]-k
-                    local a,b=p,r
-                    if r==ground or votes[r] and votes[r][p] then a,b,level=r,p,-level end
-                    local pair=votes[a] or {}
-                    votes[a]=pair
-                    local steps=pair[b] or {}
-                    pair[b]=steps
-                    local key=math.floor(level*1024+.5)
-                    local vote=steps[key]
+                    if r<p then p,r,level=r,p,-level end
+                    -- Two clusters can disagree about the step between them.
+                    local pair=p*(count+1)+r
+                    local vote=votes[pair]
+                    while vote and math.abs(vote[3]-level)>1/2048 do vote=vote[5] end
                     if not vote then
-                        vote={a,b,level,0,#list}
-                        steps[key]=vote
+                        vote={p,r,level,0,votes[pair]}
+                        votes[pair]=vote
                         list[#list+1]=vote
                     end
                     vote[4]=vote[4]+q[4]
                 end
             end
-            table.sort(list,function(a,b)
-                if a[4]~=b[4] then return a[4]>b[4] end
-                return a[5]<b[5]
-            end)
+            -- The strongest come first, and equals in the order they were met.
+            local weights,equals={},{}
+            for idx,vote in ipairs(list) do
+                rest(g,idx,64)
+                local w=vote[4]
+                if not equals[w] then equals[w]={};weights[#weights+1]=w end
+                table.insert(equals[w],vote)
+            end
+            table.sort(weights,function(a,b) return a>b end)
             -- A merge changes the votes of both sides. Anything weaker
             -- that touches either one waits for the next count.
             local held,joined={},false
-            for _,vote in ipairs(list) do
-                local a,b=vote[1],vote[2]
-                if not (held[a] or held[b]) then
-                    union(parent,step,a,b,vote[3])
-                    joined=true
+            for _,w in ipairs(weights) do
+                for idx,vote in ipairs(equals[w]) do
+                    rest(g,idx,64)
+                    local a,b=vote[1],vote[2]
+                    if not (held[a] or held[b]) then
+                        union(parent,step,a,b,vote[3])
+                        joined=true
+                    end
+                    held[b]=true
+                    if a~=ground then held[a]=true end
                 end
-                held[b]=true
-                if a~=ground then held[a]=true end
             end
         until not joined
     end
     -- The end of a flank says little about the course it belongs to. The
     -- art often lets a flank run out against a path at any height.
-    for pass=1,3 do
-        for _,q in ipairs(cells) do
-            local c,x,z=unpack(q)
-            if not c.void then
-                local base,weight,certainty=landing(c,x,z)
-                if base and certainty==pass then links[#links+1]={ground,c,base,weight} end
-            end
+    local landings={{},{},{}}
+    for idx,q in ipairs(cells) do
+        rest(g,idx,64)
+        local c,x,z=unpack(q)
+        if not c.void then
+            local base,weight,certainty=landing(c,x,z)
+            local list=base and landings[certainty]
+            if list then list[#list+1]={ground,cluster(c),base,weight} end
         end
+    end
+    for _,list in ipairs(landings) do
+        for _,q in ipairs(list) do links[#links+1]=q end
         settle()
     end
     local levels={}
-    for _,q in ipairs(cells) do
+    for idx,q in ipairs(cells) do
+        rest(g,idx,64)
         if not q[1].void then
-            local root,h=offset(q[1])
+            local root,h=find(parent,step,cluster(q[1]))
             if root==ground then levels[q[1]]=math.floor(h/rise*1024+.5)/1024*rise end
         end
     end
@@ -162,20 +192,26 @@ function T.heights(c,course,unsloped)
 end
 
 local cx,cz={0,1,1,0},{0,0,1,1}
+-- Open ground on a walking level, which the rock beside it answers to.
+local function path(n)
+    return n.climb and (n.coll==0 or n.coll==0x2b)
+        and not (n.bankEdges or n.void or n.steps or n.deck or n.layered or n.form or n.water)
+end
 -- The high side of a rear corner runs on level beside it. Next to a lower
 -- path its crest would stand up alone.
 local function proud(g,c,x,z,h)
     local level
     for i=2,4,2 do
         local n=c.bankEdges[i]==1 and g:at(x+dx[i],z+dz[i])
-        if n and n.climb and (n.coll==0 or n.coll==0x2b) and not (n.bankEdges or n.void or n.steps or n.deck
-            or n.layered or n.form or n.water) and c.bankBase+h>(n.plate or 0)+1e-4 then
+        if n and path(n) and c.bankBase+h>(n.plate or 0)+1e-4 then
             level=level or {}
             level[i==2 and 2 or 1],level[i==2 and 3 or 4]=n.plate or 0,n.plate or 0
         end
     end
     return level
 end
+-- The cells around a corner in reading order, by which corner of theirs it is.
+local around={3,4,2,1}
 local span=8192
 local function key(x,z) return (z+2048)*span+x+2048 end
 -- A tier can run out against a path far above or below it. No single
@@ -183,60 +219,41 @@ local function key(x,z) return (z+2048)*span+x+2048 end
 -- behind it on the level most of their cells agree on. The rock climbs
 -- away from there by no more than one course a cell. Nothing else moves.
 function T.ease(g,cells,rise,course,fixed)
-    local points={}
-    local list={}
-    local alone=false
-    local function point(x,z)
-        local k=key(x,z)
-        local p=points[k]
-        if not p then p={x=x,z=z,claims={}};points[k]=p;list[#list+1]=p end
-        return p
+    -- Most rock is nowhere near a path. Only weigh the corners that touch
+    -- one, and those that a tear or a slope leads to from there.
+    local member,points,anchors={},{},{}
+    local function stands(q)
+        if not q.now then
+            local c=q[1]
+            q.course=course(g,c)
+            q.now={heights(c,q.course)}
+            q.flat=c.bankEnd and {heights(c,q.course,true)} or q.now
+        end
+        return q.now
     end
-    for idx,q in ipairs(cells) do
-        if g.checkpoint and idx%128==0 then g.checkpoint(g) end
-        local c,x,z=unpack(q)
-        if not c.void and c.bankBase then
-            local h=course(g,c)
-            local now={heights(c,h)}
-            local flat=c.bankEnd and {heights(c,h,true)} or now
-            local back=c.bankEdges[1]=="back" and not c.capCorners
-            local held=fixed(c)
-            q.now=now
-            q.proud=back and not held and proud(g,c,x,z,h) or nil
-            alone=alone or q.proud~=nil
-            for i=1,4 do
-                local p=point(x+cx[i],z+cz[i])
-                if held then p.held=true end
-                -- A rear rim hides whatever is behind it, so long as that
-                -- stays below its crest. Its foot says nothing more.
-                if back and i<3 then
-                    -- The toe of a rear corner is open ground again.
-                    if c.bankEdges[i==1 and 4 or 2]==0 then p.toe=math.max(p.toe or now[i],now[i]) end
-                    p.foot=p.foot or now[i]
-                    p.crest=math.min(p.crest or math.huge,now[i]+h)
-                else p.claims[#p.claims+1]={now[i],flat[i],i<3} end
+    -- Only a path has a height the rock must answer to. Scenery holds the
+    -- corner where it is.
+    local function beside(x,z)
+        local floors,uneven,held
+        for i=1,4 do
+            local n=g:at(x-cx[i],z-cz[i])
+            if n and not (n.void or n.bankEdges or n.coll==255) then
+                if not path(n) then held=true
+                else
+                    floors=floors or {}
+                    floors[#floors+1]={n.plate or 0,i>2}
+                    uneven=uneven or math.abs(floors[1][1]-(n.plate or 0))>1e-4
+                end
             end
         end
+        return floors,uneven,held
     end
-    local anchors={}
-    for idx,p in ipairs(list) do
-        if g.checkpoint and idx%128==0 then g.checkpoint(g) end
+    local function weigh(p)
         local first=p.claims[1]
         p.level=first and first[1] or p.foot
         if first and not p.held then
-            local floors,uneven
-            for i=1,4 do
-                local n=g:at(p.x-cx[i],p.z-cz[i])
-                if n and not (n.void or n.bankEdges or n.coll==255) then
-                    -- Only a path has a height the rock must answer to.
-                    if not n.climb or n.coll~=0 and n.coll~=0x2b or n.steps or n.deck or n.layered or n.form or n.water then p.held=true
-                    else
-                        floors=floors or {}
-                        floors[#floors+1]={n.plate or 0,i>2}
-                        uneven=uneven or math.abs(floors[1][1]-(n.plate or 0))>1e-4
-                    end
-                end
-            end
+            local floors,uneven,held=beside(p.x,p.z)
+            p.held=held
             if p.crest then
                 for i=1,#p.claims do
                     if p.claims[i][1]>p.crest+1e-4 then
@@ -285,17 +302,73 @@ function T.ease(g,cells,rise,course,fixed)
         end
         p.solved=p.level
     end
+    local function point(x,z)
+        local k=key(x,z)
+        local p=points[k]
+        if p~=nil then return p end
+        p=false
+        for _,i in ipairs(around) do
+            local q=member[key(x-cx[i],z-cz[i])]
+            if q then
+                local c,now=q[1],stands(q)
+                p=p or {x=x,z=z,claims={}}
+                if fixed(c) then p.held=true end
+                -- A rear rim hides whatever is behind it, so long as that
+                -- stays below its crest. Its foot says nothing more.
+                if i<3 and c.bankEdges[1]=="back" and not c.capCorners then
+                    -- The toe of a rear corner is open ground again.
+                    if c.bankEdges[i==1 and 4 or 2]==0 then p.toe=math.max(p.toe or now[i],now[i]) end
+                    p.foot=p.foot or now[i]
+                    p.crest=math.min(p.crest or math.huge,now[i]+q.course)
+                else p.claims[#p.claims+1]={now[i],q.flat[i],i<3} end
+            end
+        end
+        points[k]=p
+        if p then weigh(p) end
+        return p
+    end
+    local alone=false
+    for idx,q in ipairs(cells) do
+        rest(g,idx,128)
+        local c,x,z=unpack(q)
+        if not c.void and c.bankBase then
+            member[key(x,z)]=q
+            if c.bankEdges[1]=="back" and not (c.capCorners or fixed(c)) then
+                q.proud=proud(g,c,x,z,course(g,c))
+                alone=alone or q.proud~=nil
+            end
+        end
+    end
+    local trail,s={},g.survey or g
+    for z=s.z0,s.z1 do
+        rest(g,z-s.z0+1,2)
+        for x=s.x0,s.x1 do
+            local n=g:at(x,z)
+            if n and path(n) then
+                for i=1,4 do trail[key(x+cx[i],z+cz[i])]=true end
+            end
+        end
+    end
+    for idx,q in ipairs(cells) do
+        rest(g,idx,64)
+        local x,z=q[2],q[3]
+        if member[key(x,z)] then
+            for i=1,4 do
+                if trail[key(x+cx[i],z+cz[i])] then point(x+cx[i],z+cz[i]) end
+            end
+        end
+    end
     if #anchors==0 and not alone then return end
     -- Follow the tear from the path into the rock behind it.
     local head=1
     while head<=#anchors do
-        if g.checkpoint and head%128==0 then g.checkpoint(g) end
+        rest(g,head,64)
         local p=anchors[head]
         for i=1,4 do
             local x,z=p.x-cx[i],p.z-cz[i]
             local c=g:at(x,z)
             for j=1,c and c.bankEdges and 4 or 0 do
-                local n=points[key(x+cx[j],z+cz[j])]
+                local n=point(x+cx[j],z+cz[j])
                 if n and n.torn and not n.eased then n.eased=true;anchors[#anchors+1]=n end
             end
         end
@@ -305,7 +378,7 @@ function T.ease(g,cells,rise,course,fixed)
     local function relax(queue,sign)
         local k=1
         while k<=#queue do
-            if g.checkpoint and k%128==0 then g.checkpoint(g) end
+            rest(g,k,64)
             local p=queue[k]
             local limit=p.solved+sign*rise
             for i=1,4 do
@@ -313,7 +386,7 @@ function T.ease(g,cells,rise,course,fixed)
                 local c=g:at(x,z)
                 if c and c.bankEdges and not c.void then
                     for j=1,4 do
-                        local n=points[key(x+cx[j],z+cz[j])]
+                        local n=point(x+cx[j],z+cz[j])
                         if n and n~=p and not n.held and (n.solved-limit)*sign>1e-6 then
                             n.solved,n.eased=limit,true
                             queue[#queue+1]=n
@@ -329,39 +402,49 @@ function T.ease(g,cells,rise,course,fixed)
     relax(low,-1)
     local laid,lone={},{}
     for idx,q in ipairs(cells) do
-        if g.checkpoint and idx%128==0 then g.checkpoint(g) end
-        local c,x,z,now,beside=q[1],q[2],q[3],q.now,q.proud
-        q.now,q.proud=nil,nil
-        if now and not fixed(c) then
+        rest(g,idx,64)
+        local c,x,z,level=q[1],q[2],q[3],q.proud
+        if member[key(x,z)]==q and not fixed(c) then
             local n,e,_,w=unpack(c.bankEdges)
-            -- A rear rim brought level with the rock behind it has
-            -- nothing left to hide. Lay a cap straight over it.
-            local rim=(n=="back" or e=="back" or w=="back") and not c.capCorners
-            local top=n=="back" and rim and math.max(now[3],now[4])
-            local level,warp,moved={},{},beside~=nil
+            local near={}
+            local moved=level~=nil
             for i=1,4 do
                 local p=points[key(x+cx[i],z+cz[i])]
-                local from=top and i<3 and top or now[i]
-                level[i]=p.eased and p.solved or beside and beside[i] or from
-                warp[i]=level[i]-from
-                if math.abs(warp[i])<1e-4 then warp[i]=0 end
-                if p.eased and math.abs(p.solved-now[i])>1e-4 then moved=true end
+                near[i]=p and p.eased and p.solved
+                if near[i] and math.abs(near[i]-stands(q)[i])>1e-4 then moved=true end
             end
-            if moved and rim then
-                c.capCorners=level
-                laid[c]=true
+            if moved then
+                local now=stands(q)
+                -- A rear rim brought level with the rock behind it has
+                -- nothing left to hide. Lay a cap straight over it.
+                local rim=(n=="back" or e=="back" or w=="back") and not c.capCorners
+                local top=n=="back" and rim and math.max(now[3],now[4])
+                local warp={}
+                level=level or {}
+                for i=1,4 do
+                    local from=top and i<3 and top or now[i]
+                    level[i]=near[i] or level[i] or from
+                    warp[i]=level[i]-from
+                    if math.abs(warp[i])<1e-4 then warp[i]=0 end
+                end
+                if rim then
+                    c.capCorners=level
+                    laid[c]=true
+                else c.warp=warp end
             else
-                c.warp=moved and warp or nil
+                c.warp=nil
                 -- Where a rear corner ends on a path, only its neighbour
                 -- still reaches up to its crest.
-                if n=="back" and not (moved or c.capCorners) and math.max(now[3],now[4])<c.bankBase+course(g,c)-1e-4 then
-                    lone[#lone+1]={c,x,z,now}
+                if n=="back" and not c.capCorners then
+                    local now=stands(q)
+                    if math.max(now[3],now[4])<c.bankBase+q.course-1e-4 then lone[#lone+1]={c,x,z,now} end
                 end
             end
         end
     end
     -- A lone corner comes down with the rock that it leans on.
-    for _,q in ipairs(lone) do
+    for idx,q in ipairs(lone) do
+        rest(g,idx,64)
         local c,x,z,now=unpack(q)
         local crest=c.bankBase+course(g,c)
         for i=2,4,2 do

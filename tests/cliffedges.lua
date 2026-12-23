@@ -229,7 +229,7 @@ modules.gates=dofile("mods/papermon/gates.lua")
 modules.routelevels=dofile("mods/papermon/routelevels.lua")
 local function grid(w,h)
     local q=setmetatable({high=true,x0=0,z0=0,x1=w-1,z1=h-1,width=w,height=h,cells={}},{__index=g})
-    function q.key(x,z) return z*16+x end
+    function q.key(x,z) return z*64+x end
     function q:at(x,z) return self.cells[self.key(x,z)] end
     for z=0,h-1 do for x=0,w-1 do q.cells[q.key(x,z)]=stone(false) end end
     return q
@@ -2447,7 +2447,7 @@ end
 -- In the solved rows, 1/2 is a face two courses tall from level 1 and =1
 -- is raised ground.
 do
-    local function solve(kind,rows)
+    local function solve(kind,rows,checkpoint)
         local list,width={},0
         for z,text in ipairs(rows) do
             list[z]={}
@@ -2459,6 +2459,7 @@ do
         local summit=kind=="summit"
         local pair=({summit="sevii_outdoor",cave="test"})[kind]
         q.cave,q.outdoor=pair and true,not pair or nil
+        q.checkpoint=checkpoint
         q.bankHeight=low
         q.geology=q.cave and (summit and {wall=0x35c,top=0x351} or {wall=0x299,top=0x291,floor=0x281})
         function q:behavior(x,z) local c=self:at(x,z);return c and c.beh or 0 end
@@ -2610,6 +2611,25 @@ do
             end
         end
     end
+    -- A patch is planned over many frames. However much rock it holds, no
+    -- step works for long without a pause. Counted in thousands of
+    -- instructions, so that the speed of the machine has no say.
+    jit.off()
+    for _,case in ipairs(cases) do
+        local rows,longest,busy={},0
+        for z=1,40 do
+            local row={}
+            for token in case[3][(z-1)%#case[3]+1]:gmatch("%S+") do row[#row+1]=token end
+            local n=#row
+            for x=n+1,40 do row[x]=row[x-n] end
+            rows[z]=table.concat(row," ",1,40)
+        end
+        debug.sethook(function() if busy then busy=busy+1;longest=math.max(longest,busy) end end,"",1000)
+        solve(case[2],rows,function() busy=0 end)
+        debug.sethook()
+        assert(longest<300,string.format("%s: a large patch works for %d thousand instructions without a pause",case[1],longest))
+    end
+    jit.on()
     -- Every upright face keeps the scale of its artwork, even where a slope
     -- passes below the ground beside it. The sun map covers all of them.
     for _,case in ipairs(cases) do

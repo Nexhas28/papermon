@@ -355,14 +355,21 @@ local function advance(dist,limit,x,z,world)
     -- Pace the build at the camera's speed. Reserve at least 20 ms for
     -- stitching and upload, plus time lost waiting for a connected sheet.
     if not S.compact then
-        if not pending.distance then pending.lead=math.max(2,math.min(4,limit-dist))
+        if not pending.distance then
+            pending.lead=math.max(2,math.min(4,limit-dist))
+            pending.room=math.max(pending.lead,limit-dist-.5)
         else
             local cost=math.max(active.buildTime,pending.elapsed*2,pending.elapsed+.020)
             if pending.waited then cost=cost+active.buildTime end
             if limit>margin then
                 budget=mobileBudget(dist,limit,x,z,budget,cost)
             else
-                budget=math.max(budget,math.min(.006,cost*(dist-pending.distance)/(pending.lead or 4)))
+                local step=dist-pending.distance
+                budget=math.max(budget,math.min(.006,cost*step/(pending.lead or 4)))
+                -- A dense hillside can take longer than that allows. Spread
+                -- the rest over the whole approach. Otherwise the frame that
+                -- reaches the edge has to finish everything that is left.
+                budget=math.max(budget,math.min(.008,(active.peak or active.buildTime)*step/(pending.room or 4)))
             end
         end
     end
@@ -373,7 +380,12 @@ local function advance(dist,limit,x,z,world)
     if not ok then cancel(); error(g) end
     pending.elapsed=pending.elapsed+(now()-started)
     if coroutine.status(pending.thread)=="dead" then
-        if g then g.buildTime=pending.elapsed end
+        if g then
+            g.buildTime=pending.elapsed
+            -- The next patch can hold more rock than this one. Keep the
+            -- pace of the slowest that the map had lately.
+            g.peak=math.max(g.buildTime,active.def==g.def and (active.peak or 0)*.97 or 0)
+        end
         pending=nil
         commit(g,m,world)
     end

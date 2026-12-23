@@ -89,6 +89,16 @@ function O.owner(maps)
     end
 end
 
+-- The height that most of the cells around a corner give it.
+local function agree(votes,i)
+    local best,level=0
+    for _,v in ipairs(votes) do
+        local h,n=v[i],0
+        for _,q in ipairs(votes) do if math.abs(q[i]-h)<eps then n=n+1 end end
+        if n>best or n==best and h<level then best,level=n,h end
+    end
+    return level
+end
 function O.plan(g,cells,rise,shapes,wet)
     if #cells==0 then return end
     local s=g.survey or g
@@ -99,7 +109,8 @@ function O.plan(g,cells,rise,shapes,wet)
     -- flat in front of the map and behind it. It ends at a sheer side
     -- against the tiers next to it, so the two are no single surface.
     local banks,flat,aprons={},{},{}
-    for _,q in ipairs(cells) do
+    for idx,q in ipairs(cells) do
+        pause(idx)
         local c,x,z=unpack(q)
         local ex,ez=c.edgeX or x,c.edgeZ or z
         local n=g:at(ex,ez)
@@ -140,16 +151,7 @@ function O.plan(g,cells,rise,shapes,wet)
                 if r==rank then votes[#votes+1]={h,h-pressed} end
             end
         end
-        local function agree(i)
-            local best,level=0
-            for _,v in ipairs(votes) do
-                local h,n=v[i],0
-                for _,q in ipairs(votes) do if math.abs(q[i]-h)<eps then n=n+1 end end
-                if n>best or n==best and h<level then best,level=n,h end
-            end
-            return level
-        end
-        p.level,p.painted=agree(1),agree(2)
+        p.level,p.painted=agree(votes,1),agree(votes,2)
         return p
     end
     -- Rock closes in behind a wood or a beach that runs off the map, as
@@ -255,7 +257,7 @@ function O.plan(g,cells,rise,shapes,wet)
             if level[k]==nil then
                 local p=ground(a,b)
                 level[k],fixed[k]=p.level or false,p.level
-                list[#list+1]={k,a,b}
+                list[#list+1]=k
             end
             if not fixed[k] then
                 local h,rock,axis=facing(c.edgeX or x,c.edgeZ or z,x,z,a,b)
@@ -270,49 +272,66 @@ function O.plan(g,cells,rise,shapes,wet)
         end
     end
     -- Corners of the same cell are neighbours. Everything else is apart.
-    -- Two that face each other also know the pair between them.
+    -- Two that face each other also know the pair between them. Which of
+    -- the four cells around a corner are there says all of that, so every
+    -- corner with the same ones shares a list of the steps to take.
+    local box,around={0,1,w+1,w},{}
+    local function steps(mask)
+        local found,l={},{}
+        for i=1,4 do
+            if math.floor(mask/2^(i-1))%2==1 then
+                local here=box[i]
+                local a,b,c=box[i%4+1]-here,box[(i+1)%4+1]-here,box[(i+2)%4+1]-here
+                found[a]=found[a] or {a}
+                found[c]=found[c] or {c}
+                found[b]={b,a,c}
+            end
+        end
+        for _,p in pairs(found) do l[#l+1]=p end
+        table.sort(l,function(p,q) return p[1]<q[1] end)
+        return l
+    end
     local near={}
     for idx,q in ipairs(banks) do
         pause(idx)
         local k=at(q[2],q[3])
-        local box={k,k+1,k+w+1,k+w}
-        for i=1,4 do
-            local n=near[box[i]] or {}
-            near[box[i]]=n
-            local a,b,c=box[i%4+1],box[(i+1)%4+1],box[(i+2)%4+1]
-            n[a]=n[a] or {a}
-            n[c]=n[c] or {c}
-            n[b]={b,a,c}
-        end
+        for i=1,4 do near[k+box[i]]=(near[k+box[i]] or 0)+2^(i-1) end
     end
-    for k,n in pairs(near) do
-        local l={}
-        for _,p in pairs(n) do l[#l+1]=p end
-        table.sort(l,function(p,q) return p[1]<q[1] end)
-        near[k]=l
+    -- Reading order, row by row.
+    local first,last=math.huge,-math.huge
+    for idx,k in ipairs(list) do
+        pause(idx)
+        first,last=math.min(first,k),math.max(last,k)
+        local mask=near[k]
+        around[mask]=around[mask] or steps(mask)
+        near[k]=around[mask]
     end
-    table.sort(list,function(p,q) return p[1]<q[1] end)
+    list={}
+    for k=first,last do
+        pause(k)
+        if near[k] then list[#list+1]=k end
+    end
     -- Beyond the reach of any edge, the rock keeps the last level it had.
     local queue={}
-    for _,p in ipairs(list) do if level[p[1]] then queue[#queue+1]=p[1] end end
+    for _,k in ipairs(list) do if level[k] then queue[#queue+1]=k end end
     if #queue==0 then
-        for _,p in ipairs(list) do level[p[1]]=rise end
+        for _,k in ipairs(list) do level[k]=rise end
     end
     local head=1
     while head<=#queue do
         pause(head)
         local k=queue[head]
         for _,p in ipairs(near[k]) do
-            local n=p[1]
+            local n=k+p[1]
             if not level[n] then level[n]=level[k];queue[#queue+1]=n end
         end
         head=head+1
     end
     -- Where the edge of the map is already a sheer wall, the slope turning
     -- off its end has to be as steep.
-    local function step(p,f)
+    local function step(k,p,f)
         for i=2,#p do
-            local h=fixed[p[i]]
+            local h=fixed[k+p[i]]
             if h and math.abs(h-f)>rise+eps then return 2*rise end
         end
         return rise
@@ -320,28 +339,29 @@ function O.plan(g,cells,rise,shapes,wet)
     -- No more than one course a cell, down from high ground and up from
     -- low. Sweeping both ways settles all but the narrowest pockets.
     local function limit(field,sign)
-        for _=1,6 do
+        for pass=1,12 do
             local moved=false
-            for pass=1,2 do
-                for i=1,#list do
-                    pause(i)
-                    local k=list[pass==1 and i or #list+1-i][1]
-                    local h=field[k]
-                    for _,p in ipairs(near[k]) do
-                        local f=field[p[1]]
-                        if f and (not h or (h-f)*sign>rise+eps) then
-                            local most=step(p,f)
-                            if not h or (h-f)*sign>most+eps then h=f+sign*most;moved=true end
-                        end
+            for i=1,#list do
+                pause(i)
+                local k=list[pass%2==1 and i or #list+1-i]
+                local h=field[k]
+                for _,p in ipairs(near[k]) do
+                    local f=field[k+p[1]]
+                    if f and (not h or (h-f)*sign>rise+eps) then
+                        local most=step(k,p,f)
+                        if not h or (h-f)*sign>most+eps then h=f+sign*most;moved=true end
                     end
-                    field[k]=h
                 end
+                field[k]=h
             end
             if not moved then return end
         end
     end
     local low,high={},{}
-    for k,h in pairs(fixed) do low[k],high[k]=h,h end
+    for idx,k in ipairs(list) do
+        pause(idx)
+        low[k],high[k]=fixed[k],fixed[k]
+    end
     -- Beside the rock of a map that it does not continue, the ground keeps
     -- level for a cell. Climbing at once would leave a slot at the foot of
     -- a slope that comes down along that edge.
@@ -352,17 +372,17 @@ function O.plan(g,cells,rise,shapes,wet)
         end
         return true
     end
-    for _,q in ipairs(banks) do
+    for idx,q in ipairs(banks) do
+        pause(idx)
         local c,x,z=unpack(q)
         local k=at(x,z)
-        local box={k,k+1,k+w+1,k+w}
         for i=1,4 do
             local a,b=x+(i==2 and 1 or i==4 and -1 or 0),z+(i==1 and -1 or i==3 and 1 or 0)
             local n=g:at(a,b)
             if n and not n.void and n.bankEdges and n.bankBase and (a~=(c.edgeX or x) or b~=(c.edgeZ or z)) then
                 local j=i%4+1
                 for m,o in pairs({[i]=(j+1)%4+1,[j]=j%4+1}) do
-                    local foot,out=fixed[box[m]],box[o]
+                    local foot,out=fixed[k+box[m]],k+box[o]
                     if foot and not fixed[out] and solid(x+cx[m],z+cz[m]) then
                         high[out]=math.min(high[out] or foot,foot)
                     end
@@ -374,10 +394,13 @@ function O.plan(g,cells,rise,shapes,wet)
     limit(low,-1)
     -- The rock on the edge holds up the ground next to it. Without that,
     -- one low corner would draw down everything around it.
-    for k,h in pairs(low) do level[k]=math.max(level[k],math.min(h,high[k])) end
+    for idx,k in ipairs(list) do
+        pause(idx)
+        if low[k] then level[k]=math.max(level[k],math.min(low[k],high[k])) end
+    end
     limit(level,1)
-    for _,p in ipairs(list) do
-        local k=p[1]
+    for idx,k in ipairs(list) do
+        pause(idx)
         local a,b=low[k],high[k]
         if fixed[k] then level[k]=fixed[k]
         elseif a and a>b+eps then level[k]=math.floor((a+b)/2/rise+.5)*rise
@@ -388,8 +411,7 @@ function O.plan(g,cells,rise,shapes,wet)
         if flat[c] then return end
         local ex,ez=c.edgeX or x,c.edgeZ or z
         local k=at(x,z)
-        local box={k,k+1,k+w+1,k+w}
-        local function won(i,axis) return lifted[box[i]]==axis or lifted[box[i%4+1]]==axis end
+        local function won(i,axis) return lifted[k+box[i]]==axis or lifted[k+box[i%4+1]]==axis end
         local i=z==ez-1 and 1 or z==ez+1 and 3
         if i and won(i,"x") then return i end
         i=x==ex+1 and 2 or x==ex-1 and 4

@@ -1129,6 +1129,10 @@ local function anchorage(g,c,x,z,scenery,ends)
     end
     return base,flight
 end
+-- A large hillside takes many frames to solve. Rest every few cells.
+local function rest(g,i,every)
+    if g.checkpoint and i%every==0 then g.checkpoint(g) end
+end
 -- A passage can lift a whole map to meet the next one.
 local function lowest(g,c) return g.grounds and g.grounds[c.layout] or 0 end
 -- Once a flight has established both walking levels, follow the
@@ -1151,7 +1155,8 @@ local function measure(g,cells,slopes,grounded)
     local function seam(c,n) return c.layout and n.layout and c.layout~=n.layout end
     local function settle()
         local groups,owner={},{}
-        for _,q in ipairs(caps) do
+        for idx,q in ipairs(caps) do
+            rest(g,idx,128)
             local c,x,z,i,foot=unpack(q)
             local a,b=x+dx[i],z+dz[i]
             local n=open(a,b)
@@ -1162,6 +1167,7 @@ local function measure(g,cells,slopes,grounded)
                     groups[#groups+1],owner[n]=group,group
                     local j=1
                     while j<=#group.cells do
+                        rest(g,j,128)
                         local m,u,v=unpack(group.cells[j])
                         for side,edge in ipairs(m.bankEdges) do
                             local o=edge==1 and open(u+dx[side],v+dz[side])
@@ -1198,6 +1204,7 @@ local function measure(g,cells,slopes,grounded)
                 -- and flank. Beyond a change in grade, only a level cap or a
                 -- continuous painted front outranks the nearest support.
                 while across<=#queue do
+                    rest(g,across,64)
                     local c,x,z=unpack(queue[across])
                     for i,edge in ipairs(c.bankEdges) do
                         local a,b=x+dx[i],z+dz[i]
@@ -1212,6 +1219,7 @@ local function measure(g,cells,slopes,grounded)
                     end
                     across=across+1
                 end
+                rest(g,k,64)
                 local c,x,z=unpack(queue[k])
                 for i,edge in ipairs(c.bankEdges) do
                     local a,b=x+dx[i],z+dz[i]
@@ -1236,7 +1244,8 @@ local function measure(g,cells,slopes,grounded)
     -- says nothing about the rock it overlaps, so let the paths settle
     -- every course they reach before using scenery for the rest.
     for pass=1,2 do
-        for _,q in ipairs(cells) do
+        for idx,q in ipairs(cells) do
+            rest(g,idx,64)
             local c,x,z=unpack(q)
             local base=not c.bankBase and anchorage(g,c,x,z,pass==2,true)
             if base and not c.void then seed(c,x,z,base) end
@@ -1266,7 +1275,7 @@ local function gap(g,c,n,i,a,b)
 end
 local function torn(g,cells,levels)
     for idx,q in ipairs(cells) do
-        if g.checkpoint and idx%256==0 then g.checkpoint(g) end
+        rest(g,idx,128)
         local c,x,z=unpack(q)
         for i=2,3 do
             local n=levels[c] and g:at(x+dx[i],z+dz[i])
@@ -1295,7 +1304,8 @@ local function trench(g,c,x,z,level)
 end
 local function choose(g,cells,first,second,anchor,grounded)
     local seen={}
-    for _,start in ipairs(cells) do
+    for idx,start in ipairs(cells) do
+        rest(g,idx,128)
         if not seen[start[1]] then
             local area,k={start},1
             local differs=first[start[1]]~=second[start[1]]
@@ -1305,7 +1315,7 @@ local function choose(g,cells,first,second,anchor,grounded)
             end
             seen[start[1]]=true
             while differs and k<=#area do
-                if g.checkpoint and k%128==0 then g.checkpoint(g) end
+                rest(g,k,32)
                 local c,x,z=unpack(area[k])
                 if anchor then
                     local base,_,certainty=anchor(c,x,z)
@@ -1336,7 +1346,8 @@ local function choose(g,cells,first,second,anchor,grounded)
                 k=k+1
             end
             local level=strain[2]<strain[1]-1e-6 and second or first
-            for _,q in ipairs(area) do
+            for i,q in ipairs(area) do
+                rest(g,i,256)
                 local c=q[1]
                 c.bankBase=level[c] or first[c] or second[c]
             end
@@ -1347,7 +1358,8 @@ end
 -- end to end instead and compare the two.
 local function retrace(g,cells,anchor,grounded)
     local settled,rock={},{}
-    for _,q in ipairs(cells) do
+    for idx,q in ipairs(cells) do
+        rest(g,idx,256)
         if not q[1].void then
             rock[#rock+1]=q
             settled[q[1]]=q[1].bankBase
@@ -1356,7 +1368,8 @@ local function retrace(g,cells,anchor,grounded)
     if not torn(g,rock,settled) then return end
     local traced=Tiers.levels(g,rock,g.bankHeight,turns,anchor)
     -- An edge that no ground anchors keeps the level it had.
-    for _,q in ipairs(rock) do
+    for idx,q in ipairs(rock) do
+        rest(g,idx,256)
         local c=q[1]
         if traced[c]==nil then traced[c]=settled[c]
         elseif grounded then traced[c]=math.max(traced[c],lowest(g,c)) end
@@ -1368,9 +1381,20 @@ end
 -- slopes. Wherever the two disagree, keep the one whose edges meet best
 -- there. Joins elsewhere have no say, as they may lie beyond the patch.
 local function landings(g,cells)
+    -- Most rock touches no ground at all. Find the cells that do just once.
+    local shore,touches={},{}
+    for idx,q in ipairs(cells) do
+        rest(g,idx,64)
+        local c,x,z=unpack(q)
+        if not c.void and anchorage(g,c,x,z,true,true) then
+            shore[#shore+1]=q
+            touches[c]=true
+        end
+    end
     -- A path running onto a plain cap would show a rim or a face at any
     -- step between them, so that landing counts twice.
     local function anchor(c,x,z)
+        if not touches[c] then return end
         for certainty=1,3 do
             local base,flight=anchorage(g,c,x,z,certainty>1,certainty>2)
             if base then return base,flight and 3 or c.bankEdges==shapes[0x71] and 2 or 1,certainty end
@@ -1379,7 +1403,8 @@ local function landings(g,cells)
     local queue,listed={},{}
     local function read(slopes,grounded)
         local levels={}
-        for _,q in ipairs(measure(g,cells,slopes,grounded)) do
+        for idx,q in ipairs(measure(g,shore,slopes,grounded)) do
+            rest(g,idx,256)
             local c=q[1]
             levels[c],c.bankBase=c.bankBase,nil
             if not listed[c] then listed[c]=true;queue[#queue+1]=q end
@@ -1396,7 +1421,8 @@ local function landings(g,cells)
     -- Rock beside a path can lie level with it or stand on it. It only
     -- sinks below the ground where a lower tier would tear away otherwise.
     local levels,sunk={},false
-    for _,q in ipairs(queue) do
+    for idx,q in ipairs(queue) do
+        rest(g,idx,256)
         local c=q[1]
         levels[c],sunk=c.bankBase,sunk or c.bankBase and c.bankBase<lowest(g,c)
         c.bankBase=nil
@@ -1411,12 +1437,14 @@ local function basins(g)
     local seen,s={},g.survey or g
     local function pool(c) return c and not (c.void or c.steps) and c.beh~=0x13 and (c.coll==0x29 or Water.wet(c.beh)) end
     for z=s.z0,s.z1 do for x=s.x0,s.x1 do
+        rest(g,x-s.x0+1,32)
         local first=g:at(x,z)
         if not seen[first] and pool(first) then
             local queue,k={{first,x,z}},1
             local level,open
             seen[first]=true
             while k<=#queue do
+                rest(g,k,64)
                 local c,a,b=unpack(queue[k])
                 open=open or c.plate
                 for i=1,4 do
@@ -1449,12 +1477,14 @@ local function hollows(g)
             and not (g.building and g.building[g.key(x,z)]) and c.coll~=0x29 and not Water.wet(c.beh)
     end
     for z=s.z0,s.z1 do for x=s.x0,s.x1 do
+        rest(g,x-s.x0+1,32)
         local first=g:at(x,z)
         if not seen[first] and ground(first,x,z) then
             local queue,k={{first,x,z}},1
             local votes,count,open={},0
             seen[first]=true
             while k<=#queue do
+                rest(g,k,64)
                 local _,a,b=unpack(queue[k])
                 for i=1,4 do
                     local X,Z=a+dx[i],b+dz[i]
@@ -1578,6 +1608,7 @@ end
 local function caveRidges(g,cells,rise)
     local stacks={}
     for i=#cells,1,-1 do
+        rest(g,i,64)
         local c,x,z=unpack(cells[i])
         local n=g:at(x,z+1)
         if c.bankEdges==shapes[0x299] and n and n.bankEdges==c.bankEdges and not c.plate then
@@ -1596,6 +1627,7 @@ local function caveRidges(g,cells,rise)
             seen[seed[1]]=true
             local k,height=1,0
             while k<=#roof do
+                rest(g,k,64)
                 local c,x,z=unpack(roof[k])
                 height=math.max(height,c.bankBase+rise)
                 for i,edge in ipairs(c.bankEdges) do
@@ -1610,12 +1642,14 @@ local function caveRidges(g,cells,rise)
                 k=k+1
             end
             -- Resolve the fronts first, so a divider sees their final pitch.
-            for _,q in ipairs(roof) do
+            for i,q in ipairs(roof) do
+                rest(g,i,32)
                 if q[1].bankEdges~=shapes[0x291] then fitRidge(g,q[1],q[2],q[3],height) end
             end
             local divider,rock,landing
             local trims={}
-            for _,q in ipairs(roof) do
+            for i,q in ipairs(roof) do
+                rest(g,i,32)
                 local c,x,z=unpack(q)
                 if c.bankEdges==shapes[0x291] then fitRidge(g,c,x,z,height) end
                 divider=divider or c.divider
@@ -1862,7 +1896,8 @@ function B.plan(g,rock)
                 end
             end
         end
-        for _,q in ipairs(course) do
+        for idx,q in ipairs(course) do
+            rest(g,idx,64)
             local c,x,z=unpack(q)
             for i,edge in ipairs(c.bankEdges) do
                 local n=edge==0 and c.bankEdges[1]~="back" and not doorway(g,c,x,z) and g:at(x+dx[i],z+dz[i])
@@ -1879,7 +1914,7 @@ function B.plan(g,rock)
         local k=1
         while k<=#queue do
             while k<=#queue do
-                if g.checkpoint and k%128==0 then g.checkpoint(g) end
+                rest(g,k,64)
                 reach(queue[k],false);k=k+1
             end
             -- Cross one ring of caps, then follow any slope it meets.
@@ -1890,7 +1925,10 @@ function B.plan(g,rock)
                 if a[3]~=b[3] then return a[3]<b[3] end
                 return a[2]<b[2]
             end)
-            for _,q in ipairs(edge) do reach(q,true) end
+            for idx,q in ipairs(edge) do
+                rest(g,idx,64)
+                reach(q,true)
+            end
             if k>#queue then
                 for _,q in ipairs(feet) do
                     if q[1].course==course then settle(q,q[4]) end
@@ -1909,7 +1947,7 @@ function B.plan(g,rock)
                 courses[#courses+1]=course
                 local k=1
                 while k<=#course do
-                    if g.checkpoint and k%128==0 then g.checkpoint(g) end
+                    rest(g,k,64)
                     local c,x,z=unpack(course[k])
                     for i,edge in ipairs(c.bankEdges) do
                         local a,b=x+dx[i],z+dz[i]
@@ -1956,14 +1994,16 @@ function B.plan(g,rock)
                 end
             end
         end
-        for _,course in ipairs(border and {} or courses) do
+        for idx,course in ipairs(border and {} or courses) do
+            rest(g,idx,16)
             if course.folded and course.grounded and not course.base and not course[1][1].lowBank then divide(course) end
         end
         -- Lift each unanchored course once, starting with the nearest
         -- floor. Painted ridges can loop back on themselves. Never let a
         -- cycle raise a known landing or accumulate an unbounded height.
         local queue={}
-        for _,course in ipairs(courses) do
+        for idx,course in ipairs(courses) do
+            rest(g,idx,16)
             local supported,hasStack=false,false
             for n,join in pairs(course.below or {}) do
                 local lower=n.course
@@ -1985,6 +2025,7 @@ function B.plan(g,rock)
         end
         local k=1
         while k<=#queue do
+            rest(g,k,128)
             local lower=queue[k]
             for upper,h in pairs(lower.above or {}) do
                 if not upper.base then
@@ -2019,7 +2060,8 @@ function B.plan(g,rock)
         if g.checkpoint then g.checkpoint(g) end
     end
     local edge={}
-    for _,q in ipairs(cells) do
+    for idx,q in ipairs(cells) do
+        rest(g,idx,256)
         if q[1].bankBase and not q[1].void then edge[#edge+1]=q end
     end
     local at=1
@@ -2379,7 +2421,7 @@ function B.plan(g,rock)
             return level
         end
         for index,q in ipairs(cells) do
-            if g.checkpoint and index%256==1 then g.checkpoint(g) end
+            rest(g,index,64)
             local c,x,z=unpack(q)
             if plain(c) then
                 c.capCorners={corner(c,x,z),corner(c,x+1,z),corner(c,x+1,z+1),corner(c,x,z+1)}
@@ -2405,7 +2447,7 @@ function B.plan(g,rock)
     local datum=0
     for _,list in ipairs({cells,voids}) do
         for idx,q in ipairs(list) do
-            if g.checkpoint and idx%256==0 then g.checkpoint(g) end
+            rest(g,idx,128)
             if q[1].bankBase then datum=math.min(datum,unpack(Tiers.heights(q[1],bankRise(g,q[1])))) end
         end
     end

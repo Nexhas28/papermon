@@ -1010,6 +1010,19 @@ do
     local previous=uploads
     for i=1,52 do frame(b,i/4,20,false,.0063) end
     assert(start.released and uploads>=previous+2,"dense field never caught up")
+    -- A hillside can take 120 ms. A frame may then spend a little more, but
+    -- none has to finish the patch in one go.
+    buildSteps=480
+    start=frame(b,0,60,true)
+    previous=uploads
+    for i=1,52 do frame(b,i/4,60,false,.0083) end
+    assert(start.released and uploads>=previous+2,"hillside never caught up")
+    -- Nor when it follows a patch that held less rock.
+    previous=uploads
+    for i=53,240 do
+        frame(b,i/4,60,false,.0083)
+        if uploads>previous then previous,buildSteps=uploads,buildSteps==480 and 320 or 480 end
+    end
     buildSteps=120
 end
 
