@@ -11,6 +11,7 @@ local A={}
 A.W,A.H=1280,720
 A.focal,A.horizon,A.eye=900,262,1.9
 local mobile=G.getRendererInfo()=="OpenGL ES"
+local instanced=not mobile and G.drawInstanced and G.getSupported and (G.getSupported() or {}).instancing
 local shader,lens,gather
 local open,sheet
 local mapSize,floorSize=1024,1024
@@ -22,7 +23,7 @@ local function setup()
     gather=G.newShader("#define GATHER\n"..glass)
     lens=G.newShader(glass)
     A.floor=G.newShader(floor)
-    shader=G.newShader(scene)
+    shader=G.newShader((instanced and "#define INSTANCED\n" or "")..scene)
 end
 
 local function mesh(shape)
@@ -40,13 +41,41 @@ local function send(sh,name,...)
     if sh:hasUniform(name) then sh:send(name,...) end
 end
 
-local function models(list,sway)
+-- Each tree, tuft and stone has a fixed placement. Send all the copies
+-- of a model together, both for the shadow map and in the moving scene.
+local placements={{"site","float",4},{"pose","float",4},{"tone","float",4}}
+local function batch(list,own)
+    local batches,byMesh={},{}
     for _,q in ipairs(list) do
-        shader:send("site",q.site)
-        shader:send("pose",q.pose)
-        q.tone[4]=sway and q.sway or 0
-        shader:send("tone",q.tone)
-        G.draw(q.mesh)
+        local group=byMesh[q.mesh]
+        if not group then
+            group={mesh=q.mesh,cast=q.cast,rows={}}
+            byMesh[q.mesh]=group
+            batches[#batches+1]=group
+        end
+        local s,p,t=q.site,q.pose,q.tone
+        group.rows[#group.rows+1]={s[1],s[2],s[3],0,p[1],p[2],p[3],0,t[1],t[2],t[3],t[4]}
+    end
+    for _,group in ipairs(batches) do
+        local stream=own(G.newMesh(placements,group.rows,"points","static"))
+        for _,attr in ipairs(placements) do group.mesh:attachAttribute(attr[1],stream,"perinstance") end
+        group.count,group.rows=#group.rows,nil
+    end
+    return batches
+end
+local function models(list,shadow)
+    shader:send("shadowPass",shadow)
+    for _,q in ipairs(list) do
+        if not shadow or q.cast then
+            if q.count then
+                G.drawInstanced(q.mesh,q.count)
+            else
+                shader:send("site",q.site)
+                shader:send("pose",q.pose)
+                shader:send("tone",q.tone)
+                G.draw(q.mesh)
+            end
+        end
     end
 end
 
@@ -69,16 +98,18 @@ local function build(name)
     local venue=Venues[name]
     local scene={name=name,venue=venue,own={},list={}}
     local function own(object) scene.own[#scene.own+1]=object;return object end
-    local shapes={}
+    -- Some venues use the same model with and without a cast shadow.
+    local shapes={[true]={},[false]={}}
     local function add(list,form,x,z,size,options)
         options=options or {}
-        local m=shapes[form]
-        if not m then m=own(mesh(form));shapes[form]=m end
+        if form.animated or (options.sway or 0)>0 then scene.animated=true end
+        local cast=options.cast~=false
+        local m=shapes[cast][form]
+        if not m then m=own(mesh(form));shapes[cast][form]=m end
         local t=options.tint or {1,1,1}
         list[#list+1]={mesh=m,site={x,options.y or 0,z,0},
             pose={size,size*(options.tall or 1),options.turn or 0,0},
-            tone={t[1],t[2],t[3],0},sway=options.sway or 0,contact=options.contact,
-            cast=options.cast~=false}
+            tone={t[1],t[2],t[3],not mobile and options.sway or 0},contact=options.contact,cast=cast}
     end
     local ok,err=pcall(function()
         reset()
@@ -103,7 +134,7 @@ local function build(name)
             end
             base:quad(corner(-90,-20),corner(90,-20),corner(90,70),corner(-90,70))
         end
-        add(scene.list,base,0,0,1)
+        add(scene.list,base,0,0,1,{cast=false})
         venue.place(function(form,x,z,size,options) add(scene.list,form,x,z,size,options) end)
         local floor=own(G.newCanvas(floorSize,floorSize,{dpiscale=1,mipmaps="manual"}))
         floor:setFilter("linear","nearest")
@@ -150,6 +181,7 @@ local function build(name)
         reset()
         G.setCanvas()
         floor:generateMipmaps()
+        if instanced then scene.list=batch(scene.list,own) end
         local map=own(G.newCanvas(mapSize,mapSize,{dpiscale=1}))
         map:setFilter("nearest","nearest")
         scene.map=map
@@ -161,18 +193,8 @@ local function build(name)
         shader:send("toLight",venue.light)
         shader:send("mapArea",venue.map or {-15,1,30,30})
         send(shader,"moment",0)
-        shader:send("shadowPass",true)
         G.scale(mapSize,mapSize)
-        for i=2,#scene.list do
-            local q=scene.list[i]
-            if q.cast then
-                shader:send("site",q.site)
-                shader:send("pose",q.pose)
-                shader:send("tone",q.tone)
-                G.draw(q.mesh)
-            end
-        end
-        shader:send("shadowPass",false)
+        models(scene.list,true)
     end)
     if not ok then
         release(scene)
@@ -195,7 +217,7 @@ function A.open(name)
         return false
     end
     if open then release(open) end
-    open,A.still=result,nil
+    open=result
     return true
 end
 
@@ -220,14 +242,22 @@ local function uniforms(scene,scale,ox,oy,time)
     shader:send("lens",{A.focal*scale,oy+A.horizon*scale,ox+A.W/2*scale,A.eye})
 end
 
--- Returns a picture of the open venue, w by h pixels, with the safe area at
--- the given scale and corner. shade darkens it for the time of day.
+-- Limit the multisampled backdrop to a 1080p safe area on dense displays.
+-- The sprites, effects and type are composed at the window's own resolution.
+local daylight={0,0,0}
 function A.draw(w,h,scale,ox,oy,time,shade)
     local scene=open
     if not scene then return end
-    -- Phones draw the scene once and keep it. Desktops let it move.
-    local key=table.concat({w,h,scale,ox,oy,shade and shade[1] or 0,shade and shade[3] or 0},"/")
-    if mobile and A.still==key then return sheet.view end
+    local k=math.min(1,1.5/scale,2560/math.max(w,h))
+    w,h=math.max(1,math.floor(w*k+.5)),math.max(1,math.floor(h*k+.5))
+    scale,ox,oy=scale*k,ox*k,oy*k
+    -- Phones keep the scene still. Desktops can reuse the same picture
+    -- anywhere there is no wind, moving water or sky.
+    local moment=not mobile and scene.animated and time%4096 or 0
+    local same=sheet and sheet.scene==scene and sheet.w==w and sheet.h==h
+        and sheet.scale==scale and sheet.ox==ox and sheet.oy==oy and sheet.moment==moment
+    shade=shade or daylight
+    if same and sheet.r==shade[1] and sheet.g==shade[2] and sheet.b==shade[3] then return sheet.view end
     G.push("all")
     reset()
     if not sheet or sheet.w~=w or sheet.h~=h then
@@ -239,28 +269,33 @@ function A.draw(w,h,scale,ox,oy,time,shade)
         for _,canvas in ipairs({raw,half,view}) do canvas:setFilter("linear","linear") end
         sheet={raw=raw,half=half,view=view,w=w,h=h}
     end
-    G.setCanvas({sheet.raw,depth=true})
-    local back=scene.venue.hazeColor
-    G.clear(back[1],back[2],back[3],1,0,1)
-    G.setDepthMode("less",true)
-    G.setShader(shader)
-    uniforms(scene,scale,ox,oy,mobile and 0 or time%4096)
-    models(scene.list,not mobile)
-    reset()
-    G.setCanvas(sheet.half)
-    G.setShader(gather)
-    gather:send("stride",{8.5*scale/w,8.5*scale/h})
-    G.draw(sheet.raw,0,0,0,.5,.5)
+    if not same then
+        G.setCanvas({sheet.raw,depth=true})
+        local back=scene.venue.hazeColor
+        G.clear(back[1],back[2],back[3],1,0,1)
+        G.setDepthMode("less",true)
+        G.setShader(shader)
+        uniforms(scene,scale,ox,oy,moment)
+        models(scene.list,false)
+        reset()
+        G.setCanvas(sheet.half)
+        G.setShader(gather)
+        gather:send("stride",{8.5*scale/w,8.5*scale/h})
+        G.draw(sheet.raw,0,0,0,.5,.5)
+        sheet.scene,sheet.scale,sheet.ox,sheet.oy,sheet.moment=scene,scale,ox,oy,moment
+    end
+    -- A change of hour only affects this last pass. The clock reuses its
+    -- colour table, so keep the three values that were actually drawn.
     G.setCanvas(sheet.view)
     G.setShader(lens)
     local v=scene.venue
     send(lens,"soft",sheet.half)
     send(lens,"warmth",v.warmth or {1.03,1.0,.96})
-    send(lens,"shade",shade or {0,0,0})
+    send(lens,"shade",shade)
     send(lens,"vignette",v.vignette or .34)
     G.draw(sheet.raw)
     G.pop()
-    A.still=key
+    sheet.r,sheet.g,sheet.b=shade[1],shade[2],shade[3]
     return sheet.view
 end
 

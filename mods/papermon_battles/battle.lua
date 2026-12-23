@@ -158,6 +158,19 @@ end
 
 local function aim(to) G.setCanvas(to) end
 
+-- Changing canvases flushes the host's batches. Count submissions across
+-- that boundary so an empty layer costs no full-screen pass. Always run
+-- the host draw calls, including effects from other mods.
+local stats={}
+local function capture(name)
+    aim(name and layers[name] or target.canvas)
+    local info=G.getStats and G.getStats(stats)
+    local draws=info and info.drawcalls
+    if target.layer then used[target.layer]=not draws or draws==0 or draws~=target.draws end
+    target.layer,target.draws=name,draws
+    if name then G.clear(0,0,0,0) end
+end
+
 local function sample()
     -- Record what the current colour and shader do to a flat picture, and
     -- how far an earthquake has moved it.
@@ -182,12 +195,8 @@ end
 local function begin(original)
     return function(...)
         target.canvas=G.getCanvas()
-        for _,name in ipairs({"rival","foe","trainer","own","back","mid","front","ball"}) do
-            aim(layers[name])
-            G.clear(0,0,0,0)
-        end
         -- The other trainer is drawn before any effect, their Pokémon after.
-        aim(layers.rival)
+        capture("rival")
         G.push()
         G.translate(mx,my)
         target.open=true
@@ -215,7 +224,7 @@ local function drawParticles(original)
         if not target.open then return original(lo,hi) end
         if pushed then G.pop();pushed=false end
         band=lo<=0 and 1 or lo<200 and 2 or 3
-        aim(layers[band==1 and "back" or band==2 and "mid" or "front"])
+        capture(band==1 and "back" or band==2 and "mid" or "front")
         local vm=band==1 and Anim._vm
         local fade=vm and vm._bgFade
         if vm and ((vm._animBgId or -1)>=0 or fade and (fade.y or 0)>0) then
@@ -228,7 +237,7 @@ local function drawParticles(original)
         else
             original(lo,hi)
         end
-        if band==1 then aim(layers.foe) elseif band==2 then aim(layers.trainer) end
+        if band==1 then capture("foe") elseif band==2 then capture("trainer") end
     end
 end
 
@@ -240,7 +249,7 @@ local function sidePic(original)
         local drawing=target.open and not pushed
         if back then
             drawing=drawing and band==2 and G.getCanvas()==layers.trainer
-            if drawing then aim(layers.own) end
+            if drawing then capture("own") end
         else
             drawing=drawing and band==1 and G.getCanvas()==layers.foe
         end
@@ -270,7 +279,7 @@ end
 local function balls(original)
     return function(...)
         local result=original(...)
-        if target.open then aim(layers.ball) end
+        if target.open then capture("ball") end
         return result
     end
 end
@@ -281,7 +290,7 @@ local function finish(original)
         if target.open then
             if pushed then G.pop();pushed=false end
             G.pop()
-            aim(target.canvas)
+            capture(nil)
             target.open=false
         end
         return result
@@ -368,13 +377,13 @@ function Battle.prepare(st)
         end)
     end
     local x,y=G.transformPoint(0,0)
-    target={x=x,y=y,venue=name}
+    target={x=x,y=y,venue=name,frame=Animated.frame()}
     used={}
     pending=st
     local kind,shown=species("player",st.player)
-    target.own=shown and Animated.own.update(shown,kind) and Animated.own or nil
+    target.own=shown and Animated.own.update(shown,kind,target.frame) and Animated.own or nil
     kind,shown=species("enemy",st.enemy)
-    if shown and (tonumber(Anim.present("enemy").monFrame) or 0)==0 and Animated.foe.update(shown,kind) then
+    if shown and (tonumber(Anim.present("enemy").monFrame) or 0)==0 and Animated.foe.update(shown,kind,target.frame) then
         local box=Animated.foe.box
         local lift=1.5*(Pics.elev[tonumber(kind) or 0] or 0)
         local fallen=Anim.displayHpRatio("enemy",st.enemy)<=0
@@ -444,12 +453,12 @@ local function pool(x,y,r)
     G.setShader(layerShader)
 end
 
-local function stand(image,spot,pres,wide,tall,ground,box)
+local function stand(name,spot,pres,wide,tall,ground,box)
     local x=spot.x+(pres.ox or 0)*spot.k
     -- What has sunk into the ground no longer darkens it.
     local left=ground and max(0,1-(pres.oy or 0)/tall) or 1
     pool(x,spot.y-3,wide*(pres.scale or 1)*left)
-    shadow(image,spot,.34,ground)
+    if used[name] then shadow(layers[name],spot,.34,ground) end
     if not box or (pres.scale or 1)<1 then return end
     -- Darken the ground right below everything that rests on it.
     G.setShader()
@@ -478,13 +487,10 @@ end
 -- Effects travel between the two sides, which stand at different scales.
 -- This mesh bends the native picture from one to the other on the way.
 local warps={}
-local function between(name,own,foe)
-    local key=table.concat({own.x,own.y,own.v,own.k,foe.x,foe.y,foe.v,foe.k},"/")
+local function between(name)
     -- Balls keep a mesh of their own, because they ignore the Pokémon's size.
     local slot=name=="ball" and 2 or 1
-    local old=warps[slot]
-    if old and old.key==key then return old.mesh end
-    if old then old.mesh:release() end
+    if warps[slot] then return warps[slot] end
     local vertices,map={},{}
     local columns,rows=60,40
     local ax,ay,bx,by=72,84,104,-40
@@ -497,9 +503,9 @@ local function between(name,own,foe)
         local t=((u-ax)*bx+(v-ay)*by)/(bx*bx+by*by)
         t=max(0,min(1,(t-from)/span))
         if slot==1 then t=t*t*(3-2*t) end
-        local x=(own.x+(u-own.u)*own.k)*(1-t)+(foe.x+(u-foe.u)*foe.k)*t
-        local y=(own.y+(v-own.v)*own.k)*(1-t)+(foe.y+(v-foe.v)*foe.k)*t
-        vertices[#vertices+1]={x,y,u,v}
+        -- Only the endpoints change as a sprite shrinks or grows. Let the
+        -- vertex shader place this point at its fixed fraction of the way.
+        vertices[#vertices+1]={t,0,u,v}
         if i<columns and j<rows then
             local a=j*(columns+1)+i+1
             local b=a+columns+1
@@ -508,7 +514,7 @@ local function between(name,own,foe)
     end end
     local mesh=G.newMesh(vertices,"triangles","static")
     mesh:setVertexMap(map)
-    warps[slot]={key=key,mesh=mesh}
+    warps[slot]=mesh
     return mesh
 end
 -- Where effects meet a sprite: the game aims at a row of its own picture, and
@@ -527,10 +533,13 @@ local function effects(n,name,own,foe)
         unit:setTexture(wash[n])
         G.draw(unit,view.x,view.y,0,view.w,view.h)
     end
+    if not used[name] then return end
     layer({flood=112})
     layerShader:send("zoom",foe.k*view.scale)
     layerShader:send("span",{0,0,0,0})
-    local mesh=between(name,own,foe)
+    layerShader:send("ownEnd",{own.x-own.u*own.k,own.y-own.v*own.k,own.k})
+    layerShader:send("foeEnd",{foe.x-foe.u*foe.k,foe.y-foe.v*foe.k,foe.k})
+    local mesh=between(name)
     mesh:setTexture(layers[name])
     G.draw(mesh)
 end
@@ -573,12 +582,13 @@ function Battle.compose(ctx)
     local bars=target.bars
     release()
     if ctx.worldActive or Ui._st~=st or not shake then return end
-    local time=love.timer.getTime()
+    local time=target.frame/Animated.fps
     local rx,ry,rw,rh=region(ctx)
     local fit=min(rw/1280,rh/720)
     local dx,dy=ctx.dpiX or 1,ctx.dpiY or 1
     local left,top=(rw-1280*fit)/2,(rh-720*fit)/2
-    local picture=Arena.draw(floor(rw*dx+.5),floor(rh*dy+.5),fit*dx,left*dx,top*dy,time,not Arena.indoors() and daylight() or nil)
+    local pw,ph=floor(rw*dx+.5),floor(rh*dy+.5)
+    local picture=Arena.draw(pw,ph,fit*dx,left*dx,top*dy,time,not Arena.indoors() and daylight() or nil)
     if not picture then return end
     view.x,view.y,view.w,view.h,view.scale=-left/fit,-top/fit,rw/fit,rh/fit,fit*dx
     -- Some places raise everyone onto stones or a platform.
@@ -595,7 +605,7 @@ function Battle.compose(ctx)
     G.setShader(sceneShader)
     sceneShader:send("swatch",swatch)
     sceneShader:send("shake",{-shake[1]*3.6*fit/rw,-shake[2]*3.6*fit/rh})
-    G.draw(picture,rx,ry,0,1/dx,1/dy)
+    G.draw(picture,rx,ry,0,pw/picture:getWidth()/dx,ph/picture:getHeight()/dy)
     G.translate(rx+left,ry+top)
     G.scale(fit)
     local bottom=view.y+view.h
@@ -654,8 +664,8 @@ function Battle.compose(ctx)
     end
     local rival=stage.trainer and stage.trainer.enemy
     if rival and rival.visible then
-        if not flat then stand(layers.rival,rivalSpot,rival,74,56) end
-        place(layers.rival,rivalSpot)
+        if not flat then stand("rival",rivalSpot,rival,74,56) end
+        if used.rival then place(layers.rival,rivalSpot) end
     end
     -- The game parks a new doll beside its picture, which is inside this one.
     local function parked(spot,doll,pres) return spot==doll and spot.u+(pres.ox or 0)-32>=240 end
@@ -663,17 +673,17 @@ function Battle.compose(ctx)
     if foe.visible and not flat and not gone then
         local wide=far==foeSpot and front and max(30,min(140,front.w*far.k*.42)) or 74
         local tall=(front and front.h or 56)/(target.pose and target.pose.sinks or 1)
-        stand(layers.foe,far,foe,wide,tall,down,far==foeSpot and not floats and front)
+        stand("foe",far,foe,wide,tall,down,far==foeSpot and not floats and front)
     end
-    if not gone then place(layers.foe,far,{ground=down}) end
+    if not gone and used.foe then place(layers.foe,far,{ground=down}) end
     effects(2,"mid",ownAim,farAim)
-    if own~=dollSpot then
+    if own~=dollSpot and used.trainer then
         local thrower=stage.trainer and stage.trainer.player
         throwSpot.x=165+Battle.lean(thrower and thrower.ox or 0,78-view.x/throwSpot.k)*throwSpot.k
         place(layers.trainer,throwSpot)
     end
     local fallen=own~=cropSpot and mine.visible and Anim.displayHpRatio("player",st.player)<=0 and own.v+2 or nil
-    local body=own==dollSpot and layers.trainer or layers.own
+    local body=own==dollSpot and "trainer" or "own"
     gone=parked(own,dollSpot,mine)
     if own~=cropSpot and mine.visible and not flat and not gone then
         stand(body,own,mine,own==ownSpot and back and max(44,min(170,back.w*own.k*.3)) or 96,back and back.h or 56,fallen)
@@ -681,7 +691,7 @@ function Battle.compose(ctx)
     -- The text box hides what a stretched sprite would push into the ground.
     -- A wing or a tail may still reach below the feet.
     local lowest=own~=cropSpot and shrunk(mine)==0 and own.v+3+(own==ownSpot and back and back.foot or 0) or nil
-    if not gone then place(body,own,{ground=fallen or lowest}) end
+    if not gone and used[body] then place(layers[body],own,{ground=fallen or lowest}) end
     effects(3,"front",ownAim,farAim)
     effects(4,"ball",dollSpot,rivalSpot)
 

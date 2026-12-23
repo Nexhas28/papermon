@@ -29,6 +29,8 @@ Shape.__index=Shape
 local function new() return setmetatable({vertices={},indices={}},Shape) end
 -- The fourteen numbers of a vertex follow W.format.
 function Shape:vertex(x,y,z,kind,r,g,b,sway,u,v)
+    -- Sky and water move even on a model with no wind, such as a basin.
+    if kind==5 or kind==7 then self.animated=true end
     local n=#self.vertices+1
     self.vertices[n]={x,y,z,0,0,0,kind,r,g,b,sway or 0,u or 0,v or 0}
     return n
@@ -553,6 +555,8 @@ end
 -- A pool of lava, flat on the ground, with a dark crust around it.
 function W.magma(seed)
     local s=new()
+    -- The rim blends from material 8 down to 0, crossing moving water (7).
+    s.animated=true
     local middle=s:vertex(0,.022,0,8,1,.80,.36)
     local rings={}
     for k,q in ipairs({{.55,.022,8,1,.56,.18},{.80,.020,8,.90,.30,.10},{1,.012,matte,.16,.11,.11}}) do

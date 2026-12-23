@@ -385,6 +385,8 @@ with TemporaryDirectory() as folder:
             check(run, path, "#define RESOLVE_EDGES\n")
         if path.name == "arenalens.glsl":
             check(run, path, "#define GATHER\n")
+        if path.name == "arena.glsl":
+            check(run, path, "#define INSTANCED\n")
         if path.name == "tween.glsl":
             for variant in ("SPREAD", "TRUST", "MEND", "MOVE"):
                 check(run, path, f"#define {variant}\n")
