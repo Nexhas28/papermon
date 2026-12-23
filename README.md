@@ -37,7 +37,7 @@ Papermon needs an up-to-date Gen1Recomp build and your own game import. No ROM o
 | [mods/papermon](mods/papermon/) | The installable mod |
 | [tools](tools/) | Packaging script and test loader |
 | [tests](tests/) | Regression tests that run without game data |
-| [docs](docs/) | Player guide and [geometry library reference](docs/Geometry.md) |
+| [docs](docs/) | Player guide, [geometry library reference](docs/Geometry.md) and [time of day for other mods](docs/Time%20of%20Day.md) |
 
 `make check` runs the linter and tests. It needs LuaJIT, Luacheck and Python 3.
 

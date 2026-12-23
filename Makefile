@@ -5,7 +5,7 @@ MOD := mods/papermon
 VERSION = $(shell python3 -c 'import json; print(json.load(open("$(MOD)/manifest.json"))["version"])')
 
 LUA_TESTS := battle camera catalogue cliffedges clinic_models entrances folds furniture_models \
-             johto machine_models outdoor_models pipeline scenery shapes walls
+             johto machine_models outdoor_models pipeline scenery shapes timeofday walls
 PY_TESTS := shaders workspace_test
 
 .PHONY: check lint validate pack
