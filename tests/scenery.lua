@@ -238,6 +238,7 @@ do
         ["src.core.FixedStep"]=clock,["src.core.game3.player"]=player}
     local env=setmetatable({love={graphics=g},require=function(name) return host[name] or {} end},{__index=_G})
     local modules={sunmap=dofile("mods/papermon/sunmap.lua"),mesh={drawBounds=noop},instances={draw=noop}}
+    modules.timeofday=dofile("mods/papermon/timeofday.lua")
     local function import(name) return modules[name] or {} end
     modules.camera=assert(loadfile("mods/papermon/camera.lua"))({},import)
     local render=setfenv(assert(loadfile("mods/papermon/renderer.lua")),env)({read=function() return "" end},import).render
@@ -288,6 +289,22 @@ do
     step(6,false,nil)
     step(7,false,nil)
     assert(copies==6 and actors==5,"stale dynamic caster or duplicate empty shadow")
+
+    -- A reused shader must lose the outdoor tint on entering a room or cave.
+    modules.timeofday.api.register("clock",function() return 22 end)
+    modules.timeofday.update(0)
+    local material=value(render,"applyMaterial")
+    local shader={send=function(self,key,v) self[key]=v end}
+    grid.x0,grid.z0,grid.x1,grid.z1=0,0,9,9
+    for _,cave in ipairs({false,true}) do
+        grid.outdoor,grid.cave=true,false
+        material(shader,ctx,{},0)
+        assert(shader.dusk>0 and shader.timeShade[1]>0,"missing outdoor night lighting")
+        grid.outdoor,grid.cave=false,cave
+        material(shader,ctx,{},0)
+        assert(shader.dusk==0,"outdoor dusk reached an indoor pool")
+        for i=1,3 do assert(shader.timeShade[i]==0,"outdoor shade reached an interior") end
+    end
 end
 
 -- Scenery shadows can trail the camera by a fraction of a tile. Never

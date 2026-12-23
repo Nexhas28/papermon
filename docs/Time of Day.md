@@ -1,6 +1,18 @@
 # Time of day for other mods
 
-Papermon keeps no clock. A mod that has one can tell Papermon the hour, so the 3D field can follow the same time of day as the rest of the game. With no mod answering, Papermon has no hour.
+Papermon keeps no clock. A mod that has one tells Papermon the hour, and the 3D field follows it outdoors: dawn, day, a golden afternoon, sunset with the windows lit, a violet twilight and night. With no mod answering, the field stays in daylight.
+
+The looks follow SuperVoxel69's hours and blend straight into each other:
+
+| Hour | Look |
+| --- | --- |
+| 6:00 | Dawn |
+| 7:30 to 15:00 | Day |
+| 16:30 | Golden |
+| 18:00 | Dusk |
+| 18:45 | Violet |
+| 19:30 to 4:30 | Night |
+| 5:15 | Violet |
 
 ## Register a clock
 
@@ -18,8 +30,10 @@ mod.events:on("mods.loaded", function()
 end)
 ```
 
-- Papermon asks about twice a second, never while drawing.
+- Papermon asks about twice a second, never while drawing, and eases a sudden jump over about a second.
 - Return `nil` while your clock should not count, for example when your own option is off.
 - During a poll, removing a clock takes effect immediately. New or replacement clocks start on the next poll.
 - A clock that raises an error is logged once and dropped.
-- `api.unregister(id)` removes yours, and `api.hours()` gives the last hour a clock gave, or `nil`.
+- `api.unregister(id)` removes yours, and `api.hours()` gives the hour Papermon is drawing, or `nil`.
+
+Indoors and caves keep their own lighting.

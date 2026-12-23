@@ -13,6 +13,7 @@ local Doors=require("src.core.game3.doors")
 local Weather=require("src.core.game3.field_weather")
 local Effects=require("src.core.game3.field_effects")
 local FieldFX=module("fieldfx")
+local TimeOfDay=module("timeofday")
 local sceneShader=assert(mod:read("light.glsl"))
 local renderer,_,_,device=G.getRendererInfo()
 local compact=Camera.compact(renderer,device)
@@ -368,6 +369,12 @@ local function pacing(ctx,now)
     motion.x,motion.y=Camera.substep(Player,phase)
     return budget,motion
 end
+-- Pools and glass use dusk directly. Reset both passes when leaving the outdoors.
+local noShade={0,0,0}
+local function sendTimeOfDay(shader)
+    shader:send("dusk",grid.outdoor and TimeOfDay.dusk() or 0)
+    shader:send("timeShade",grid.outdoor and TimeOfDay.shade() or noShade)
+end
 local function applyMaterial(shader,ctx,cam,flash,radius)
     if not compact then
         shader:send("eyeLevel",cam.lift)
@@ -376,10 +383,13 @@ local function applyMaterial(shader,ctx,cam,flash,radius)
         shader:send("fieldCentres",U.centres)
         shader:send("fieldPose",U.pose)
         local last=grid.projected[shader]
+        local stamp=grid.outdoor and TimeOfDay.stamp() or 0
         if last.level==ctx.level and last.scale==cam[3]
-            and last.flash==flash and last.radius==radius and last.vw==ctx.vw and last.vh==ctx.vh then return end
+            and last.flash==flash and last.radius==radius and last.vw==ctx.vw and last.vh==ctx.vh
+            and last.time==stamp then return end
         last.level,last.scale=ctx.level,cam[3]
         last.flash,last.radius,last.vw,last.vh=flash,radius,ctx.vw,ctx.vh
+        last.time=stamp
     end
     shader:send("camera",cam)
     shader:send("originY",cam.originY)
@@ -399,7 +409,7 @@ local function applyMaterial(shader,ctx,cam,flash,radius)
     U.gridBounds[1],U.gridBounds[2]=grid.x0,grid.z0
     U.gridBounds[3],U.gridBounds[4]=grid.x1-grid.x0+1,grid.z1-grid.z0+1
     shader:send("gridBounds",U.gridBounds)
-    shader:send("dusk",0)
+    sendTimeOfDay(shader)
     shader:send("streetDepth",grid.overlook and grid.overlook.depth or 0)
     shader:send("indoors",grid.outdoor and 0 or 1)
     shader:send("cave",grid.cave and 1 or 0)
@@ -695,7 +705,7 @@ local function render(ctx)
     lens:send("strength",1)
     lens:send("lensScale",lensScale)
     lens:send("outdoors",grid.outdoor and 1 or 0)
-    lens:send("dusk",0)
+    sendTimeOfDay(lens)
     U.pixel[1],U.pixel[2]=1/w,1/h
     lens:send("pixel",U.pixel)
     U.gameSize[1],U.gameSize[2]=ctx.vw,ctx.vh

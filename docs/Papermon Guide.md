@@ -33,6 +33,8 @@ Papermon builds the field as you move. It reads tile artwork, neighboring tiles,
 
 Buildings share wall edges. Rails connect around turns. Furniture exposes the floor underneath, and the healing animation follows the machine. The camera can see through a small area of an obstruction when it covers the trainer. The field stays continuous as a connected route changes its coordinate system.
 
+Papermon keeps no clock of its own. When another mod keeps one, such as WoobleDex, the field outdoors follows its time of day: dawn, a golden afternoon, sunset with the windows lit, a violet twilight and night, blending slowly from one to the next. Without such a mod it stays in daylight.
+
 Gen1Recomp still runs the story, movement rules, menus, dialogue, battles and saving. The mod leaves battle scenes in the host’s original presentation. Other ROM revisions, custom tilesets, different graphics drivers and combinations with other renderers have not been verified.
 
 ## Crystal preview

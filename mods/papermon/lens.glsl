@@ -4,6 +4,7 @@ extern float flashRadius;
 extern float strength;
 extern float lensScale;
 extern float dusk;
+extern vec3 timeShade;
 extern float outdoors;
 extern Image haze;
 extern Image atmosphere;
@@ -194,7 +195,7 @@ vec4 effect(vec4 color, Image tex, vec2 uv, vec2 here) {
     c+=vec3(.009,.020,.034)*max(0.,1.-c.g*1.9);
     float air=light.x;
     vec3 glowColour=mix(vec3(1.,.945,.703),vec3(1.,.654,.348),dusk);
-    c+=glowColour*air*(.37+.27*dusk)*(1.-c*.77);
+    c+=glowColour*air*(.37+.27*dusk)*(1.-c*.77)*(1.-outdoors*dot(timeShade,vec3(.3,.59,.11)));
     float peak=max(c.r,max(c.g,c.b));
     if (peak>.887) {
         c*=(.887+.111*(1.-exp(-(peak-.887)*8.92)))/peak;

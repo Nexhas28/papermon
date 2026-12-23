@@ -1,11 +1,31 @@
 -- Run from the repository root with luajit tests/timeofday.lua.
 local TimeOfDay=assert(loadfile("mods/papermon/timeofday.lua"))({})
 local api=TimeOfDay.api
+local function near(a,b) return math.abs(a-b)<1e-9 end
+local function same(g,look)
+    return near(g.dusk,look.dusk)
+        and near(g.light[1],look.light[1]) and near(g.light[2],look.light[2]) and near(g.light[3],look.light[3])
+end
+local L=TimeOfDay.LOOKS
 
--- Nobody answering: no hour.
+-- The dial: each look at its own hour, a straight blend between.
+do
+    local out={dusk=0,light={0,0,0}}
+    local marks={{6,"dawn"},{7.5,"day"},{12,"day"},{15,"day"},{16.5,"golden"},{18,"dusk"},{18.75,"violet"},
+        {19.5,"night"},{23,"night"},{0,"night"},{4.5,"night"},{5.25,"violet"}}
+    for _,m in ipairs(marks) do assert(same(TimeOfDay.lookAt(m[1],out),L[m[2]]),"look at "..m[1]) end
+    TimeOfDay.lookAt(17.25,out)
+    assert(near(out.dusk,(L.golden.dusk+L.dusk.dusk)/2),"17:15 is half golden, half dusk")
+    TimeOfDay.lookAt(27,out)
+    assert(same(out,L.night),"27 wraps to 3:00")
+end
+
+-- Nobody answering: daylight, and no hour.
 local t=100
 TimeOfDay.update(t)
-assert(api.hours()==nil and TimeOfDay.hours()==nil,"no clock, no hour")
+assert(api.hours()==nil and same(TimeOfDay.current(),L.day) and TimeOfDay.dusk()==0,"no clock is daylight")
+local shade=TimeOfDay.shade()
+assert(shade[1]==0 and shade[2]==0 and shade[3]==0 and TimeOfDay.stamp()==0,"daylight shades nothing")
 
 -- Providers: the highest priority with an answer, ties by id, nil passes on.
 do
@@ -80,7 +100,7 @@ do
     assert(fails==1 and api.hours()==22,"the failing clock is dropped once")
 end
 
--- The hour is asked twice a second, and a new clock at once.
+-- The hour is asked twice a second, and a jump settles over about a second.
 do
     local hour=22
     api.register("good",function() return hour end)
@@ -91,11 +111,35 @@ do
     t=t+TimeOfDay.ASK/4
     TimeOfDay.update(t)
     assert(api.hours()==22,"not asked again before ASK")
-    t=t+TimeOfDay.ASK
-    TimeOfDay.update(t)
+    for _=1,60 do
+        t=t+1/60
+        TimeOfDay.update(t)
+        if api.hours()==12 then break end
+    end
     assert(api.hours()==12,"asked again after ASK")
-    api.unregister("good")
+    t=t+1/60
     TimeOfDay.update(t)
-    assert(api.hours()==nil,"unregistering asks again at once")
+    local d=TimeOfDay.dusk()
+    assert(d>0 and d<L.night.dusk,"night eases toward day")
+    for _=1,120 do t=t+1/60 TimeOfDay.update(t) end
+    assert(same(TimeOfDay.current(),L.day),"and settles")
+    api.unregister("good")
+end
+
+-- The shaders get what is gone of the light, and a stamp when it changes.
+do
+    api.register("night",function() return 23 end)
+    local before=TimeOfDay.stamp()
+    t=t+1
+    TimeOfDay.update(t)
+    for _=1,120 do t=t+1/60 TimeOfDay.update(t) end
+    assert(same(TimeOfDay.current(),L.night),"night")
+    local shade=TimeOfDay.shade()
+    for i=1,3 do assert(near(shade[i],1-L.night.light[i]),"timeShade is 1-light") end
+    assert(TimeOfDay.stamp()>before,"the stamp moved")
+    local settled=TimeOfDay.stamp()
+    for _=1,10 do t=t+1/60 TimeOfDay.update(t) end
+    assert(TimeOfDay.stamp()==settled,"a settled look keeps its stamp")
+    api.unregister("night")
 end
 print("timeofday: ok")
