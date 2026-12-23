@@ -51,15 +51,15 @@ class WorkspaceTests(unittest.TestCase):
         (mod / "manifest.json").write_text(manifest)
         for name in release.LEGAL:
             (mod / name).write_text(name)
-        with ZipFile(self.root / "dist/Papermon-Battle-Scenes-2.0.0.zip", "w") as archive:
+        with ZipFile(self.root / "dist/Battle-Scenes-for-Papermon-2.0.0.zip", "w") as archive:
             archive.writestr(".modkit/pack.json", manifest)
             for path in mod.iterdir():
                 archive.writestr(path.name, path.read_text())
         guide = self.root / "docs/Battle Scenes.md"
-        guide.write_text("Papermon-Battle-Scenes-1.0.0.zip")
+        guide.write_text("Battle-Scenes-for-Papermon-1.0.0.zip")
         with self.assertRaisesRegex(ValueError, "Update the installation steps"):
             release.verify(self.root, "papermon_battles")
-        guide.write_text("Papermon-Battle-Scenes-2.0.0.zip")
+        guide.write_text("Battle-Scenes-for-Papermon-2.0.0.zip")
         with patch("builtins.print"):
             release.verify(self.root, "papermon_battles")
 

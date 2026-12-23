@@ -2,24 +2,24 @@
 
 ## 1.12.0
 
-- You can now explore LeafGreen in 3D using your own LeafGreen import.
+- You can now explore LeafGreen in 3D. (@Nexhas28)
+- Battle Scenes now supports single battles in LeafGreen. (@Nexhas28)
+- Battles run more smoothly on phones and computers. (@Nexhas28)
 
-## Battle Scenes 1.1.0
+## 1.11.1
 
-- Single battles in LeafGreen now use 3D scenes that match your surroundings. Requires Papermon 1.12.0 or newer for LeafGreen.
+- You can now explore LeafGreen in 3D. (@Nexhas28)
+- Battle Scenes now supports single battles in LeafGreen. (@Nexhas28)
+- Battles run more smoothly on phones and computers. (@Nexhas28)
 
 ## 1.11.0
 
-- Cliffs, woods and lake banks now carry on naturally past the edge of a map. You notice it most at Mt. Ember Summit and on Route 3. (@Nexhas28)
-- Android devices now slow down less in places with many trees, such as Pallet Town. (@Nexhas28)
-- Fixed a rare problem that could make a Pokémon Center counter disappear. (@Nexhas28)
-- Battles can now take place in 3D scenes with the new [Battle Scenes add-on](https://github.com/Nexhas28/papermon/releases/tag/battles-1.0.0). It is a separate download. (@Nexhas28)
-
-## Battle Scenes 1.0.0
-
-- New add-on for Papermon: battles now take place in 3D scenes that match where you are, such as forests, routes, caves, the sea, gyms and the Elite Four. (@Nexhas28)
-- If you import Pokémon Black or White in Gen1Recomp, both Pokémon are animated in battle. On computers they move smoothly. (@Nexhas28)
-- Pokémon now have the right size next to each other, based on their Pokédex height. (@Nexhas28)
+- Cliffs, woods and lake banks now continue past map edges. (@Nexhas28)
+- Areas with lots of trees run more smoothly on Android. (@Nexhas28)
+- Pokémon Center counters no longer disappear. (@Nexhas28)
+- The Battle Scenes add-on brings single battles into 3D settings that match your surroundings. (@Nexhas28)
+- Both Pokémon move in battle when you import Pokémon Black or White. (@Nexhas28)
+- Pokémon now appear at sizes based on their Pokédex heights. (@Nexhas28)
 
 ## 1.10.7
 

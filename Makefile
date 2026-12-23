@@ -1,5 +1,6 @@
 # Path to a Gen1Recomp source checkout, used to validate and package the mods.
 GEN1RECOMP ?= .local/gen1recomp
+BASE ?= imported
 MODKIT := python3 -B "$(GEN1RECOMP)/tools/modkit.py"
 # Papermon, and the add-on that shows battles in 3D scenes.
 MOD := mods/papermon
@@ -22,11 +23,11 @@ lint:
 	python3 -B -c 'from pathlib import Path; [compile(p.read_bytes(), str(p), "exec") for d in ("tools", "tests") for p in Path(d).glob("*.py")]'
 
 validate: lint
-	$(MODKIT) validate $(MOD) --base imported
-	$(MODKIT) validate $(ADDON) --base imported
+	$(MODKIT) validate $(MOD) --base $(BASE)
+	$(MODKIT) validate $(ADDON) --base $(BASE)
 
 pack: validate
 	mkdir -p dist
-	$(MODKIT) pack $(MOD) -o dist/Papermon-$(call version,$(MOD)).zip
-	$(MODKIT) pack $(ADDON) -o dist/Papermon-Battle-Scenes-$(call version,$(ADDON)).zip
+	$(MODKIT) pack $(MOD) --base $(BASE) -o dist/Papermon-$(call version,$(MOD)).zip
+	$(MODKIT) pack $(ADDON) --base $(BASE) -o dist/Battle-Scenes-for-Papermon-$(call version,$(ADDON)).zip
 	python3 -B tools/release.py papermon papermon_battles
