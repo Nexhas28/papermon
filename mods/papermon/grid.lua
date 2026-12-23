@@ -16,9 +16,20 @@ local Interactions=require("src.core.game3.scripting.interaction_scripts")
 -- those labels once, so one identity holds across host versions.
 local named={general=true,building=true,pallet_outdoor=true,viridian_outdoor=true,pewter_outdoor=true,
     sevii_outdoor=true,harbor=true,network=true,player_house=true,oak_lab=true,pewter_gym=true,house=true}
+local fireRedBase,leafGreenBase=0x082d4a94,0x082d4a74
 local headers
 local function header(name)
     if named[name] then return name end
+    -- Older imports use raw pointers. The two tables start 32 bytes
+    -- apart with 24-byte entries, so their header addresses never overlap.
+    local address=tonumber(name:match("^rom_(%x%x%x%x%x%x%x%x)$") or "",16)
+    if address then
+        local offset=address-leafGreenBase
+        if offset>=0 and offset<=0x648 and offset%0x18==0 then
+            return string.format("rom_%08x",fireRedBase+offset)
+        end
+        return name
+    end
     if headers==nil then
         headers=false
         local ok,symbols=pcall(require,"src.import.gba.frlg_tileset_symbols")
@@ -26,7 +37,7 @@ local function header(name)
             headers={}
             for offset,symbol in pairs(symbols) do
                 local label=symbol:gsub("(%l)(%u)","%1_%2"):lower()
-                headers[label]=string.format("rom_%08x",0x082d4a94+offset)
+                headers[label]=string.format("rom_%08x",fireRedBase+offset)
             end
         end
     end

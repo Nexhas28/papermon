@@ -24,6 +24,7 @@ body:
       label: Which game?
       options:
         - FireRed
+        - LeafGreen
         - Crystal
     validations:
       required: true
@@ -32,7 +33,7 @@ body:
     id: view
     attributes:
       label: Which Papermon views show the problem?
-      description: Press F7, or use the PAPERMON row in FireRed's Options, to change the view. Pick every view that shows it.
+      description: Press F7, or use the PAPERMON row in the Options menu in FireRed or LeafGreen, to change the view. Pick every view that shows it.
       multiple: true
       options:
         - 3D

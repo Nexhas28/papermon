@@ -1,11 +1,12 @@
 -- Headless integration test: luajit tests/tilt.lua /path/to/gen1recomp
 package.path=assert(arg[1],"expected Gen1Recomp root").."/?.lua;"..package.path
+local game=arg[2] or "firered"
 local Runtime=require("src.mods.Runtime")
 local Pipelines=require("src.render.Pipelines")
 local Tilt=require("src.render.Tilt")
 local Rows=require("src.ui.game3.option_rows")
 local data={render_pipelines={}}
-require("src.mods.Schemas").bindGen3(data,"firered")
+require("src.mods.Schemas").bindGen3(data,game)
 Runtime.hooks=require("src.mods.Hooks").new()
 local registry={}
 function registry:register(id,def) data.render_pipelines[id]=def end
@@ -41,4 +42,4 @@ assert(options.tilt==0 and Tilt.level==0)
 Pipelines.applyOptions(options)
 assert(view.value(ctx)=="3D")
 assert(view.step(ctx,-1) and view.value(ctx)=="OFF")
-print("FireRed Tilt recovery passed")
+print((game=="leafgreen" and "LeafGreen" or "FireRed").." Tilt recovery passed")
