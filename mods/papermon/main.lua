@@ -14,6 +14,14 @@ end
 
 local gen2=mod.generation==2
 local field
+-- Other mods tell the field the hour (timeofday.lua, loaded on first use). It
+-- is kept across field invalidation: a mod registers its clock once.
+if not gen2 and type(mod.exports)=="table" then
+    mod.exports.timeOfDay={api=1,
+        register=function(...) return module("timeofday").api.register(...) end,
+        unregister=function(...) if imports.timeofday then imports.timeofday.api.unregister(...) end end,
+        hours=function() return imports.timeofday and imports.timeofday.api.hours() or nil end}
+end
 -- Invalidation can be followed by a full rebuild before the next Lua
 -- collection. Retire only objects owned by the discarded modules.
 local function release(...)
@@ -59,6 +67,8 @@ local function scene(ctx)
         destination=nil
         module("grid").prefetch(id,ctx.game.data.maps[id])
     end
+    local timeOfDay=imports.timeofday
+    if timeOfDay then timeOfDay.update() end
     local canvas=field.render(ctx)
     if canvas then return fx.finish(ctx,canvas) end
 end
@@ -70,7 +80,7 @@ local lastLevel, toastText, toastUntil
 local function invalidate()
     destination=nil
     local discarded=imports
-    field,imports,failed=nil,{},{}
+    field,imports,failed=nil,{timeofday=imports.timeofday},{}
     dispose(discarded)
 end
 
