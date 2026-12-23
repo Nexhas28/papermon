@@ -27,6 +27,12 @@ The 3D camera tilts 41.32° from overhead and uses a 16.18° vertical field of v
 
 Use the host’s normal controls. Defaults include arrows or WASD to walk, Z to confirm, X to cancel and Escape for Start. Switch to **Off** to compare in place.
 
+### Restore Papermon after changing Tilt in FireRed
+
+Turning on **Options → Extras → Tilt** saves Papermon as **Off**. Turning Tilt back off or reinstalling the mod leaves that setting in place.
+
+Return to the main **Options** list, scroll down to **PAPERMON** and press Right once from **Off** to select **3D**. This turns Tilt off automatically. With a keyboard, you can also close the menu and press **F7** while you can walk.
+
 ## What changes
 
 Papermon builds the field as you move. It reads tile artwork, neighboring tiles, collision and behavior data to separate the ground from structures and objects. It uses FireRed’s original pixels for surface textures and upright animated characters. Hidden faces, trim, thickness and lighting are inferred. Some uncommon details remain painted on surfaces.

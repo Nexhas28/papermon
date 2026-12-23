@@ -114,6 +114,27 @@ mod.content.render_pipelines:register("papermon:hd", {
 })
 
 if not gen2 then
+    -- FireRed only adds menu rows for pipelines with a present pass.
+    -- Tilt can switch our world pass off even on devices without F7.
+    mod.hooks:wrap("ui.options.rows",function(nextRows)
+        local rows=nextRows()
+        local id="pipeline:papermon:hd"
+        for _,row in ipairs(rows) do
+            if row.id==id then return rows end
+        end
+        rows[#rows+1]={
+            id=id, label="PAPERMON",
+            value=function() return Pipelines.levelLabel("papermon:hd") end,
+            step=function(game,dir)
+                Pipelines.cycle("papermon:hd",dir)
+                Pipelines.syncOptions(game.options)
+                require("src.render.Tilt").setLevel(game.options.tilt or 0)
+                return true
+            end,
+        }
+        return rows
+    end)
+
     -- frameZones runs after the UI pass and before the host blits both layers.
     mod.hooks:wrap("render.zones",function(nextZones)
         if imports.fieldfx then imports.fieldfx.finishUI() end

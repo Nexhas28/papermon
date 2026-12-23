@@ -12,6 +12,7 @@ PY_TESTS := shaders workspace_test
 check: lint
 	set -e; for suite in $(LUA_TESTS); do luajit tests/$$suite.lua; done
 	set -e; for suite in $(PY_TESTS); do python3 -B tests/$$suite.py; done
+	if test -f "$(GEN1RECOMP)/src/ui/game3/option_rows.lua"; then luajit tests/tilt.lua "$(GEN1RECOMP)"; fi
 
 lint:
 	python3 -B tests/workspace.py
