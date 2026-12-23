@@ -4,7 +4,7 @@ MODKIT := python3 -B "$(GEN1RECOMP)/tools/modkit.py"
 MOD := mods/papermon
 VERSION = $(shell python3 -c 'import json; print(json.load(open("$(MOD)/manifest.json"))["version"])')
 
-LUA_TESTS := battle camera catalogue cliffedges clinic_models entrances folds furniture_models \
+LUA_TESTS := battle battleview camera catalogue cliffedges clinic_models entrances folds furniture_models \
              johto machine_models outdoor_models outskirts pipeline scenery shapes timeofday walls
 PY_TESTS := shaders workspace_test
 

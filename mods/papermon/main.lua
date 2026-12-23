@@ -77,8 +77,39 @@ local levels = gen2 and {"OFF","3D","HGSS"} or {"OFF","3D","Original","HGSS"}
 local Pipelines = require("src.render.Pipelines")
 local lastLevel, toastText, toastUntil
 
+-- Other mods draw a battle in this field (docs/Battle Views.md). A view
+-- keeps the field's last size and lens. The caller picks the spot.
+local view={cam={x=0,y=0},battle={}}
+local function battleScene()
+    field=field or module("renderer")
+    if imports.timeofday then imports.timeofday.update() end
+    return field.render(view)
+end
+local function battleView(x,y,tall)
+    if not view.game or not ownsField or type(x)~="number" or type(y)~="number" then return end
+    if not hasDepth() or not Pipelines.worldPipeline or Pipelines.worldPipeline()~="papermon:hd" then return end
+    local spot=view.battle
+    spot.x,spot.z=x+.5,y+.78
+    spot.tall=type(tall)=="number" and tall>0 and tall or nil
+    love.graphics.push("all")
+    local ok,result=pcall(battleScene)
+    love.graphics.pop()
+    if ok then return result end
+    if not failed[result] then
+        failed[result]=true
+        print("[papermon] Battle view failed: "..tostring(result))
+    end
+end
+if not gen2 and type(mod.exports)=="table" then
+    mod.exports.battle={api=1,draw=battleView,
+        project=function(x,y,lift)
+            if field and field.project then return field.project(x,y,lift) end
+        end}
+end
+
 local function invalidate()
     destination=nil
+    view.game=nil
     local discarded=imports
     field,imports,failed=nil,{timeofday=imports.timeofday},{}
     dispose(discarded)
@@ -100,6 +131,8 @@ mod.content.render_pipelines:register("papermon:hd", {
     drawWorld = function(ctx)
         if gen2 then return module("johto").render(ctx) end
         if ctx.generation ~= 3 then return end
+        view.game,view.level,view.width,view.height=ctx.game,ctx.level,ctx.width,ctx.height
+        view.vw,view.vh=ctx.vw,ctx.vh
         local fx=module("fieldfx")
         if ownsField and not hasDepth() then return fx.orient(fx.native(ctx)) end
         local ok,result=pcall(scene,ctx)
