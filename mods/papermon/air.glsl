@@ -3,6 +3,7 @@ extern float eyeLevel;
 // Integrate sunlight through the small volume above each visible
 // surface. The shafts move with the canopy and end at real occluders.
 extern highp Image sunMap;
+extern highp float datum;
 extern highp Image geometry;
 extern highp vec2 centre;
 extern vec2 origin;
@@ -89,7 +90,7 @@ vec4 effect(vec4 tint, Image depthImage, vec2 uv, vec2 screen) {
     for (int i=0;i<shaftSteps;i++) {
         highp vec2 q=p.xz-sunSlope*p.y;
         highp vec2 coord=.5+(q-shadowCentre)/extent;
-        float blocker=Texel(sunMap,coord).r*10.;
+        float blocker=Texel(sunMap,coord).r*10.+datum;
         float clear=smoothstep(-.046,.117,p.y-blocker);
         highp vec2 w=q+origin;
         float plume=sin(w.x*2.35+w.y+drift)

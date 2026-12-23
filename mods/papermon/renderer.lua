@@ -185,6 +185,7 @@ local function projection(shader,target,centre,slope,extent,time,shadowCentre,wa
     end
     U.offset[1],U.offset[2]=grid.originX,grid.originZ
     shader:send("worldOffset",U.offset)
+    shader:send("datum",grid.datum or 0)
     U.res[1],U.res[2]=target:getDimensions()
     shader:send("resolution",U.res)
     shader:send("sunSlope",slope)
@@ -245,6 +246,7 @@ local function floorShadows(slope,extent)
     G.setShader(coverage)
     local step,wide,diffusion=Sunmap.floorFilter(grid,extent)
     coverage:send("sunSlope",slope)
+    coverage:send("datum",grid.datum or 0)
     coverage:send("diffusion",diffusion)
     G.draw(shadow,0,0,0,1/3,1/3)
     soften(contactMask,scratch,step,0)
@@ -680,6 +682,7 @@ local function render(ctx)
         U.origin[1],U.origin[2]=grid.originX,grid.originZ
         air:send("origin",U.origin)
         air:send("sunMap",shadow)
+        air:send("datum",grid.datum or 0)
         air:send("shadowCentre",shadowCentre)
         air:send("extent",extent)
         air:send("sunSlope",slope)

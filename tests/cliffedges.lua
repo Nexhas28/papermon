@@ -229,13 +229,15 @@ modules.gates=dofile("mods/papermon/gates.lua")
 modules.routelevels=dofile("mods/papermon/routelevels.lua")
 local function grid(w,h)
     local q=setmetatable({high=true,x0=0,z0=0,x1=w-1,z1=h-1,width=w,height=h,cells={}},{__index=g})
-    function q.key(x,z) return z*16+x end
+    function q.key(x,z) return z*64+x end
     function q:at(x,z) return self.cells[self.key(x,z)] end
     for z=0,h-1 do for x=0,w-1 do q.cells[q.key(x,z)]=stone(false) end end
     return q
 end
 modules.mesh=mesh
 modules.ridgewall=dofile("mods/papermon/ridgewall.lua")
+modules.tiers=dofile("mods/papermon/tiers.lua")
+modules.outskirts=assert(loadfile("mods/papermon/outskirts.lua"))({},function(name) return modules[name] end)
 modules.water={wet=function(behavior) return behavior==0x11 end}
 modules.strata=assert(loadfile("mods/papermon/strata.lua"))({},function(name) return modules[name] end)
 local banks=assert(loadfile("mods/papermon/banks.lua"))({},function(name) return modules[name] end)
@@ -1817,7 +1819,7 @@ do
 end
 
 -- The border repeated beyond the layout touches both tiers of a nested
--- cliff. It continues the nearest course without joining them.
+-- cliff. It meets each of them at its own height without joining them.
 do
     local q=grid(4,3)
     q.outdoor,q.high,q.bankHeight=true,nil,low
@@ -1829,7 +1831,14 @@ do
     banks.plan(q,land.ridge)
     assert(q:at(0,1).bankBase==0 and q:at(2,0).bankBase==0,"outer course lifted by the border")
     assert(q:at(1,1).bankBase==low and q:at(2,2).bankBase==low,"border joined two tiers")
-    assert(q:at(3,0).bankBase==0 and q:at(3,2).bankBase==low,"border left the nearest course")
+    local function corners(x,z)
+        local c=q:at(x,z)
+        return modules.tiers.heights(c,c.bankRise or low)
+    end
+    for z=0,2 do
+        local inside,border=corners(2,z),corners(3,z)
+        assert(math.abs(inside[2]-border[1])<1e-6 and math.abs(inside[3]-border[4])<1e-6,"border left the edge of the map")
+    end
 end
 
 -- A stacked front and a single face of the same course share one seam.
@@ -2389,21 +2398,21 @@ do
     assert(probes(1.5).near[3]<0,"changed camera on dry land")
 end
 
--- A high repeated border encloses a lower cap on all four sides.
+-- The repeated border lies level with the cap it surrounds, whatever
+-- height the map draws its darkness at. No side is left open.
 do
     local q=grid(3,3)
-    q.cave,q.bankHeight,q.geology,q.fillHeight=true,rise,{wall=0x299},2*rise
-    for _,c in pairs(q.cells) do c.fillStamp,c.void=0x291,true end
+    q.cave,q.bankHeight,q.geology,q.fillHeight=true,rise,{wall=0x299,top=0x291},2*rise
+    for _,c in pairs(q.cells) do c.fillStamp,c.void,c.mid=0x291,true,0x291 end
     local c=q:at(1,1)
-    c.fillStamp,c.void,c.crag,c.mid=nil,nil,true,0x291
+    c.fillStamp,c.void,c.crag=nil,nil,true
     banks.plan(q)
+    for z=0,2 do for x=0,2 do
+        for _,y in ipairs(modules.tiers.heights(q:at(x,z),rise)) do assert(y==rise,"border left the cap it surrounds") end
+    end end
     local m=mesh.new(tex)
     banks.draw(m,q,1,1,c)
-    local sides={}
-    for _,p in ipairs(m.vertices) do
-        if p[2]==q.fillHeight then sides[p[1]*3+p[3]]=true end
-    end
-    assert(sides[4] and sides[5] and sides[7] and sides[8],"open perimeter")
+    for _,p in ipairs(m.vertices) do assert(p[2]==rise,"wall inside level rock") end
 end
 
 -- A walkable return keeps its centre on the sand and joins the cap.
@@ -2433,11 +2442,12 @@ end
 -- A stamp such as 71 is solid rock and 8. is open ground. 8^1 belongs to
 -- a path one course up, 2b5_1 to scenery standing there. Letters mark a
 -- rear rim (r), boulder (s), cave mouth (m), its threshold (t), water
--- (w), a cell of the connected map beyond a seam (@) and fill beyond
--- every map (v). In the solved rows, 1/2 is a face two courses tall from level 1
--- and =1 is raised ground.
+-- (w), a floor that can meet wild Pokemon (g), a cell of the connected
+-- map beyond a seam (@), fill beyond every map (v) and a painted cliff (k).
+-- In the solved rows, 1/2 is a face two courses tall from level 1 and =1
+-- is raised ground.
 do
-    local function solve(kind,rows)
+    local function solve(kind,rows,checkpoint)
         local list,width={},0
         for z,text in ipairs(rows) do
             list[z]={}
@@ -2445,14 +2455,19 @@ do
             width=#list[z]
         end
         local q=grid(width,#rows)
-        q.cave,q.outdoor,q.bankHeight=kind=="cave" or nil,kind~="cave" or nil,low
-        q.geology=q.cave and {wall=0x299,top=0x291,floor=0x281}
+        -- An open summit is drawn with outdoor rock and planned as a cave.
+        local summit=kind=="summit"
+        local pair=({summit="sevii_outdoor",cave="test"})[kind]
+        q.cave,q.outdoor=pair and true,not pair or nil
+        q.checkpoint=checkpoint
+        q.bankHeight=low
+        q.geology=q.cave and (summit and {wall=0x35c,top=0x351} or {wall=0x299,top=0x291,floor=0x281})
         function q:behavior(x,z) local c=self:at(x,z);return c and c.beh or 0 end
         for z,tokens in ipairs(list) do for x,token in ipairs(tokens) do
             local c=q:at(x-1,z-1)
             local id,flags=token:match("^(%x+)(.*)$")
-            c.mid,c.pair=tonumber(id,16),kind=="cave" and "test" or kind
-            c.coll=flags:find(".",1,true) and 0 or 7
+            c.mid,c.pair=tonumber(id,16),pair or kind
+            c.coll=flags:find(".",1,true) and 0 or flags:find("g",1,true) and 0x2b or 7
             local level=tonumber(flags:match("[%^_](%d+)"))
             c.climb=flags:find("^",1,true) and true or nil
             c.plate=level and level>0 and level*low or nil
@@ -2460,9 +2475,10 @@ do
             c.rearRim,c.stone=flags:find("r",1,true) and true,flags:find("s",1,true) and true
             c.mouth,c.entry=flags:find("m",1,true) and true,flags:find("t",1,true) and true
             if flags:find("w",1,true) then c.beh,c.coll=0x11,0x29 end
+            c.cliff=flags:find("k",1,true) and true
             c.layout=flags:find("@",1,true) and "beyond" or "here"
             if flags:find("v",1,true) then c.void,c.coll,c.layout=true,255,nil end
-            c.crag=q.cave and c.coll==7 and not (level or c.stone or c.entry)
+            c.crag=q.cave and c.coll==7 and not (level or c.stone or c.entry or c.cliff)
         end end
         banks.plan(q,land.ridge)
         return q
@@ -2498,7 +2514,7 @@ do
         {"a ring that returns onto its own lower tier","other",
             {"69 69 69 6a 8. 9.","6c 6c 6d 72 10. 11.","71 71 75 72 8. 9.","71 71 ba ba 6a 1.","71 71 71 71 75 6a",
                 "b2 7c 7c 7c 7d 72","75 b2 79 a9 79 7a"},
-            {"0 0 0 0 - -","1 1 1 0 - -","1 1 1 0 - -","1 1 1 0 0 -","1 1 1 0 0 0","1 1 1 1 0 0","1 0 0 0 0 0"}},
+            {"0 0 0 0 - -","1 1 1 0 - -","1 1 1 0 - -","1 1 1 0/2 0/2 -","1 1 1 1 1 0","1 1 1 1 1 0","1 0 0 0 0 0"}},
         {"a tier whose foot rests on the one below it","general__rom_082d4b84",
             {"69 6a 8.","6d 72 10.","75 72 8.","75 72 8.","75 72 10.","ba ba 6a","71 71 75","7c 7c 7d","79 a9 79","11. 9. 11."},
             {"0 0 -","1 0 -","1 0 -","1 0 -","1 0 -","1 0/2 1","1 1 1","1 1 1","0 0 0","- - -"}},
@@ -2520,7 +2536,7 @@ do
             {"7 7 9 10","7 8 9 10","- 8 9 10"}},
         {"a cap that meets a flank and the turn above it","cave",
             {"299 29c","291 290","291 290","32c.^2 32c.^2"},
-            {"2 1","1 1","1 1","- -"}},
+            {"2 2","1 2","1 2","- -"}},
         {"a cap that meets the feet of a tier and the crest of another","cave",
             {"291 292 292 12aw 12bw 12bw","291 292 291 289 28a 12aw","291 292 291 291 292 12aw",
                 "291 291 291 291 292 12aw","291 291 291 291 292 12aw","291 291 291 292 292 12aw"},
@@ -2528,6 +2544,49 @@ do
         {"a wall between a floor and the boulder in front of it","cave",
             {"2e1.^1 2e1.^1 2e1.^1","299 299 299","2d0.^1 2b5_1s 2d0.^1"},
             {"- - -","1/0 1/0 1/0","- - -"}},
+        {"a chamber that narrows between two tiers","cave",
+            {"291 29b 2c4 2c4 2c4 2c4 2c4 2c4 2c4 2c4 2c4 2c4 2c4 29c","291 2c7 29b 299 299 299 299 299 299 299 299 299 29c 2c6",
+                "291 2c7 292 2d9g 283 283 2d9g 2d9g 2d9g 2d9g 2d9g 2d9g 290 2c6",
+                "291 289 2a3 289 28a 2d9g 2d9g 2d9g 2d9g 2d9g 288 289 289 289",
+                "291 291 291 291 2c7 28a 2d9g 2d9g 282 288 2c6 291 291 291",
+                "291 291 291 291 2c7 292 2d9g 2d9g 2d9g 290 2c6 291 291 291",
+                "291 291 291 291 2c7 292 283 2d9g 2d9g 290 2c6 291 291 291",
+                "291 291 291 291 2c7 289 2c8 2c9 2ca 289 2c6 291 291 291",
+                "291 291 291 291 289 289 289 289 289 289 289 291 291 291"},
+            {"1 1 1 1 1 1 1 1 1 1 1 1 1 1","1 1 0 0 0 0 0 0 0 0 0 0 0 1","1 1 0 - - - - - - - - - 0 1","1 1 0/2 1 0/2 - - - - - 0/2 1 1 1",
+                "1 1 1 1 1 0 - - - 0 1 1 1 1","1 1 1 1 1 0 - - - 0 1 1 1 1","1 1 1 1 1 0 - - - 0 1 1 1 1",
+                "1 1 1 1 1 0 - - - 0 1 1 1 1","1 1 1 1 1 1 1 1 1 1 1 1 1 1"}},
+        -- Mt. Ember's summit. The tiers behind the landing climb away from
+        -- it one course at a time, and the ones in front fall away.
+        {"nested tiers behind a landing","summit",
+            {"351 334 35c 35d 355 334 35c 35c 35c 35c","34d 355 334 35c 35d 355 334 35c 35c 35c",
+                "355 355 355 334 35c 35d 355 334 35c 35c","355 355 355 355 334 35c 35d 355 351 351",
+                "355 355 355 355 355 351 34b 2c1.^6 2c1.^6 2c1.^6","355 355 33c 33c 33c 34c 353 385.^6 385.^6 385.^6",
+                "2c1.^6 2c1.^6 34d 351 34b 34c 353 385.^6 385.^6 385.^6",
+                "385.^6 385.^6 2c1.^6 2c1.^6 2c1.^6 2c1.^6 2c1.^6 357^6 357^6 385.^6"},
+            {"10 10 10 10 9 8 8 8 8 8","11 10 9 9 9 8 7 7 7 7","11 10 9 8 8 8 7 6 6 6","11 10 9 8 7 7 7 6 5 5",
+                "11 10 9 8 7 6 5 - - -","11 10 9 8 7 7 5 - - -","- - 6 5 6 6 5 - - -","- - - - - - - - - -"}},
+        {"nested tiers in front of a landing","summit",
+            {"35c 335 353 385.^6 357^6 385.^6","351 353 35b 335 385.^6 385.^6","335 35b 335 35b 35c 335",
+                "35b 335 353 351 351 353","335 353 35b 35c 335 35b"},
+            {"4 4 5 - - -","3 4 5 5 - -","3 4 4 5 5 5","3 3 4 4 4 5","2 3 4 4 4 5"}},
+        -- Trees stand at the foot of the outer tier. A trench in front of
+        -- them would show, while a step between two flanks does not.
+        {"nested flanks beside a row of trees","general__rom_082d4b84",
+            {"11.^1 11.^1 10.^1 11.^1 72 10.^0 11.^0 10.^0","79 91.^0 89.^0 79 7a 68 69 69","8.^0 9.^0 8.^0 68 69 bb 71 71",
+                "10.^0 11.^0 68 73 71 71 6b 6c","26b 26c 73 73 71 71 73 71","273 274 73 73 71 6b bb 71",
+                "273 274 73 73 71 73 71 71","26f 274 73 73 71 73 71 6b","276 274 73 73 71 73 71 73"},
+            {"- - - - 0 - - -","0 - - 0 0 0 0 0","- - - 0 0 0 0 0","- - 0 0 0 0 1 1","- - 0 0 0 0 1 1","- - 0 0 0 1 1 1",
+                "- - 0 0 0 1 1 1","- - 0 0 0 1 1 2","- - 0 0 0 1 1 2"}},
+        -- Navel Rock's summit falls away on every side. The cliff painted
+        -- around it is no ground that its outer tiers could rest on.
+        {"a platform above a painted cliff","cave",
+            {"1k 1k 1k 2c6 306.^2 2c7 1k 1k 1k","1k 1k 2c6 2c6 306.^2 2c7 2c7 1k 1k","1k 2c6 2c6 2c3 284.^0 2c5 2c7 2c7 1k",
+                "1k 2c6 2c3 299 284.^0 299 2c5 2c7 1k","1k 2c6 2d0g^0 2d3g^0 2d9g^0 2d4g^0 2d2g^0 2c7 1k",
+                "1k 2c6 2d8g^0 2d9g^0 2d9g^0 2d9g^0 2dag^0 2c7 1k","1k 2c3 299 299 299 299 299 2c5 1k",
+                "1k 291 299 299 299 299 299 291 1k","1k 1k 1k 1k 1k 1k 1k 1k 1k"},
+            {"- - - 1 - 1 - - -","- - 0 1 - 1 0 - -","- -1 0 1 - 1 0 -1 -","- -1 0 0 - 0 0 -1 -","- -1 - - - - - -1 -","- -1 - - - - - -1 -",
+                "- -1 -1 -1 -1 -1 -1 -1 -","- -2 -2 -2 -2 -2 -2 -2 -","- - - - - - - - -"}},
         {"an enclosed pool below a waterfall","cave",
             {"292 299 12f_0 12f_0 299 292","292 292 339w 339w 290 292","292 292 327w 339w 290 292","292 29b 299 299 299 2c5",
                 "2c5 291 320.^2 32d.^2 32d.^2 32d.^2"},
@@ -2540,7 +2599,7 @@ do
             local x=0
             for want in text:gmatch("%S+") do
                 local c=q:at(x,z-1)
-                local foot,tall=want:match("^(%d+)/?(%d*)$")
+                local foot,tall=want:match("^(%-?%d+)/?(%d*)$")
                 local ground=want:match("^=(%d+)$")
                 local where=string.format("%s: column %d, row %d is at %g/%g",name,x+1,z,(ground and c.plate or c.bankBase or 0)/low,
                     (c.bankRise or low)/low)
@@ -2551,6 +2610,47 @@ do
                 x=x+1
             end
         end
+    end
+    -- A patch is planned over many frames. However much rock it holds, no
+    -- step works for long without a pause. Counted in thousands of
+    -- instructions, so that the speed of the machine has no say.
+    jit.off()
+    for _,case in ipairs(cases) do
+        local rows,longest,busy={},0
+        for z=1,40 do
+            local row={}
+            for token in case[3][(z-1)%#case[3]+1]:gmatch("%S+") do row[#row+1]=token end
+            local n=#row
+            for x=n+1,40 do row[x]=row[x-n] end
+            rows[z]=table.concat(row," ",1,40)
+        end
+        debug.sethook(function() if busy then busy=busy+1;longest=math.max(longest,busy) end end,"",1000)
+        solve(case[2],rows,function() busy=0 end)
+        debug.sethook()
+        assert(longest<300,string.format("%s: a large patch works for %d thousand instructions without a pause",case[1],longest))
+    end
+    jit.on()
+    -- Every upright face keeps the scale of its artwork, even where a slope
+    -- passes below the ground beside it. The sun map covers all of them.
+    for _,case in ipairs(cases) do
+        local q=solve(case[2],case[3])
+        for z=0,q.height-1 do for x=0,q.width-1 do
+            local c=q:at(x,z)
+            -- An archway adds its own model, and a shore its own water.
+            if c.bankEdges and not (c.bankDoor or c.portal or c.shoreWater or c.wetCorner) then
+                local m=mesh.new(tex)
+                banks.draw(m,q,x,z,c)
+                for i,k in ipairs(m.indices) do
+                    local a,b=m.vertices[k],m.vertices[m.indices[i%3==0 and i-2 or i+1]]
+                    local where=string.format("%s: column %d, row %d ",case[1],x+1,z+1)
+                    if a[1]==b[1] and a[3]==b[3] then
+                        local span=math.abs(a[5]-b[5])/m.sv
+                        assert(span<1+1e-6 and math.abs(span-math.abs(a[2]-b[2]))<1e-6,where.."stretches its rock")
+                    end
+                    assert(a[2]>=q.datum-1e-6,where.."lies below the sun map")
+                end
+            end
+        end end
     end
     -- Plain caps share one height per vertex. Beside a rim or a turn that
     -- the average misses, they stay level instead, as long as the cap to
@@ -2564,6 +2664,93 @@ do
         for i,h in ipairs(want) do
             assert(got[i]==h*low,string.format("cap %d,%d of '%s' is at %g, not %g",x,z,table.concat(rows," / "),got[i]/low,h))
         end
+    end
+    -- The corner of a rear rim stands beside the landing. Its crest runs
+    -- on level with the path instead of leaving a spur.
+    do
+        local q
+        for _,case in ipairs(cases) do
+            if case[1]=="nested tiers behind a landing" then q=solve(case[2],case[3]) end
+        end
+        local c=q:at(2,6)
+        assert(c.mid==0x34d and q:at(1,6).plate==6*low,"moved the rear corner")
+        local m=mesh.new(tex)
+        banks.draw(m,q,2,6,c)
+        for _,p in ipairs(m.vertices) do
+            assert(p[2]<6*low+1e-6,"rear corner stands above the path beside it")
+        end
+        assert(q.datum==0,"dry land below the paths")
+        -- The rim beside the other corner is laid flat, so that corner has
+        -- nothing left to lean on either.
+        c=q:at(4,6)
+        assert(c.mid==0x34b and q:at(5,6).capCorners,"moved the lone corner")
+        m=mesh.new(tex)
+        banks.draw(m,q,4,6,c)
+        for _,p in ipairs(m.vertices) do
+            assert(p[2]<6*low+1e-6,"lone corner stands above the rim beside it")
+        end
+        -- The flanks behind the ledge are round. Their ends flatten out
+        -- into it, so no cut face shows.
+        for x=2,4 do
+            c=q:at(x,4)
+            assert(c.warp and q:at(x,5).capCorners,"moved a flank behind the ledge")
+            m=mesh.new(tex)
+            banks.draw(m,q,x,4,c)
+            local h=modules.tiers.heights(c,low)
+            for _,p in ipairs(m.vertices) do
+                if p[3]==5 then assert(math.abs(p[2]-h[4]-(h[3]-h[4])*(p[1]-x))<1e-6,"flank ends above the ledge") end
+            end
+        end
+        q=solve("cave",{"281.^1 281.^1 281.^1","281.^1 28a 291","281.^1 281.^1 281.^1"})
+        m=mesh.new(tex)
+        banks.draw(m,q,1,1,q:at(1,1))
+        for _,p in ipairs(m.vertices) do
+            assert(p[2]<low+1e-6,"lone corner stands above the path beside it")
+        end
+    end
+    -- Tiers in front of a low landing drop below zero. The sun map has to
+    -- reach down to the lowest of them.
+    do
+        local q=solve("summit",{"35c 335 353 385.^1 357^1 385.^1","351 353 35b 335 385.^1 385.^1","335 35b 335 35b 35c 335",
+            "35b 335 353 351 351 353","335 353 35b 35c 335 35b"})
+        local lowest=0
+        for z=0,4 do for x=0,5 do
+            local c=q:at(x,z)
+            local m=mesh.new(tex)
+            if c.bankEdges then banks.draw(m,q,x,z,c) end
+            for _,p in ipairs(m.vertices) do lowest=math.min(lowest,p[2]) end
+        end end
+        assert(lowest<-2*low and math.abs(q.datum-lowest)<1e-6,"sun map stops above the lowest tier")
+    end
+    -- No level suits rock between two paths three courses apart. It leaves
+    -- one and comes down to the other, in the plan and in the mesh.
+    do
+        local q=solve("other",{"8.^3 71 8.^0","8.^3 71 8.^0","8.^3 71 8.^0"})
+        local c=q:at(1,1)
+        for i,h in ipairs(modules.tiers.heights(c,low)) do
+            assert(math.abs(h-((i==1 or i==4) and 3*low or 0))<1e-6,"slope misses the path at corner "..i)
+        end
+        local m=mesh.new(tex)
+        banks.draw(m,q,1,1,c)
+        local left,right=0,0
+        for _,p in ipairs(m.vertices) do
+            if p[1]==1 then left=math.max(left,p[2]) elseif p[1]==2 then right=math.max(right,p[2]) end
+        end
+        assert(math.abs(left-3*low)<1e-6 and right<1e-6,"mesh left its eased corners")
+    end
+    -- Rock is only drawn where its shared normal faces the camera. The
+    -- hidden back of a rear rim must not turn the cap beside it away.
+    do
+        local m={vertices={}}
+        for i=1,4 do m.vertices[i]={1,2,3,0,0,0,i==1 and 1 or 0,i==1 and 0 or -1,21} end
+        m.vertices[5]={4,2,3,0,0,1,0,0,21}
+        m.vertices[6]={4,2,3,0,0,0,1,0,21}
+        banks.collectNormals(m,1)
+        banks.smooth(m)
+        local cap,back,a,b=m.vertices[1],m.vertices[2],m.vertices[5],m.vertices[6]
+        assert(cap[7]==1 and cap[8]==0,"cap turned away from the camera")
+        assert(back[8]<0,"hidden face turned to the camera")
+        assert(a[6]==b[6] and a[7]==b[7] and a[7]>.5,"rounded edge lost its shared light")
     end
     -- A corner beside a lower course keeps its exposed side. One with rock
     -- of its own height there is a detail on that rock.
@@ -3067,6 +3254,63 @@ do
         if p[7]<.9999 then sloped=true end
     end
     assert(sloped,"flat ridge crown")
+end
+-- Level rock can carry a crown on past the edge of the map. The crown still
+-- meets it at the measured height, but no slope is lit along that edge. Rock
+-- out there at another height, or on a slope, ends the crown as before.
+do
+    local function rim(out)
+        local q=grid(4,3)
+        q.high,q.cave,q.geology,q.bankHeight=nil,true,{wall=0x299},rise
+        for _,c in pairs(q.cells) do c.crag,c.mid,c.pair=true,0x291,sand end
+        banks.plan(q)
+        for _,c in pairs(q.cells) do c.ridgeCap=true end
+        local top=q:at(2,1).bankBase+rise
+        for z=0,2 do
+            local c=q:at(3,z)
+            -- Padding inside the layout belongs to the void as well.
+            c.ridgeCap,c.outer,c.capCorners=nil,true,{}
+            for i=1,4 do c.capCorners[i]=top+out[i] end
+        end
+        local piece=mesh.new(tex)
+        assert(banks.draw(piece,q,2,1,q:at(2,1)))
+        local lit,shared=0,0
+        for _,p in ipairs(piece.vertices) do
+            if p[1]==3 then
+                shared=shared+1
+                assert(math.abs(p[2]-top)<1e-6,"crown tore off the edge of the map")
+                if p[6]>.01 then lit=lit+1 end
+            elseif p[1]==2 or p[1]==2.5 then assert(p[2]>top+.1,"crown sank inside the map") end
+        end
+        assert(shared>0,"crown without a rim")
+        return lit
+    end
+    assert(rim({0,0,0,0})==0,"slope lit along the edge of the map")
+    for _,out in ipairs({{rise,rise,rise,rise},{0,-rise,-rise,0},{-rise,-rise,-rise,-rise}}) do
+        assert(rim(out)>0,"crown lit level above lower rock")
+    end
+end
+
+-- The bank of a lake between maps is part of the void, even where its stamps
+-- are slopes. Two courses beside each other stood on the same foot, unless a
+-- patch also held their far corner. One course now meets the edge of the map.
+do
+    local q=grid(6,5)
+    q.outdoor,q.bankHeight,q.sampleOr=true,low,field.sampleOr
+    for z=0,4 do for x=0,5 do
+        local c=q:at(x,z)
+        c.mid=x==0 and 0x1d9 or (x==1 or x==2 and z<4) and 0x73 or 0x71
+        if x==0 then c.beh,c.coll=0x15,0x29 end
+        if z<4 then c.void,c.edgeX,c.edgeZ=true,x,4 end
+    end end
+    banks.plan(q,land.ridge)
+    for z=0,3 do for x=1,5 do
+        local c=q:at(x,z)
+        assert(c.outer,"bank planned apart from the void")
+        local h=modules.tiers.heights(c,c.bankRise or low)
+        local west=x==1 and 0 or low
+        assert(h[1]==west and h[4]==west and h[2]==low and h[3]==low,"groove beside the bank at "..x..","..z)
+    end end
 end
 
 -- Level strips along the crest of an outdoor front share the light of

@@ -798,8 +798,9 @@ function World.computeWorld(data,_,_,reachX,reachZ)
     return {}
 end
 local sheetWait,populateRows,stageGrid=0,0
+local survey=8
 function Grid.new(def,x,z,rx,rz,checkpoint,compact,fringe,_,_,_,margin)
-    if not compact and (def.mapType or 1)<=3 then assert(margin==8,"planned rock from the patch alone") end
+    if not compact and (def.mapType or 1)<=3 then assert(margin==survey,"planned rock from the patch alone") end
     if def==maps.a or def==maps.b then assert(fringe,"lost connection reach during streaming") end
     builds=builds+1
     local g={def=def,layout=def.midLayout,revision=def.midLayout._revision,
@@ -901,6 +902,7 @@ local source=assert(loadfile("mods/papermon/scenery.lua"))
 setfenv(source,setmetatable({love={timer={getTime=function() return clock end}},
     require=function(name) return assert(host[name]) end},{__index=_G}))
 modules.gates=assert(loadfile("mods/papermon/gates.lua"))()
+modules.outskirts=assert(loadfile("mods/papermon/outskirts.lua"))({},function() return {} end)
 modules.idle=assert(loadfile("mods/papermon/idle.lua"))()
 modules.camera=assert(loadfile("mods/papermon/camera.lua"))({},function(name) return assert(modules[name]) end)
 local Scenery=source({},function(name) return assert(modules[name]) end)
@@ -1008,6 +1010,19 @@ do
     local previous=uploads
     for i=1,52 do frame(b,i/4,20,false,.0063) end
     assert(start.released and uploads>=previous+2,"dense field never caught up")
+    -- A hillside can take 120 ms. A frame may then spend a little more, but
+    -- none has to finish the patch in one go.
+    buildSteps=480
+    start=frame(b,0,60,true)
+    previous=uploads
+    for i=1,52 do frame(b,i/4,60,false,.0083) end
+    assert(start.released and uploads>=previous+2,"hillside never caught up")
+    -- Nor when it follows a patch that held less rock.
+    previous=uploads
+    for i=53,240 do
+        frame(b,i/4,60,false,.0083)
+        if uploads>previous then previous,buildSteps=uploads,buildSteps==480 and 320 or 480 end
+    end
     buildSteps=120
 end
 
@@ -1024,6 +1039,24 @@ do
     approach(-50,280,520,8)
     approach(-80,200,440,0)
     sheetWait,buildSteps=0,120
+end
+
+-- A view zoomed out surveys a wider ring, so that the rock beyond a map can
+-- follow its edge for as far as the player sees. A phone keeps its survey.
+do
+    local function sight(width,height,margin)
+        survey=margin
+        local g=Scenery.acquire(b,40,40,width,height,true,maps)
+        survey=8
+        return g.sight
+    end
+    local near,far=sight(14,9,8),sight(40,26,15)
+    assert(near.x==14 and near.z==14 and far.x==25 and far.z==23,"view kept the wrong reach")
+    Scenery.mobile=true
+    local phone=sight(40,26,8)
+    assert(phone.x<far.x and phone.z<far.z,"phone reached past its survey")
+    Scenery.mobile=false
+    sight(14,9,8)
 end
 
 -- A portrait phone can spend 320 ms building a dense field, plus several
@@ -1310,7 +1343,8 @@ local graphics={newCanvas=function() return {setFilter=noop,release=noop} end}
 setfenv(realGrid,setmetatable({love={graphics=graphics},require=function(name) return assert(host[name]) end},{__index=_G}))
 local lakeSource=assert(loadfile("mods/papermon/lakes.lua"))
 setfenv(lakeSource,getfenv(realGrid))
-local lakes=lakeSource()
+local outskirts=assert(loadfile("mods/papermon/outskirts.lua"))({},function() return dofile("mods/papermon/tiers.lua") end)
+local lakes=lakeSource({},function(name) return name=="outskirts" and outskirts or nil end)
 local Field=realGrid({},function(name) return name=="lakes" and lakes or {scan=noop,spans=function() return {} end} end)
 -- Warm only a confirmed destination. A connection, reset or redirected
 -- warp can retire that request before any of its layers have been drawn.
