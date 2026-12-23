@@ -142,7 +142,7 @@ function Battle.venue(map,terrain)
 end
 
 -- A menu that fills the screen keeps the game's own layout.
-local screens
+local screens,bag
 local function covered()
     if Stack.fullscreen and Stack.fullscreen() then return true end
     if not screens then
@@ -150,10 +150,14 @@ local function covered()
         screens={}
         for _,name in ipairs({"bag_menu","berry_pouch","party_menu","summary_menu","pokedex","help_system"}) do
             local ok,screen=pcall(require,"src.ui.game3."..name)
-            if ok and type(screen)=="table" and screen.isOpen then screens[#screens+1]=screen end
+            if ok and type(screen)=="table" and screen.isOpen then
+                if name=="bag_menu" then bag=screen else screens[#screens+1]=screen end
+            end
         end
     end
     for _,screen in ipairs(screens) do if screen.isOpen() then return true end end
+    -- Kanto Gear moves the bag along with the bottom panel to its companion display.
+    if bag and bag.isOpen() then return not Ui.bottomUIVisible or Ui.bottomUIVisible()~=false end
 end
 
 local function aim(to) G.setCanvas(to) end
@@ -364,6 +368,8 @@ function Battle.prepare(st)
     setup()
     if not Arena.open(name) then return end
     if not unwrap then
+        -- Run inside Kanto Gear (-1000) so it still updates its menus and
+        -- messages when we finish the frame without calling nextFrame.
         unwrap=mod.hooks:wrap("render.compose",function(nextFrame,renderer,ctx)
             local ok,drawn=pcall(Battle.compose,ctx)
             if ok and drawn then return true end
@@ -374,7 +380,7 @@ function Battle.prepare(st)
             local result=nextFrame(renderer,ctx)
             Battle.leave()
             return result
-        end)
+        end,-1001)
     end
     local x,y=G.transformPoint(0,0)
     target={x=x,y=y,venue=name,frame=Animated.frame()}

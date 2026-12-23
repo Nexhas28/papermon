@@ -164,6 +164,9 @@ do
     host.anim.present=function() return {} end
     host.anim.stage=function() return {} end
     host.anim.beginParticleFrame,host.anim.drawParticles=noop,noop
+    local bag,bottom=false,true
+    host.bag_menu.isOpen=function() return bag end
+    host.ui.bottomUIVisible=function() return bottom end
     local opened
     Arena.open=function(name) opened=name;return true end
     function g.transformPoint() return 0,0 end
@@ -175,8 +178,10 @@ do
     mod.read=function() return "" end
     local hooked=0
     local present
-    mod.hooks.wrap=function(_,name,callback)
+    mod.hooks.wrap=function(_,name,callback,priority)
         assert(name=="render.compose")
+        -- Kanto Gear refreshes its companion UI around next() at -1000.
+        assert((priority or 0)<-1000,"the scene would skip Kanto Gear's text and menu updates")
         present=callback
         hooked=hooked+1
         return function() hooked=hooked-1 end
@@ -200,6 +205,15 @@ do
     assert(host.bg.draw~=keep.bg.draw)
     -- The host skipped the rest of that frame. The next one starts clean.
     assert(Battle.prepare({player=fighter}) and hooked==1,"hooked the window twice")
+    bag=true
+    assert(not Battle.prepare({player=fighter}),"covered the native bag")
+    untouched()
+    assert(present(function() return "bag" end,nil,{})=="bag" and hooked==0)
+    bottom=false
+    assert(Battle.prepare({player=fighter}),"lost the scene with the bag on the companion screen")
+    bag=false
+    assert(Battle.prepare({player=fighter}) and hooked==1,"lost the scene after cancelling the bag")
+    bottom=true
     -- Both sides and the backdrop keep the same sample even if loading
     -- the first sprite takes longer than one animation frame.
     local sprites=module("animated")
