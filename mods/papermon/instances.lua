@@ -38,6 +38,9 @@ local function releaseModels(pool)
     for _,model in pairs(pool) do
         if model.mesh then model.mesh:release() end
         if model.stream then model.stream:release() end
+        if model.views then
+            for _,view in pairs(model.views) do view.stream:release() end
+        end
     end
 end
 function I.discard()
@@ -61,6 +64,7 @@ local function buildModel(pool,build,g)
         shape:join()
         shape.texture=g.texture
         model={bounds=Mesh.bounds(shape),mesh=shape:upload()}
+        if I.mobile and shape.canopy then model.views={} end
         if g.compact then
             model.opaque=true
             for _,v in ipairs(shape.vertices) do
@@ -99,6 +103,14 @@ function I.stage(g)
         g.checkpoint(g)
     end
 end
+local function bind(model,stream)
+    if model.bound==stream then return end
+    model.bound=nil
+    for _,att in ipairs(format) do
+        model.mesh:attachAttribute(att[1],stream,"perinstance")
+    end
+    model.bound=stream
+end
 -- Drivers without per-instance attributes reuse the same GPU model.
 -- Submitting one placement at a time avoids expanding a forest into
 -- hundreds of thousands of temporary Lua vertex tables on a cache swap.
@@ -126,12 +138,11 @@ function I.upload(g,isolated)
                 local previous=model.stream
                 model.stream=G.newMesh(format,math.max(32,math.ceil(count*1.25)),"points","dynamic")
                 if previous then previous:release() end
-                for _,att in ipairs(format) do
-                    model.mesh:attachAttribute(att[1],model.stream,"perinstance")
-                end
             end
+            bind(model,model.stream)
             if batch.rows then
                 batch.stream=model.stream
+                if model.views then batch.canopy=model end
             else
                 model.stream:setVertices(rows)
             end
@@ -291,6 +302,61 @@ local function parameters(row)
     return manual
 end
 
+-- The coarse field list also covers mirrored crowns, camera rounding and
+-- optional cutouts. A large forest should not be submitted in full to all
+-- three targets. Keep the original order and the full sun stream intact.
+local function selectCanopy(batch,view,reflection)
+    local crop=view.crop
+    local model=batch.canopy
+    local key=reflection and "mirror" or crop and "crop" or "field"
+    local pass=model.views[key]
+    if not pass or pass.stream:getVertexCount()<batch[2] then
+        local stream=G.newMesh(format,math.max(32,math.ceil(batch[2]*1.25)),"points","dynamic")
+        if pass then pass.stream:release() end
+        pass={stream=stream,visible={}}
+        model.views[key]=pass
+    end
+    local rows=pass.visible or {}
+    local cam,centre=view.cam,view.centre
+    local s,c,pixels,inv=cam[1],cam[2],view.scale,cam[4]
+    local x,z=centre[1],centre[2]
+    -- Use each target's actual pixel grid. The mirror rounds its two
+    -- dimensions independently and the cutout need not be centred.
+    local left=(crop and crop.left or 0)-view.w*.5
+    local top=(crop and crop.top or 0)-view.h*cam.originY
+    local right=(left+(crop and 2*crop.r or view.w)+1)/pixels
+    local bottom=(top+(crop and 2*crop.r or view.h)+1)/pixels
+    left,top=(left-1)/pixels,(top-1)/pixels
+    local b=batch.bounds
+    local count,changed=0,false
+    for i=1,batch[2] do
+        local row=batch.visible[i]
+        local dx,dz=row[1]-x,row[3]-z
+        local far,near=dz+b[3]*row[7],dz+b[6]*row[7]
+        local low,high=row[2]+b[2]*row[6],row[2]+b[5]*row[6]
+        if reflection then low,high=-high,-low end
+        low,high=low-cam.lift,high-cam.lift
+        -- Bound both sides of the perspective divide, even when the
+        -- crop is entirely to one side of the optical axis.
+        local k0=math.max(.25,1-inv*(near*c+high*s))
+        local k1=math.max(.25,1-inv*(far*c+low*s))
+        -- light.glsl adds two sine waves of amplitude 1 and .25.
+        local wind=.0125*math.max(0,b[5]*row[6]-.8)
+        if dx+b[1]*row[5]-wind<=math.max(right*k0,right*k1)
+            and dx+b[4]*row[5]+wind>=math.min(left*k0,left*k1)
+            and far*s-high*c<=math.max(bottom*k0,bottom*k1)
+            and near*s-low*c>=math.min(top*k0,top*k1) then
+            count=count+1
+            if rows[count]~=row then rows[count],changed=row,true end
+        end
+    end
+    if count>0 then
+        publish(pass,rows,count,changed)
+        bind(model,pass.stream)
+    end
+    return count
+end
+
 function I.draw(g,shader,reflection,sun,bounds,opaque)
     if not (g and g.draws) then return end
     local step=g.unit or 16
@@ -328,7 +394,11 @@ function I.draw(g,shader,reflection,sun,bounds,opaque)
                     shader:send("repeated",true)
                     started=true
                 end
-                G.drawInstanced(pair[1],count)
+                if pair.canopy then
+                    if not sun and bounds and bounds.cam then count=selectCanopy(pair,bounds,reflection)
+                    else bind(pair.canopy,pair.stream) end
+                end
+                if count>0 then G.drawInstanced(pair[1],count) end
             end
         end
         if not started then return end

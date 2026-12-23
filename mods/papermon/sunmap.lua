@@ -9,6 +9,17 @@ function Sunmap.floorFilter(grid,extent)
     return .062/extent,nil,0
 end
 
+-- A narrow blur on an equal-size mask only reaches texels 0, 1 and 2
+-- on each side. Fold the centre contributions into the middle sample
+-- and combine texels 1 and 2 in a single linear lookup per side.
+function Sunmap.maskFilter(step,size)
+    local inner,outer=step*size*1.384615,step*size*3.230769
+    if outer<=0 or outer>2 then return step end
+    local side=.316216*inner+.070270*math.min(1,outer)
+    local second=.070270*math.max(0,outer-1)
+    return (1+second/side)/size,side
+end
+
 -- Keep the inactive shadow set only while its geometry can be reused.
 -- A room and its outdoor district may both be live at the same time.
 function Sunmap.prune(target,retains,release)

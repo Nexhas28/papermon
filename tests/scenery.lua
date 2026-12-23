@@ -226,11 +226,15 @@ do
         end
     end
     local function resource()
-        return {send=noop,setFilter=noop,getWidth=function() return 768 end,getHeight=function() return 768 end,
+        local function setFilter(self,min,mag)
+            assert(min==mag)
+            self.filter=min
+        end
+        return {send=noop,setFilter=setFilter,getWidth=function() return 768 end,getHeight=function() return 768 end,
             getDimensions=function() return 768,768 end}
     end
     local g={newCanvas=resource,newShader=resource,getSupported=function() return {glsl3=true} end,
-        getRendererInfo=function() return "OpenGL ES" end,getCanvasFormats=function() return {r16f=true} end,
+        getRendererInfo=function() return "OpenGL ES","3.2","ARM","Mali-G52" end,getCanvasFormats=function() return {r16f=true} end,
         setShader=noop,setDepthMode=noop,setBlendMode=noop}
     local player={moving=true,cellX=2,cellY=2,targetX=3,targetY=2,px=33,py=32,progress=1,stepFrames=16}
     local cap,rate,clock={current=0},120,{accum=1/120,STEP=1/60}
@@ -254,29 +258,93 @@ do
     cap.current,rate=120,60
     assert(not select(2,pacing(ctx,0)),"ignored panel refresh")
 
+    -- A square handheld starts at native size, even though its pixel
+    -- count is slightly above the default tier used on dense phones.
+    ctx.width,ctx.height=720,720
+    local now=0
+    local function field(count,hz)
+        local budget
+        for _=1,count do
+            now=now+1/hz
+            budget=pacing(ctx,now)
+        end
+        return modules.camera.fieldSize(ctx.width,ctx.height,"OpenGL ES",false,budget)
+    end
+    cap.current=30
+    assert(field(90,30)==720,"selected 30 FPS cap reduced handheld resolution")
+    cap.current=60
+    assert(field(60,60)==720 and field(1,5)==720 and field(60,60)==720,"one hitch reduced handheld resolution")
+    ctx.transition=true
+    assert(field(30,10)==720,"counted a transition against walking")
+    ctx.transition=false
+    player.moving=false
+    assert(field(30,10)==720,"idle frames reduced handheld quality")
+    player.moving=true
+    assert(field(16,30)==720,"reduced quality before two slow samples")
+    player.moving=false
+    assert(field(5,30)==720,"resized the field after the player stopped")
+    player.moving=true
+    assert(field(30,50)==608,"missed frame target did not skip the near-native 704 tier")
+    assert(field(12,10)==528,"sustained stalls left the handheld above its minimum tier")
+    assert(field(60*47,60)==608 and field(60*47,60)==720,"handheld failed to return to native size")
+    for _=1,5 do
+        field(2,10)
+        player.moving=false
+        field(1,10)
+        player.moving=true
+    end
+    assert(field(1,10)==528,"step boundaries hid sustained slow frames")
+    assert(field(60*93,60)==720)
+    assert(field(30,30)==528,"sustained low rate did not reduce handheld resolution")
+    ctx.width,ctx.height=720,480
+    local w,h=field(30,30)
+    ctx.width,ctx.height=480,720
+    local x,y=field(1,60)
+    assert(w==y and h==x and math.abs(w*h-528^2)<1024,"rotation lost the learned handheld budget")
+    ctx.width,ctx.height=480,320
+    w,h=field(60,20)
+    assert(w==480 and h==320,"small field upscaled past native")
+    ctx.width,ctx.height=1080,1920
+    w,h=field(1,60)
+    assert(math.abs(w*h-704^2)<2048,"larger target inherited the small display budget")
+
     local sun=value(render,"sunlight")
-    local shadow=value(sun,"shadow")
+    local combined,environment=value(sun,"shadow"),value(sun,"environment")
+    local contact=value(value(sun,"floorShadows"),"contactMask")
     local _,slot=value(sun,"grid")
     local grid={outdoor=true,originX=0,originZ=0,texture={getDimensions=function() return 16,16 end}}
     debug.setupvalue(sun,slot,grid)
-    local target,clears,copies,actors=nil,0,0,0
+    local target,blend,filtered
+    local clears,copies,actors,masks=0,0,0,0
     local body={}
     function g.setCanvas(t) target=t end
+    function g.setBlendMode(mode) blend=mode end
     function g.clear(red,green,blue,alpha)
-        if target==shadow then
+        if target==combined then
             assert(red==0 and green==0 and blue==0 and alpha==1)
             clears=clears+1
         end
     end
-    function g.discard(color) assert(target~=shadow or not color,"discarded a floating-point shadow") end
+    function g.discard(color) assert(target~=combined or not color,"discarded a floating-point shadow") end
     function g.draw(src)
-        if target==shadow then
-            if src==body then actors=actors+1
-            else copies=copies+1;assert(clears==copies,"shadow copy without clear") end
+        if target==combined then
+            if src==body then
+                assert(blend=="lighten")
+                actors=actors+1
+            else
+                assert(src==environment and src.filter=="nearest" and blend=="replace")
+                copies=copies+1
+                assert(clears==copies,"shadow copy without clear")
+            end
+        elseif target==contact then
+            assert(src.filter=="linear" and blend=="replace","incorrect floor shadow sampling or blending")
+            filtered,masks=src,masks+1
         end
     end
     local function step(i,same,people,props)
+        blend="alpha"
         sun({0,0},{-.84,.48},32,i/120,{0,0},{0,0},people,props,28,same)
+        assert(value(sun,"shadow")==filtered,"scene and floor sampled different shadows")
     end
     step(0,false,body)
     step(1,true,body)
@@ -288,7 +356,18 @@ do
     step(5,true,body)
     step(6,false,nil)
     step(7,false,nil)
-    assert(copies==6 and actors==5,"stale dynamic caster or duplicate empty shadow")
+    assert(copies==5 and actors==5 and masks==6 and filtered==environment,"stale caster or duplicate empty shadow")
+
+    -- Room actors use contact stamps. An extra prop needs its own combined
+    -- map, then the clean map must take over again without another copy.
+    grid.outdoor,grid.paintVersion=false,2
+    step(8,false,body)
+    assert(copies==5 and masks==7 and filtered==environment,"copied clean room scenery")
+    step(9,false,body,{})
+    assert(copies==6 and actors==5 and masks==8 and filtered==combined,"missing room prop shadow")
+    step(10,false,body)
+    step(11,false,body)
+    assert(clears==6 and copies==6 and masks==9 and filtered==environment,"did not restore clean room lighting")
 
     -- A reused shader must lose the outdoor tint on entering a room or cave.
     modules.timeofday.api.register("clock",function() return 22 end)
@@ -323,6 +402,21 @@ do
     local g,slope={},{-.84,.48}
     local a,b,d=sun.floorFilter(g,28)
     assert(a==.062/28 and not b and d==0,"office diffusion leaked into ordinary maps")
+    -- Compare the entire impulse response, including the outermost
+    -- bilinear footprint. Wide office kernels must keep all five taps.
+    for _,extent in ipairs({28,31,37,48,64,96}) do
+        local stride=sun.floorFilter(g,extent)
+        local offset,side=sun.maskFilter(stride,256)
+        assert(side and offset*256>=1 and offset*256<=2)
+        for i=-3,3 do
+            local function tap(x) return math.max(0,1-math.abs(i-x*256)) end
+            local function pair(x) return tap(x)+tap(-x) end
+            local original=.227027*tap(0)+.316216*pair(stride*1.384615)+.070270*pair(stride*3.230769)
+            local packed=(.999999-2*side)*tap(0)+side*pair(offset)
+            assert(math.abs(original-packed)<1e-8,"changed contact shadow blur")
+        end
+    end
+    assert(sun.maskFilter(step,256)==step and not select(2,sun.maskFilter(step,256)))
     local last,draws=nil,0
     for tick=0,59 do
         local centre={tick/16,0}
@@ -523,6 +617,63 @@ do
     end
     instances.discard()
     assert(live==0)
+
+    -- One grove straddles both edges of the camera. Its southern crowns
+    -- reach into the field, its northern ones only into the reflection.
+    -- A crop away from screen centre needs a third, much shorter list.
+    instances.mobile=true
+    local grove={x0=0,z0=0,water={},tileSize={1,1}}
+    local function pine(shape) shape.canopy=true end
+    local function plant(x,z) instances.place(grove,pine,x,0,z,1,1,1) end
+    plant(0,8.5)
+    plant(0,-8.5)
+    plant(4,0)
+    plant(-4,0)
+    plant(6.035,0) -- just within reach of the wind
+    for i=1,12 do plant(10,i) end
+    local bound,drawn,uploads=nil,nil,0
+    function model:attachAttribute(_,buffer) bound=buffer end
+    function graphics.newMesh(...)
+        local buffer=stream(...)
+        function buffer:setVertices(rows)
+            uploads=uploads+1
+            self.rows={}
+            for i,row in ipairs(rows) do self.rows[i]=row end
+        end
+        return buffer
+    end
+    parts.mesh.bounds=function() return {-1,0,-1,1,4,1} end
+    function graphics.drawInstanced(_,count)
+        drawn={}
+        assert(not bound.released)
+        for i=1,count do drawn[i]=assert(bound.rows[i]) end
+    end
+    instances.upload(grove)
+    local cam={.8,.6,100,0,lift=0,originY=.5}
+    local bounds={minX=-20,maxX=20,minZ=-20,maxZ=20,cam=cam,centre={0,0},w=1000,h=1000,scale=100}
+    instances.prepare(grove,bounds.centre,cam,10,10,{0,0},32,false)
+    local rows=grove.draws[1].rows
+    local function check(reflect,sun,expected)
+        drawn={}
+        instances.draw(grove,{send=noop},reflect,sun,bounds)
+        assert(#drawn==#expected,"wrong tree count")
+        for i,j in ipairs(expected) do assert(drawn[i]==rows[j],"reordered the grove") end
+    end
+    for pass=1,2 do
+        bounds.w,bounds.h,bounds.scale=250,250,25
+        check(true,false,{2,3,4,5})
+        bounds.w,bounds.h,bounds.scale=1000,1000,100
+        check(false,false,{1,3,4,5})
+        bounds.crop={left=850,top=450,r=50}
+        check(false,false,{3})
+        bounds.crop.left=450
+        check(false,false,{})
+        bounds.crop=nil
+        check(false,true,{1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17})
+        assert(uploads==4 and live==4,"unchanged placements uploaded again on pass "..pass)
+    end
+    instances.discard()
+    assert(live==0,"canopy placement streams retained")
 
     -- On old drivers each placement costs a draw plus three uniforms.
     -- Preserve the shadow-only row and the original per-object parameters.

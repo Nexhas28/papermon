@@ -72,9 +72,9 @@ def check_water_lighting(source):
     assert full.count("exp(-.060*radius*radius)") == 1, "Keep one lantern falloff for every cave surface"
 
 
-# Run the shipped edge filter on small synthetic frames. Clang's extended
+# Run the shipped lens filters on small synthetic frames. Clang's extended
 # vectors accept its swizzles, so only constructors and literals need edits.
-EDGE_HOST = """
+LENS_HOST = """
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -85,17 +85,32 @@ typedef float vec3 __attribute__((ext_vector_type(3)));
 typedef float vec4 __attribute__((ext_vector_type(4)));
 static vec2 make2(float a) { return (vec2){a,a}; }
 static vec2 make2(float a,float b) { return (vec2){a,b}; }
+static vec3 make3(float a) { return (vec3){a,a,a}; }
+static vec3 make3(float a,float b,float c) { return (vec3){a,b,c}; }
+static vec4 make4(float a) { return (vec4){a,a,a,a}; }
 static vec4 make4(float a,float b,float c,float d) { return (vec4){a,b,c,d}; }
 static float abs(float a) { return std::fabs(a); }
 static vec3 abs(vec3 a) { return __builtin_elementwise_abs(a); }
+static vec4 abs(vec4 a) { return __builtin_elementwise_abs(a); }
+static vec2 floor(vec2 a) { return make2(std::floor(a.x),std::floor(a.y)); }
 static float max(float a,float b) { return a>b ? a : b; }
 static vec2 max(vec2 a,vec2 b) { return __builtin_elementwise_max(a,b); }
+static vec4 max(vec4 a,vec4 b) { return __builtin_elementwise_max(a,b); }
 static float min(float a,float b) { return a<b ? a : b; }
 static float step(float edge,float x) { return x<edge ? 0.f : 1.f; }
 static float dot(vec3 a,vec3 b) { return a.x*b.x+a.y*b.y+a.z*b.z; }
+static float dot(vec4 a,vec4 b) { return dot(a.xyz,b.xyz)+a.w*b.w; }
+static float mix(float a,float b,float t) { return a+(b-a)*t; }
+static vec4 smoothstep(float a,float b,vec4 v) {
+    vec4 t=__builtin_elementwise_min(make4(1),max(make4(0),(v-a)/(b-a)));
+    return t*t*(3.f-2.f*t);
+}
 static vec3 mix(vec3 a,vec3 b,float t) { return a+(b-a)*t; }
 const int W=96,H=72;
 struct Frame { vec3 at[H][W]; };
+static Frame atmosphere;
+static vec2 volumeSize={W,H};
+static float mist=1;
 typedef const Frame& Image;
 static const vec2 pixel={1.f/W,1.f/H};
 static vec3 texel(Image f,int x,int y) {
@@ -110,7 +125,7 @@ static vec4 Texel(Image f,vec2 uv) {
     return make4(c.x,c.y,c.z,1.f);
 }
 """
-EDGE_TESTS = """
+LENS_TESTS = """
 static Frame in,out;
 static void resolve() {
     for (int y=0;y<H;y++) for (int x=0;x<W;x++)
@@ -123,10 +138,31 @@ static int changed() {
 }
 static void require(bool ok,const char* what,float a,float b=0.f) {
     if (ok) return;
-    std::printf("Outline filter: %s (%g, %g)\\n",what,a,b);
+    std::printf("Lens filter: %s (%g, %g)\\n",what,a,b);
     std::exit(1);
 }
 static void run() {
+    // Compare the grouped rows against independent taps on a slope with
+    // a foreground depth discontinuity. Include clamped corners and haze.
+    for (int y=0;y<H;y++) for (int x=0;x<W;x++)
+        atmosphere.at[y][x]=make3((x%4)*.26f,(y%3)*.14f,.5f+((x<48 ? 0.f : 3.f)+.06f*(y%6))/32.f);
+    for (int x : {0,47,48,95}) for (int y : {0,21,71})
+        for (int i=0;i<16;i++) for (float z : {0.f,.21f,3.1f,9.f}) for (float blur : {0.f,.65f,1.f}) {
+            vec2 uv=make2(x+(i%4+.5f)*.25f,y+(i/4+.5f)*.25f)/volumeSize;
+            vec2 centre=uv*volumeSize;
+            float air=0,occ=0,haze=0,sum=0;
+            for (int v=y-2;v<=y+2;v++) for (int u=x-2;u<=x+2;u++) {
+                vec3 q=texel(atmosphere,u,v);
+                float w=max(0.f,1.f-.5f*abs(u+.5f-centre.x))*max(0.f,1.f-.5f*abs(v+.5f-centre.y));
+                float t=min(1.f,max(0.f,(abs((q.b-.5f)*32.f-z)-.079f)/.227f));
+                haze+=q.r*w;
+                w*=1.f-t*t*(3.f-2.f*t);
+                air+=q.r*w;occ+=q.g*w;sum+=w;
+            }
+            vec2 got=lightingAt(uv,z,blur);
+            float expected=mix(.25f*haze,air/max(sum,.001f),min(sum,1.f)*(1.f-blur));
+            require(abs(got.x-expected)<.00001f && abs(got.y-occ/max(sum,1.f))<.00001f,"depth leak",got.x,expected);
+        }
     const vec3 wall={.82f,.84f,.85f},grass={.52f,.64f,.42f},ink={.10f,.12f,.24f};
     // Compare slanted walls with their exact pixel coverage, both bare and
     // with a dark outline three pixels wide. Average several offsets because
@@ -226,30 +262,31 @@ def check_datum(folder):
         raise SystemExit(f"Expected 4 sun map reads, found {reads}")
 
 
-def check_outlines(source):
+def check_lens(source):
     block = source.partition("#ifdef RESOLVE_EDGES\n")[2].partition("#endif")[0]
     assert "resolveEdge(" in block, "Keep the desktop outline filter in lens.glsl"
     body = source.partition("vec4 effect(")[2]
     assert "if (subject.z>=32.) sharp=resolveEdge(tex,uv,sharp,1.-defocus);" in body
     compiler = shutil.which("clang++")
     if not compiler:
-        print("Skipping outline filter checks (clang++ unavailable)")
+        print("Skipping lens filter checks (clang++ unavailable)")
         return
-    block = re.sub(r"\bvec([24])\(", r"make\1(", block)
+    lighting = source[source.index("vec2 lightingAt("):source.index("#ifdef RESOLVE_EDGES")]
+    block = re.sub(r"\bvec([234])\(", r"make\1(", lighting.replace("highp ", "") + block)
     block = re.sub(r"(?<![\w.])(\d+\.\d*|\.\d+)", r"\1f", block)
     with TemporaryDirectory() as folder:
         run = Path(folder)
-        program = run / "outlines.cpp"
-        program.write_text(EDGE_HOST + block + EDGE_TESTS)
-        subprocess.run([compiler, "-std=c++17", "-O1", "-w", program, "-o", run / "outlines"], check=True)
-        result = subprocess.run([run / "outlines"], text=True, stdout=subprocess.PIPE)
+        program = run / "lens.cpp"
+        program.write_text(LENS_HOST + block + LENS_TESTS)
+        subprocess.run([compiler, "-std=c++17", "-O1", "-w", program, "-o", run / "lens"], check=True)
+        result = subprocess.run([run / "lens"], text=True, stdout=subprocess.PIPE)
     if result.returncode:
-        raise SystemExit(result.stdout or "Outline filter test crashed")
+        raise SystemExit(result.stdout or "Lens filter test crashed")
 
 
 check_lighting_targets()
 check_air_contact()
-check_outlines(Path("mods/papermon/lens.glsl").read_text())
+check_lens(Path("mods/papermon/lens.glsl").read_text())
 check_water_lighting(Path("mods/papermon/light.glsl").read_text())
 check_datum(Path("mods/papermon"))
 compiler = shutil.which("glslangValidator")
