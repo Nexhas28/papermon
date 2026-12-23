@@ -171,6 +171,7 @@ local function claim(g,x,z,c,rule,left,top,w,h,source)
         obj.art=cutout(obj,g,rule.art)
     end
     g.catalogue[#g.catalogue+1]=obj
+    local props={}
     for j=top,top+h-1 do
         for i=left,left+w-1 do
             local part=g:at(i,j)
@@ -178,9 +179,12 @@ local function claim(g,x,z,c,rule,left,top,w,h,source)
             -- Only a complete support can introduce a one-cell prop. The
             -- support keeps its full footprint and draws the prop in place.
             local item=rule.contents and rule.contents[part.mid]
-            if item then claim(g,i,j,part,item,i,j,1,1,"pattern") end
+            if item then props[#props+1]={i,j,part,item} end
         end
     end
+    -- Claimed from inside the loops above, a prop now and then took the
+    -- next cell too. LuaJIT 2.1 can compile that recursion wrongly.
+    for _,p in ipairs(props) do claim(g,p[1],p[2],p[3],p[4],p[1],p[2],1,1,"pattern") end
     return obj
 end
 
