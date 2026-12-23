@@ -18,9 +18,11 @@ It also includes a Crystal preview covering the upstairs bedroom in New Bark Tow
 
 ### Three views
 
-| 3D | Original | HGSS |
+All three screenshots show the same spot on Silph Co. 4F. **Off** shows FireRed’s native graphics.
+
+| 3D | Off | HGSS |
 | --- | --- | --- |
-| ![Pallet Town in the 3D view](docs/images/pallet-town-3d.jpg) | ![Pallet Town in the Original view](docs/images/pallet-town-original.jpg) | ![Pallet Town in the HGSS view](docs/images/pallet-town-hgss.jpg) |
+| ![Silph Co. in 3D](docs/images/silph-co-3d.png) | ![Silph Co. with Papermon off](docs/images/silph-co-off.png) | ![Silph Co. in HGSS](docs/images/silph-co-hgss.png) |
 
 ## Install
 
