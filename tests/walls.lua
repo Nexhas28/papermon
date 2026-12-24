@@ -6,7 +6,7 @@ function art.pixel(_,tile,x,z)
     return tile(x,z)
 end
 function art.extent(ts,id) return ts[id].extent end
-local modules={art=art,water={}}
+local modules={art=art,water={},instances={}}
 local import=assert(loadfile("tools/papermon_modules.lua"))(modules)
 local Walls,Cornice,Flooring=import("walls"),import("cornice"),import("flooring")
 local Mesh,Stairs=import("mesh"),import("stairs")
@@ -2874,6 +2874,118 @@ do
         end
     end
     for pixel=32,79 do assert(spans[pixel],"break in shutter post at folded header") end
+end
+-- The Power Plant paints a T two rows above its footprint. Its stem
+-- crosses the horizontal lid, and two fixtures obscure the front.
+do
+    local plant=import("powerplant")
+    local g,paint=room(),{}
+    g.primary,g.layout=plant.pair,{width=8,height=10}
+    function g:motif(pair,rows)
+        assert(pair==self.primary and rows[1][1]==0x28d and rows[2][1]==0x295)
+        return 3,3
+    end
+    local function put(x,z,id,coll,half)
+        local c=g:put(x,z,coll or 7,stripes,half)
+        c.mid,c.pair,c.beh=id,g.primary,8
+        return c
+    end
+    for z=0,9 do for x=0,7 do put(x,z,0x29f,0x2b) end end
+    put(3,0,0x290,0x2b)
+    put(3,1,0x298)
+    for x,id in ipairs({0x2a1,0x2a2,0x2a4,0x2a2,0x2a3}) do
+        put(x,2,id,x~=3 and 0x2b or 7)
+        put(x,3,0x28d)
+        put(x,4,0x295)
+    end
+    put(2,4,0x2ee).stamp="console"
+    put(4,4,0x2e8)
+    g.panel[g.key(4,4)]=0x295
+    put(6,2,0x2a2,0x2b)
+    put(6,3,0x28d) -- no solid support below
+    for z=2,4 do put(7,z,0x297,7,0) end
+    put(2,9,0x2aa)
+    put(6,9,0x2ac)
+    for x=3,5 do put(x,9,0x2c6+x).fringe=true end
+    local m=Mesh.new({getDimensions=function() return 16,16 end})
+    plant.plan(m,g,paint,{base=42,[0x29f]=43})
+    assert(g:at(1,2).wallOwner==4 and not g:at(1,2).wall and paint[g.key(1,2)]==43,"lid left in walking lane")
+    assert(not g:at(6,2).wallOwner and not g:at(6,4).wall,"wall across unsupported floor")
+    for z=2,4 do
+        local c=g:at(3,z)
+        assert(c.wall and c.wallOwner==z,"stem lost at junction")
+    end
+    local area,perimeter,sills,front=0,0,0,{}
+    for i=1,#m.vertices,4 do
+        local a,b=m.vertices[i],m.vertices[i+2]
+        if a[3]>=9 then
+            assert(math.max(a[1],b[1])<=3 or math.min(a[1],b[1])>=6,"sill across exit mat")
+            if a[7]==1 then sills=sills+1 end
+        elseif a[7]==1 then
+            assert(near(a[2]*Mesh.indoorRise,2*Mesh.indoorDepth) and a[5]==a[3]-2,"misaligned lid")
+            assert(a[1]<7 or b[1]==7.5,"outer return widened")
+            area=area+(b[1]-a[1])*(b[3]-a[3])
+        else
+            perimeter=perimeter+math.abs(b[1]-a[1])+math.abs(b[3]-a[3])
+            if a[8]==1 and a[3]==5 then
+                assert(a[5]==3 and b[5]==5,"wrong wall courses")
+                front[a[1]]=a[4]
+            end
+        end
+    end
+    -- Seven joined squares have sixteen exposed edges. The isolated
+    -- half-width return adds three more units of exposed wall.
+    assert(area==7.5 and perimeter==19 and sills==2,"missing lid, internal face or broken sill")
+    assert(front[1]==1 and front[5]==5 and front[2]==3 and front[4]==3,"wrong backing beside a fixture")
+    local panel=Mesh.new(m.texture)
+    import("motifs").panel(panel,g,2,4,18,8)
+    assert(#panel.vertices>0,"missing control panel")
+    for _,v in ipairs(panel.vertices) do
+        assert(v[3]>=5 and v[3]<=5.5,"control panel buried in wall or blocking the aisle")
+    end
+end
+-- The two halves of the electrical box must lift off the same wall.
+-- Check the projected bottom edge, including the depth of the lid.
+do
+    local plant,catalogue=import("powerplant"),import("catalogue")
+    local g=room()
+    g.primary,g.layout=plant.pair,{width=8,height=10}
+    function g:motif() return 5,0 end
+    for z=0,9 do for x=0,7 do
+        local c=g:put(x,z,0x2b)
+        c.mid,c.pair=0x29f,g.primary
+    end end
+    for z,id in ipairs({0x2a2,0x2b9,0x2ba}) do
+        local c=g:at(2,z)
+        c.mid,c.coll=id,z==1 and 0x2b or 7
+    end
+    catalogue.scan(g)
+    local box=catalogue.anchor(g,2,3)
+    assert(box and box.root=="power_box" and box.art[4]==14)
+    local m=Mesh.new({getDimensions=function() return 16,16 end})
+    plant.plan(m,g,{},{base=42})
+    local backing,door,latch,low=false,0,0,math.huge
+    for _,v in ipairs(m.vertices) do
+        if v[9]==Mesh.wallArt then
+            if v[8]==1 then
+                assert(v[4]>=5,"flat box left behind the case")
+                backing=true
+            end
+        else
+            local depth=(v[3]-4)*16
+            assert(depth>=0 and depth<4 and v[1]>=2.125 and v[1]<=2.875)
+            low=math.min(low,16*v[2]*Mesh.indoorRise/Mesh.indoorDepth-depth)
+            if v[9]==21 and v[8]>.99 then
+                if near(v[13],2+5/16) then door=depth end
+                if near(v[13],2+10/16) then latch=depth end
+            end
+        end
+    end
+    assert(backing and box.drawn and near(low,8),"case shifted over the baseboard")
+    assert(door>3 and latch>door,"flat door or missing latch")
+    g:at(2,2).mid=0x28d
+    catalogue.scan(g)
+    assert(not catalogue.anchor(g,2,3),"box without a lid")
 end
 -- Wall openings: a walk-through warp painted as a dark hole is cut out of
 -- the face and given depth. Cast reference-pitch rays through the room and

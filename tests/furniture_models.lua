@@ -475,6 +475,58 @@ do
     instances.place=nil
 end
 
+-- A pile consists of separate closed fragments. No rotation can cross
+-- a cell boundary, and even the loose chips stay on the stone artwork.
+do
+    local pile=module("stonepile")
+    local g,seen,placed={contact=noop},{},{}
+    local mask=pile.art[5]
+    local function inside(x,y)
+        for _,span in ipairs(mask) do
+            if y>=span[1] and y<span[2] then return x>=span[3] and x<span[4] end
+        end
+        return x>=0 and x<15 and y>=0 and y<15
+    end
+    function instances.place(grid,draw,x,y,z,sx,sy,sz,u,v)
+        assert(grid==g and x==u and z==v and y==0 and sx==1 and sz==1)
+        assert(not placed[x] or placed[x]==draw,"rubble moved on rebuild")
+        placed[x]=draw
+        if seen[draw] then return end
+        seen[draw]=true
+        local m=Mesh.new({getDimensions=function() return 16,16 end})
+        draw(m)
+        local edges,feet,high={},0,0
+        local function key(a) return ("%.6f %.6f %.6f"):format(a[1],a[2],a[3]) end
+        for i,vtx in ipairs(m.vertices) do
+            local x0,h,z0=vtx[1],vtx[2]*sy,vtx[3]
+            assert(x0>=0 and x0<=1 and z0>=0 and z0<=1 and h>=0 and h<.75,"rubble outside its footprint")
+            high=math.max(high,h)
+            for row=math.floor(vtx[14]*16),math.ceil(vtx[16]*16)-1 do
+                for col=math.floor(vtx[13]*16),math.ceil(vtx[15]*16)-1 do
+                    assert(inside(col,row),"floor on broken stone")
+                end
+            end
+            if i%3==1 and vtx[7]<-.99 then
+                assert(h==0,"inverted stone face")
+                feet=feet+1
+            end
+        end
+        for i,id in ipairs(m.indices) do
+            local a,b=key(m.vertices[id]),key(m.vertices[m.indices[i%3==0 and i-2 or i+1]])
+            assert(a~=b and not edges[a..":"..b],"doubled rubble edge")
+            edges[a..":"..b]=b..":"..a
+        end
+        for _,reverse in pairs(edges) do assert(edges[reverse],"open stone face") end
+        assert(feet>12 and high>.35,"missing rubble fragments")
+    end
+    for x=0,3 do pile.place(g,x,0) end
+    for x=0,3 do
+        assert(placed[x] and placed[x]~=placed[x-1],"repeating stone orientation")
+        pile.place(g,x,0)
+    end
+    instances.place=nil
+end
+
 -- Check the production masks against the art actually drawn. Every
 -- sampled row keeps its native pitch, including the cloth's corner.
 do

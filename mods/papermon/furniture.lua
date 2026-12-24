@@ -248,7 +248,9 @@ return function(pattern)
     pattern(lab,"lab_screen","Laboratory console",{{0x31a},{0x322},{0x32a}},
         {owner="interior.lua",az=1,art={0,13,16,26}})
     panel("building__rom_082d4eb4",0x298,0x2a0,0x2a8,12)
-    local power="building__rom_082d4e9c"
+    local power=module("powerplant").pair
+    pattern(power,"plant_rubble","Rubble",{{{0x2b5,0x2b6,0x2e2}}},{owner="stonepile.lua",art=module("stonepile").art})
+    pattern(power,"power_box","Power box",{{0x2b9},{0x2ba}},{owner="powerplant.lua",az=1,art={2,10,12,14}})
     for _,head in ipairs({0x2e8,0x2eb}) do
         local rows={}
         for i=head,head+24,8 do rows[#rows+1]={i,i+1,i+2} end
