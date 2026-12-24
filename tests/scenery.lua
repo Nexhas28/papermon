@@ -1329,6 +1329,85 @@ do
     modules.instances.upload=noop
 end
 
+-- More logic ticks per draw must not force a new field on every speed
+-- change. Drive the same scheduler on desktop and phone, including a
+-- speed change at a corner and a bike covering a whole tile per draw.
+do
+    local function layout(w,h)
+        return {mapType=3,midLayout={width=w,height=h,_revision=1}}
+    end
+    local function visit(def,x,z,speed,immediate)
+        local before=clock
+        local g,mesh,view=Scenery.acquire(def,x,z,14,9,false,maps,nil,speed)
+        visibleMesh=mesh
+        assert(g.painted and mesh.x==g.x0 and mesh.z==g.z0,"partial fast field")
+        if view then x,z=x+view.dx,z+view.dz end
+        if not immediate then
+            assert(clock-before<(Scenery.mobile and .0223 or .0083),"fast movement stalled at "..x..","..z)
+        end
+        local limit=Scenery.mobile and 14.4 or 7.4
+        assert(math.abs(x-g.cx)<limit+(g.extraX or 0) and math.abs(z-g.cz)<limit+(g.extraZ or 0),
+            "fast camera escaped the visible patch")
+        return g
+    end
+    World.world={}
+    local town=layout(48,40)
+    local old=visit(town,1,1,1,true)
+    local count=builds
+    populateRows=40
+    assert(visit(town,1,1,2)==old and not Scenery.canReuse(town))
+    for i=1,40 do visit(town,1,1,i%2==0 and 4 or 2) end
+    local city=visit(town,1,1,1)
+    assert(old.released and builds==count+1 and Scenery.canReuse(town),"speed toggle restarted preparation")
+    populateRows=0
+    for _,speed in ipairs({1,2,3,4,10,200,1}) do
+        for i=1,48 do assert(visit(town,i,20,speed)==city) end
+    end
+    assert(builds==count+1,"rebuilt a covered town")
+    town.midLayout._revision=2
+    assert(visit(town,2,2,4,true).revision==2 and city.released,"fast field ignored a map edit")
+    for _,mobile in ipairs({false,true}) do
+        Scenery.mobile=mobile
+        buildSteps=mobile and 800 or 400
+        -- Turn just after work starts. A replacement behind the camera
+        -- would need a second build almost immediately.
+        local field=layout(160,80)
+        visit(field,50,40,4,true)
+        local current
+        for _=1,60 do current=visit(field,50,40,4) end
+        for x=51,63 do visit(field,x,40,4) end
+        assert(not Scenery.canReuse(field),"expected a pending window at the turn")
+        for x=62,47,-1 do assert(visit(field,x,40,4)==current,"published a window behind the bike") end
+        assert(Scenery.canReuse(field),"kept building after a reversal")
+        -- Both axes are near the midpoint. The next step goes south
+        -- instead of continuing east, so the new patch must cover both.
+        visit(field,62,52,4)
+        visit(field,63,52,4)
+        for z=53,77 do visit(field,63,z,4) end
+        assert(current.released and Scenery.canReuse(field),"missed the turn onto the second axis")
+        local route=layout(24,160)
+        World.world={{def=town,ox=-12,oy=-40}}
+        visit(route,12,150,4,true)
+        for _=1,60 do visit(route,12,150,4) end
+        count=builds
+        for z=149,0,-1 do visit(route,12,z,z<75 and 1 or 4) end
+        assert(builds-count<=4,"short strides kept rebuilding the fast route")
+        World.world={{def=route,ox=12,oy=40}}
+        local g
+        for i=1,96 do g=visit(town,24,40-i/4,2) end
+        assert(g.def==town,"fast crossing failed to change origin")
+        World.world={}
+        -- Even the first step can skip the entire normal guard band.
+        visit(route,12,0,200,true)
+        count=builds
+        for i=1,10 do visit(route,12,i*15,200,true) end
+        assert(builds-count<=5,"extreme fast-forward rebuilt on every draw")
+    end
+    Scenery.mobile=false
+    buildSteps=120
+    World.world={}
+end
+
 -- A compact city walk must not rebuild terrain, even at the far gates.
 do
     Scenery.compact=true

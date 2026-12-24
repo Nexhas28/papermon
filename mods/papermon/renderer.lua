@@ -538,7 +538,7 @@ local function render(ctx)
     local view,final,ping,pong=buffers.view,buffers.final,buffers.ping,buffers.pong
     local volume,depth=buffers.volume,buffers.depth
     local previous,relative=grid
-    grid,scenery,relative=Scenery.acquire(def,x,z,width,height,resized,ctx.game.data.maps,officeDepth)
+    grid,scenery,relative=Scenery.acquire(def,x,z,width,height,resized,ctx.game.data.maps,officeDepth,ctx.game._frameSpeed)
     if not grid or not scenery then return end
     if compact and grid~=previous then grid.projected=nil end
     local dx,dz=relative and relative.dx or 0,relative and relative.dz or 0

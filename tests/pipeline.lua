@@ -424,13 +424,17 @@ do
     assert(atlasClears == nonCompactClears, "non-compact grid performed periodic full atlas repaint")
     -- Two host flips between draws return the painted image and clear its
     -- pending slots. Emulate the double-buffered host flush, shared by two grids.
-    local flipHost = {ensureAlt = function() end, quad = function(_, slot) return slot end}
-    function flipHost.flush(fts, under)
-        if not under then return end
-        local img, alt = fts.image, fts.imageAlt
+    local flipHost = {ensureAlt = function() end, quad = tiles.quad, overQuad = tiles.quad}
+    local function swap(fts, base, other, dirty)
+        local img, alt = fts[base], fts[other]
         fts._pend[alt] = {}
-        fts._pend[img] = {slots = fts._dirtyUnder}
-        fts._dirtyUnder, fts.image, fts.imageAlt = nil, alt, img
+        fts._pend[img] = {slots = dirty, full = not dirty or not next(dirty)}
+        fts[base], fts[other] = alt, img
+    end
+    function flipHost.flush(fts, under, over)
+        if under then swap(fts, "image", "imageAlt", fts._dirtyUnder) end
+        if over then swap(fts, "overImage", "overImageAlt", fts._dirtyOver) end
+        fts._dirtyUnder, fts._dirtyOver = nil, nil
     end
     host["src.core.game3.tileset_native"] = flipHost
     local FlipGrid = loader({}, function() return {} end)
@@ -438,11 +442,12 @@ do
     FlipGrid = loader({}, function() return {} end)
     host["src.core.game3.tileset_native"] = tiles
     local A, B = {}, {}
-    local fts = {image = A, imageAlt = B, _pend = {}}
+    local fts = {image = A, imageAlt = B, overImage = {}, overImageAlt = {}, _pend = {}}
     local function flipGrid()
         local fg = setmetatable({x0 = 0, x1 = 3, z0 = 0, z1 = 3, compact = true, batches = {},
             texture = {getDimensions = function() return 64, 64 end}}, FlipGrid)
-        fg.batches[fts] = {under = love.graphics.newSpriteBatch(), positions = {[3] = {0, 0}, [4] = {16, 0}}}
+        fg.batches[fts] = {under = love.graphics.newSpriteBatch(), over = love.graphics.newSpriteBatch(),
+            positions = {[3] = {0, 0}, [4] = {16, 0}}}
         return fg
     end
     love.graphics.newSpriteBatch = function()
@@ -454,20 +459,55 @@ do
     local function flips(...)
         for _, slot in ipairs({...}) do fts._dirtyUnder = {[slot] = true}; flipHost.flush(fts, true, false) end
     end
-    for _, slots in ipairs({{3, 4}, {3, 3}}) do
-        flips(slots[1], slots[2])
-        assert(fts.image == A, "flip emulation drifted")
-        local clears = atlasClears
-        first:paint(); second:paint()
-        assert(atlasClears == clears + 2, "double atlas flip between draws left animated tiles stale")
-        first:paint()
-        assert(atlasClears == clears + 2, "repainted an unchanged atlas")
+    local function checkPaint(grid, ...)
+        local expected, clears, version = {...}, atlasClears, grid.paintVersion
+        local layers, drawn = {[fts.image] = {}, [fts.overImage] = {}}, 0
+        love.graphics.draw = function(image, slot)
+            local layer = assert(layers[image], "stale atlas texture or full batch")
+            assert(not layer[slot], "repeated tile stamp")
+            layer[slot] = true
+            drawn = drawn + 1
+        end
+        grid:paint()
+        assert(atlasClears == clears, "repainted the whole atlas for known changes")
+        assert(drawn == #expected * 2, "unexpected stamp count")
+        for _, slot in ipairs(expected) do
+            assert(layers[fts.image][slot] and layers[fts.overImage][slot], "missing tile layer")
+        end
+        assert(grid.paintVersion == version + (drawn > 0 and 1 or 0), "unexpected atlas invalidation")
     end
+    flips(3, 4)
+    assert(fts.image == A, "flip emulation drifted")
+    checkPaint(first, 3, 4)
+    checkPaint(first)
+    flips(3, 3)
+    checkPaint(first, 3)
+    checkPaint(second, 3, 4)
     flips(4)
     assert(fts._papermonFlips == 5, "reloaded mod counted each flush more than once")
+    checkPaint(first, 4)
+    -- The upper and lower layers can flip independently. Stamp each changed
+    -- location only once per layer, even across a long burst of logic ticks.
+    fts._dirtyUnder, fts._dirtyOver = {[3] = true}, {[4] = true}
+    flipHost.flush(fts, true, true)
+    fts._dirtyOver = {[5] = true}
+    flipHost.flush(fts, false, true)
+    for _ = 1, 100 do flips(3, 5) end
+    checkPaint(first, 3, 4)
+    flips(5, 5)
+    checkPaint(first)
+    -- Missing dirty metadata on one flip invalidates the whole interval,
+    -- including for a grid that missed the frame when the other recovered.
+    love.graphics.draw = function() end
     local clears = atlasClears
+    flipHost.flush(fts, false, true)
+    fts._dirtyOver = {[3] = true}
+    flipHost.flush(fts, false, true)
     first:paint()
-    assert(atlasClears == clears, "single atlas flip skipped incremental replay")
+    flips(4, 4)
+    second:paint()
+    assert(atlasClears == clears + 2, "full tileset update skipped")
+    checkPaint(first, 4)
     _G.love = savedLove
 end
 
