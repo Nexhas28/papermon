@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.12.4
+
+- Walls in the Power Plant now meet at the same height without gaps at corners. (@Nexhas28)
+- The Power Plant’s rubble now appears as piles of broken stone. (@Nexhas28)
+- Power boxes in the Power Plant now have 3D cases, doors and latches. (@Nexhas28)
+- Your Pokémon and its HP bar stay steady while you choose a move or action in Battle Scenes. (@Nexhas28)
+- Battle Scenes no longer cuts off the tops of tall Pokémon from sprite mods. (@poooooby)
+- Animated Pokémon from sprite mods keep a consistent size in battle. (@poooooby)
+
 ## 1.12.3
 
 - Running and cycling in 3D are smoother at 2× and 4× speed. (@Nexhas28)
