@@ -621,7 +621,7 @@ local function render(ctx)
         end
         local reflected=Water.render(grid,scenery,people,gate,cam,U.centre,w,h,t,sceneShader,U.walker,props)
         selectScene(reflected,displayLight,trayLight)
-        framing=Focus.project(grid,cam,U.centre,U.focus,w,h)
+        framing=Focus.project(grid,cam,U.centre,U.focus,w,h,not mobile and grid.outdoor and people and outline)
     end
     Mesh.cull(grid,x,z,cam,width,height)
     local background,fieldDepth=view,depth
@@ -659,8 +659,8 @@ local function render(ctx)
         return final
     end
     if not fieldDepth then G.discard(false,true) end
-    if framing.image then
-        G.setCanvas({framing.image,depth=true})
+    if framing.target then
+        G.setCanvas({framing.target,depth=true})
         G.clear(.047,.06,.098,0,0,1)
         G.setColorMask(true,true,true,false)
         G.setBlendMode("replace","premultiplied")
@@ -718,7 +718,7 @@ local function render(ctx)
     overwrite(final)
     G.setShader(lens)
     lens:send("haze",pong)
-    lens:send("revealed",framing.image or view)
+    lens:send("revealed",framing.target or view)
     lens:send("geometry",depth or view)
     lens:send("atmosphere",lighting and volume or view)
     if lighting then

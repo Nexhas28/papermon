@@ -1177,6 +1177,38 @@ do
     buildSteps=120
 end
 
+-- Reproduce the Route 2 turn across y=70. Moving east keeps the distance
+-- to the old centre at three tiles until the camera passes x=12.
+do
+    buildSteps=480
+    local start=frame(b,9,72,true)
+    for i=1,12 do frame(b,9,72-i/4,false,.0083) end
+    local g
+    for i=1,64 do g=frame(b,9+i/4,69,false,.0083) end
+    assert(start.released and g.cx>=19,"terrain did not follow the turn")
+    buildSteps=120
+end
+
+-- A zoomed-out landscape can cost more than the usual 8 ms per draw
+-- allows. Do not leave most of the build to the last frame of a ride.
+do
+    local function ride(z,steps,ticks,repeatDraw)
+        buildSteps=steps
+        local start=frame(b,0,z,true)
+        local previous=uploads
+        for i=1,20*ticks do
+            frame(b,i/ticks,z,false,.0223)
+            if repeatDraw then frame(b,i/ticks,z,false,.0223) end
+        end
+        assert(start.released and uploads>=previous+3,"terrain fell behind the bike")
+    end
+    ride(130,1200,4)
+    ride(160,600,2)
+    -- Same average speed as the first ride, with uneven camera updates.
+    ride(190,1200,2,true)
+    buildSteps=120
+end
+
 -- A connected sheet can take several movement frames to arrive. Leave
 -- enough time for a denser neighbour even after those empty slices.
 do
@@ -1275,7 +1307,10 @@ do
         buildSteps=1480
         local limit=ticks==2 and .0223 or .0163
         walk(1,0,6,ticks,limit,true)
-        walk(0,1,30,ticks,limit)
+        local count=builds
+        walk(0,1,1,ticks,limit,true)
+        assert(builds==count+1,"mobile field did not redirect on the turn")
+        walk(0,1,29,ticks,limit)
     end
     -- No late catch-up or oversized early slices on a steady ride.
     x,z,buildSteps=0,1000,800
@@ -1352,6 +1387,7 @@ do
     end
     World.world={}
     local town=layout(48,40)
+    town.mapType=2
     local old=visit(town,1,1,1,true)
     local count=builds
     populateRows=40
@@ -1406,6 +1442,73 @@ do
     Scenery.mobile=false
     buildSteps=120
     World.world={}
+end
+
+-- Cross Route 2's southern boundary and turn east at y=69. The padded
+-- route has to pass validation even while its first rows are being read.
+do
+    local town={mapType=2,midLayout={width=48,height=40,_revision=1}}
+    local road={mapType=3,midLayout={width=24,height=80,_revision=1}}
+    local east={mapType=3,midLayout={width=84,height=20,_revision=1}}
+    local function visit(def,x,z,width,speed)
+        width=width or 28
+        survey=width==40 and 15 or width==28 and 10 or 8
+        local g,mesh=Scenery.acquire(def,x,z,width,width/1.5,false,maps,nil,speed)
+        visibleMesh=mesh
+        return g
+    end
+    World.world={{def=road,ox=12,oy=-80}}
+    local approach=visit(town,21,0)
+    assert(approach.extraZ==5 and not approach.resident,"town did not overlap the route")
+    World.world={{def=town,ox=-12,oy=80}}
+    local count=builds
+    populateRows=40
+    -- The host changes maps one cell before landing. The camera also
+    -- includes the player's centre and a vertical framing offset.
+    assert(visit(road,9.5,80.73)==approach,"lost the crossing frame")
+    for i=1,88 do visit(road,9.5,80.73-i/8) end
+    populateRows=0
+    local g=visit(road,9,69)
+    assert(g.def==road and g.resident and builds==count+1,"restarted the route build")
+    for i=1,32 do assert(visit(road,9+i/4,69)==g) end
+    for z=0,79 do
+        local speed=z<20 and 1 or z<60 and 4 or 1
+        assert(visit(road,8,z,28,speed)==g,"speed change replaced the resident route")
+    end
+    assert(Scenery.canReuse(road) and builds==count+1,"turn or ride started another patch")
+    buildSteps=1200
+    town.midLayout._revision=2
+    assert(visit(road,8,79)~=g and g.released,"resident route missed a neighbour edit")
+    -- Leaving the overlap should build the town entrance and one more
+    -- patch. Projecting from the shifted centre repeatedly loses work.
+    World.world={{def=road,ox=12,oy=-80}}
+    count=builds
+    for i=0,40 do
+        local started=clock
+        g=visit(town,20,i/4)
+        assert(clock-started<.0223,"stalled on the return to town")
+    end
+    assert(g.def==town and builds==count+2,"restarted the town patch on departure")
+    buildSteps=120
+    World.world={{def=east,ox=48,oy=10}}
+    approach=visit(town,47.5,20.73)
+    assert(approach.extraX==5 and not approach.resident,"lost the eastbound overlap")
+    World.world={{def=town,ox=-48,oy=-10}}
+    count=builds
+    for i=0,44 do g=visit(east,i/4-.5,10.73) end
+    assert(g.def==east and builds==count+1,"restarted the eastbound route")
+    count=builds
+    for x=0,83 do assert(visit(east,x,10)==g) end
+    assert(g.resident and builds==count and Scenery.canReuse(east),"route did not cover its full width")
+    assert(visit(east,2,10,14)~=g and g.released,"zoom change kept the wrong field")
+    World.world={}
+    assert(not visit(road,9,69,40).resident,"extreme zoom exceeded the route budget")
+    local large={mapType=3,midLayout={width=80,height=80,_revision=1}}
+    local long={mapType=3,midLayout={width=112,height=12,_revision=1}}
+    assert(not visit(large,8,20).resident and not visit(long,4,4).resident,"oversized route retained")
+    Scenery.mobile=true
+    assert(not visit(road,9,72,14).resident,"desktop route allocation on mobile")
+    Scenery.mobile=false
 end
 
 -- A compact city walk must not rebuild terrain, even at the far gates.
