@@ -369,7 +369,8 @@ local function directory(p)
         p:plane(point(x,t,0),point(X,t,0),point(X,b,0),point(x,b,0),x,t-8,X-x,b-t,1.14,21)
         p.m:solid(point(X,t,-1),point(x,t,-1),point(x,b,-1),point(X,b,-1),frame)
         for _,i in ipairs({x,X}) do
-            p.m:solid(point(i,t,-1),point(i,t,0),point(i,b,0),point(i,b,-1),frame)
+            if i==x then p.m:solid(point(i,t,-1),point(i,t,0),point(i,b,0),point(i,b,-1),frame)
+            else p.m:solid(point(i,t,0),point(i,t,-1),point(i,b,-1),point(i,b,0),frame) end
         end
     end
     panel(2,14,0,1)

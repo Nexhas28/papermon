@@ -141,9 +141,9 @@ vec4 effect(vec4 color,Image unused,vec2 coord,vec2 screen) {
         gloss=smoothstep(.86,.89,chop*.72+swell*.42);
     }
     if (kind==8.) return vec4(mix(albedo,hazeColor,haze.x*.35*(1.-exp(-max(0.,world.z-haze.y)*haze.z))),max(smoothstep(focus.x,focus.y,world.z),1.-smoothstep(focus.z,focus.w,world.z)));
-    float light=lit(world);
     float turn=dot(n,toLight);
     if (kind==1. || kind==6.) turn=turn*.72+.28;
+    float light=(turn>0. || kind==1. || kind==6. || gloss>0.) ? lit(world) : 0.;
     vec3 shade=mix(bounceColor,skyColor,.5+.5*n.y);
     vec3 c=albedo*(shade+sunColor*max(turn,0.)*light);
     // Sunlight shining through thin leaves.

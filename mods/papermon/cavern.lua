@@ -239,22 +239,32 @@ local panels={
 -- Elsewhere the matte only lies beyond painted rock and stays open.
 -- Read the whole layout, since a patch may not reach the chambers.
 local chambered=setmetatable({},{__mode="k"})
+local dirs={{-1,0},{1,0},{0,-1},{0,1}}
 local function blank(ts,id) return id and Art.extent(ts,id).n==0 end
 local function chambers(g)
     local l=g.layout
     if not l then return false end
-    if chambered[l]~=nil then return chambered[l] end
+    local rev=l._revision
+    local cached=chambered[l]
+    if cached and cached.revision==rev then return cached.found end
     local ts,found=g.sources[g.primary],false
-    for j=0,l.height-1 do for i=0,l.width-1 do
-        local coll=l:collAt(i,j)
-        if not found and coll~=7 and coll~=255 and not blank(ts,l:midAt(i,j)) then
-            for _,d in ipairs({{-1,0},{1,0},{0,-1},{0,1}}) do
-                local a,b=i+d[1],j+d[2]
-                if a>=0 and b>=0 and a<l.width and b<l.height and blank(ts,l:midAt(a,b)) then found=true end
+    for j=0,l.height-1 do
+        for i=0,l.width-1 do
+            local coll=l:collAt(i,j)
+            if coll~=7 and coll~=255 and not blank(ts,l:midAt(i,j)) then
+                for _,d in ipairs(dirs) do
+                    local a,b=i+d[1],j+d[2]
+                    if a>=0 and b>=0 and a<l.width and b<l.height and blank(ts,l:midAt(a,b)) then
+                        found=true
+                        break
+                    end
+                end
+                if found then break end
             end
         end
-    end end
-    chambered[l]=found
+        if found then break end
+    end
+    chambered[l]={revision=rev,found=found}
     return found
 end
 local function matte(g,x,z)
@@ -343,6 +353,15 @@ function Cave.draw(m,g)
     end
     local fill=flat and 0 or Cave.borderHeight(caps,g.bankHeight)
     g.fillHeight=fill
+    for z=s.z0,s.z1 do
+        for x=s.x0,s.x1 do
+            local c=g:at(x,z)
+            if c and c.outlet then
+                local below=g:at(x,z+1)
+                c.springPool=below and below.plate or 0
+            end
+        end
+    end
     if g.survey then g:crop() end
     if g.geology.sky then Forms.sky(m,g) end
     local profile=g.geology.built and panels or walls

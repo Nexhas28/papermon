@@ -291,7 +291,7 @@ function W.thicket(seed)
     local s=new()
     local function rnd(a,b) return hash(a*3.71+seed*9.3,(b or 0)+seed) end
     for i=1,120 do
-        local x,z=(i-.5)/60-1,rnd(i,5)*.8-.4
+        local x,z=(i-.5)/30-1,rnd(i,5)*.8-.4
         if i>60 then x=x-2 end
         local bend=.3+.7*rnd(i,1)
         sprout(s,i,{x,z},rnd(i,2)*6.2832,(.50+.26*rnd(i,3))*(1-.25*math.abs(x)^4),.030+.022*rnd(i,4),.20*bend,bend,
@@ -547,7 +547,23 @@ function W.volcano(seed)
             local c=hot and {1,.50-.12*(1-t),.16} or {mix(.21,.33,m),mix(.17,.25,m),mix(.18,.23,m)}
             loop[j]=s:vertex(sin(a)*r,t*.62+.02*(hash(j,k+seed)-.5),cos(a)*r,hot and 8 or matte,c[1],c[2],c[3])
         end
-        if prev then for j=0,23 do s:quad(prev[j],prev[(j+1)%24],loop[(j+1)%24],loop[j]) end end
+        if prev then
+            for j=0,23 do
+                local n=(j+1)%24
+                local i1,i2,i3,i4=prev[j],prev[n],loop[n],loop[j]
+                local v1,v2,v3,v4=s.vertices[i1],s.vertices[i2],s.vertices[i3],s.vertices[i4]
+                if v1[7]~=v2[7] or v2[7]~=v3[7] or v3[7]~=v4[7] then
+                    local mat=(v1[7]==8 and v4[7]==8) and 8 or matte
+                    local function pick(idx)
+                        local v=s.vertices[idx]
+                        if v[7]==mat then return idx end
+                        return s:vertex(v[1],v[2],v[3],mat,v[8],v[9],v[10],v[11],v[12],v[13])
+                    end
+                    i1,i2,i3,i4=pick(i1),pick(i2),pick(i3),pick(i4)
+                end
+                s:quad(i1,i2,i3,i4)
+            end
+        end
         prev=loop
     end
     return s:smooth()
@@ -555,11 +571,11 @@ end
 -- A pool of lava, flat on the ground, with a dark crust around it.
 function W.magma(seed)
     local s=new()
-    -- The rim blends from material 8 down to 0, crossing moving water (7).
+    -- Keep lava (8) and crust (0) vertices separate so kind never blends across water (7).
     s.animated=true
     local middle=s:vertex(0,.022,0,8,1,.80,.36)
     local rings={}
-    for k,q in ipairs({{.55,.022,8,1,.56,.18},{.80,.020,8,.90,.30,.10},{1,.012,matte,.16,.11,.11}}) do
+    for k,q in ipairs({{.55,.022,8,1,.56,.18},{.80,.020,8,.90,.30,.10},{.80,.020,matte,.22,.14,.13},{1,.012,matte,.16,.11,.11}}) do
         rings[k]={}
         for j=0,17 do
             local a=j/18*2*pi
@@ -570,7 +586,8 @@ function W.magma(seed)
     for j=0,17 do
         local n=(j+1)%18
         s:tri(middle,rings[1][j],rings[1][n])
-        for k=2,3 do s:quad(rings[k-1][j],rings[k][j],rings[k][n],rings[k-1][n]) end
+        s:quad(rings[1][j],rings[2][j],rings[2][n],rings[1][n])
+        s:quad(rings[3][j],rings[4][j],rings[4][n],rings[3][n])
     end
     return s:smooth()
 end
@@ -647,11 +664,12 @@ function W.palm(seed)
             prev={l,m,o}
         end
     end
+    local first=#s.indices+1
     for i=1,3 do
         local a=i*2.1
         lathe(s,bend+sin(a)*.03,cos(a)*.03,{{.001,.735},{.022,.75},{.026,.77},{.001,.80}},7,matte,function() return .43,.29,.18 end)
     end
-    return s
+    return s:smooth(first)
 end
 
 -- Shallow water with a ragged shore on the near side, then foam and wet sand.

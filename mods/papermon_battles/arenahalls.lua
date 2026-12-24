@@ -44,7 +44,7 @@ hall("indoors",{floor=boards,wall={.86,.79,.66},low={.60,.43,.30},trim={.50,.34,
         put(form("table",R.table),-7.6,12.4,1.15,{turn=.12,contact=1.1})
         put(form("table",R.table),8.2,12.0,1.15,{turn=-.15,contact=1.1})
         for i,q in ipairs({{-5.0,14.6,1.5},{6.3,14.4,1.5},{-9.9,9.4,1.6},{10.0,9.0,1.6},{0,15.6,1.2}}) do
-            put(form("pot",R.pot,{.72,.44,.32}),q[1],q[2],q[3],{contact=.42*q[3]})
+            put(form("terracotta_pot",R.pot,{.72,.44,.32}),q[1],q[2],q[3],{contact=.42*q[3]})
             shrub(put,q[1],q[2],q[3]*.62,i,nil,q[3]*.46)
         end
         put(form("crate",R.crate),-8.2,8.4,.95,{turn=.4,contact=.7})
@@ -61,7 +61,7 @@ hall("office",{floor={style=3,base={.720,.740,.775},deep={.630,.655,.705},bright
         end
         for i,x in ipairs({-10.4,-1.7,1.7,10.4}) do put(form("shelf"..i%2,R.shelf,i%2+1),x,16.2,1.0,{contact=.9}) end
         for i,q in ipairs({{-3.4,15.2,1.35},{3.5,15.4,1.35},{-6.9,8.0,1.3},{7.4,8.0,1.35},{-10.2,12.4,1.5},{10.4,12.4,1.5}}) do
-            put(form("pot",R.pot,{.90,.91,.93}),q[1],q[2],q[3],{contact=.42*q[3]})
+            put(form("white_pot",R.pot,{.90,.91,.93}),q[1],q[2],q[3],{contact=.42*q[3]})
             shrub(put,q[1],q[2],q[3]*.62,i,nil,q[3]*.46)
         end
     end})
@@ -71,7 +71,7 @@ hall("works",{floor={style=4,base={.560,.575,.620},deep={.490,.505,.555},bright=
     wall={.60,.64,.71},low={.42,.46,.54},trim={.36,.39,.47},sky={.62,.66,.74},sun={.52,.52,.52},bay=3.9,
     place=function(put)
         for i,x in ipairs({-9.4,-7.7,-5.8,-1.0,.8,4.9,7.3,9.1}) do
-            put(form("machine"..i%3,R.machine,i%3+1,i%2==0 and {.40,.90,.78} or {.50,.72,1}),x,15.8,1.12,{contact=.9})
+            put(form("machine"..(i%3).."_"..(i%2),R.machine,i%3+1,i%2==0 and {.40,.90,.78} or {.50,.72,1}),x,15.8,1.12,{contact=.9})
         end
         put(form("pipes",R.pipe,24,{.62,.44,.34}),0,16.4,1,{y=4.4})
         put(form("pipes2",R.pipe,24,{.45,.55,.60}),0,16.5,1,{y=4.95})

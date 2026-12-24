@@ -37,8 +37,15 @@ function O.trace(g,x,z)
         end
     end
     if not dark then return end
+    local darkGrid={}
+    for py=Y0,Y1 do
+        local row=(py-Y0)*48
+        for px=X0,X1 do
+            if ink(g,px,py)==dark then darkGrid[row+px-X0]=true end
+        end
+    end
     local function D(px,py)
-        return px>=X0 and px<=X1 and py>=Y0 and py<=Y1 and ink(g,px,py)==dark
+        return px>=X0 and px<=X1 and py>=Y0 and py<=Y1 and darkGrid[(py-Y0)*48+px-X0]
     end
     local core,seed={},nil
     for py=Y0,Y1 do
@@ -46,8 +53,9 @@ function O.trace(g,x,z)
             local all=true
             for dy=-1,1 do
                 for dx=-1,1 do
-                    if all and not D(px+dx,py+dy) then all=false end
+                    if not D(px+dx,py+dy) then all=false;break end
                 end
+                if not all then break end
             end
             if all then
                 core[py*8192+px]=true
@@ -77,13 +85,16 @@ function O.trace(g,x,z)
     for py=Y0,Y1 do
         local a,b
         for px=X0,X1 do
-            local near=false
-            for dy=-1,1 do
-                for dx=-1,1 do
-                    if region[(py+dy)*8192+px+dx] then near=true end
+            if D(px,py) then
+                local near=false
+                for dy=-1,1 do
+                    for dx=-1,1 do
+                        if region[(py+dy)*8192+px+dx] then near=true;break end
+                    end
+                    if near then break end
                 end
+                if near then a,b=a or px,px end
             end
-            if near and D(px,py) then a,b=a or px,px end
         end
         if a then
             rows[py-Y0]={a,b+1}
@@ -297,8 +308,12 @@ function O.draw(m,g,op,f,t)
     for j=op.top,op.bottom do
         local s=op.rows[j]
         for px=s[1],s[2]-1 do
-            if not cu and ink(g,px,z0*16+j)==op.ink and ink(g,px+1,z0*16+j)==op.ink then cu,cv=px,z0*16+j end
+            if ink(g,px,z0*16+j)==op.ink and ink(g,px+1,z0*16+j)==op.ink then
+                cu,cv=px,z0*16+j
+                break
+            end
         end
+        if cu then break end
     end
     local a,b=op.l/16,op.r/16
     local h=y(op.top)

@@ -37,10 +37,10 @@ for _,x in ipairs({2,13}) do
     for _,y in ipairs({2,4,5,7,8,12,13,15}) do pot[#pot+1]={x,y} end
 end
 local function choose(ts,bank,id,edges)
-    local answer=bank.choice[id]
-    if answer~=nil then return answer end
+    local byEdge=bank.choice[edges]
+    if byEdge and byEdge[id]~=nil then return byEdge[id] end
     local source=Art.tile(ts,id)
-    local best=-math.huge
+    local best,answer=-math.huge,nil
     for mid,info in pairs(bank.tiles) do
         local tile=Art.tile(ts,mid)
         local score=math.min(11,info.n)-math.min(23,2*complexity(ts,tile))
@@ -49,7 +49,8 @@ local function choose(ts,bank,id,edges)
         end
         if score>best or score==best and mid<answer.mid then best,answer=score,info end
     end
-    bank.choice[id]=answer or false
+    if not byEdge then byEdge={}; bank.choice[edges]=byEdge end
+    byEdge[id]=answer or false
     return answer
 end
 local function bank() return {tiles={},choice={}} end

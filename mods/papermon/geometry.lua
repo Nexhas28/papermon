@@ -44,23 +44,45 @@ end
 -- Rotate about local Z, then X, then Y. Translate in pixels before the
 -- existing depth adjustment, cell conversion and support height in Parts:pt.
 local identity={}
+local worldPool={}
 local function transform(p,vertices,pose)
     local sx,sy,sz=1,1,1
     if pose.scale then sx,sy,sz=unpack(pose.scale) end
-    local determinant=sx*sy*sz*(p.depthUnit or 1)
+    local du=p.depthUnit or 1
+    local determinant=sx*sy*sz*du
     assert(determinant~=0,"zero scale collapses geometry")
     local x,y,z=pose[1] or 0,pose[2] or 0,pose[3] or 0
     local cr,sr=math.cos(pose.roll or 0),math.sin(pose.roll or 0)
     local cp,sp=math.cos(pose.pitch or 0),math.sin(pose.pitch or 0)
     local cy,ry=math.cos(pose.yaw or 0),math.sin(pose.yaw or 0)
-    local world={}
-    for i,v in ipairs(vertices) do
-        local a,b,c=v[1]*sx,v[2]*sy,v[3]*sz
-        a,b=cr*a-sr*b,sr*a+cr*b
-        b,c=cp*b-sp*c,sp*b+cp*c
-        world[i]=p:pt(x+cy*a+ry*c,y+b,z+cy*c-ry*a)
+    local inv=1/16
+    local zi=p.depthUnit and du*inv or inv
+    local z0=p.z+(p.depthUnit and (p.depthOffset+z*du)*inv or z*inv)
+    local x0,y0=p.x+x*inv,p.height+y*inv
+    -- Compose scale -> roll (Z) -> pitch (X) -> yaw (Y) into 3x4 affine rows.
+    local m11=(cy*cr+ry*sp*sr)*sx*inv
+    local m12=(-cy*sr+ry*sp*cr)*sy*inv
+    local m13=ry*cp*sz*inv
+    local m21=cp*sr*sx*inv
+    local m22=cp*cr*sy*inv
+    local m23=-sp*sz*inv
+    local m31=(cy*sp*sr-ry*cr)*sx*zi
+    local m32=(cy*sp*cr+ry*sr)*sy*zi
+    local m33=cy*cp*sz*zi
+    for i=1,#vertices do
+        local v=vertices[i]
+        local a,b,c=v[1],v[2],v[3]
+        local w=worldPool[i]
+        local wx=x0+m11*a+m12*b+m13*c
+        local wy=y0+m21*a+m22*b+m23*c
+        local wz=z0+m31*a+m32*b+m33*c
+        if w then
+            w[1],w[2],w[3]=wx,wy,wz
+        else
+            worldPool[i]={wx,wy,wz}
+        end
     end
-    return world,determinant<0
+    return worldPool,determinant<0
 end
 
 -- Shape winding uses (b-a) cross (c-a). Mesh:tri computes the opposite

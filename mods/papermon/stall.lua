@@ -22,7 +22,8 @@ function K.canopy(p,w)
         p:plane(p:pt(.11,h,a),p:pt(w-.11,h,a),p:pt(w-.11,H,b),p:pt(.11,H,b),
             .12,u,w-.24,v,1.04)
         for _,x in ipairs({.13,w-.13}) do
-            p.m:solid(p:pt(x,h,a),p:pt(x,H,b),p:pt(x,28.57,b),p:pt(x,28.57,a),gold)
+            if x==.13 then p.m:solid(p:pt(x,h,a),p:pt(x,H,b),p:pt(x,28.57,b),p:pt(x,28.57,a),gold)
+            else p.m:solid(p:pt(x,H,b),p:pt(x,h,a),p:pt(x,28.57,a),p:pt(x,28.57,b),gold) end
         end
     end
     p:box(.14,28.57,8,w-.14,29.74,10.38,gold)
@@ -37,7 +38,7 @@ function K.crate(p,double)
     p:case(.53,0,.68,15.46,height,15.36,.63,0x888462,0xe6e6bd)
     local n=double and 2 or 1
     for i=0,n-1 do
-        p:front(.52,15.48,10.85*i,10.85*(i+1),15.39,.31,double and i*8 or 8,15.38,7.9,1.12)
+        p:front(.52,15.48,10.85*i,10.85*(i+1),15.39,.31,double and (1-i)*8 or 8,15.38,7.9,1.12)
         p:box(4.99,i*10.85+6.03,15.37,10.97,i*10.85+7.16,16.18,edge)
     end
     p:top(.54,15.46,.74,15.3,height+.03,.53,double and -7.9 or .08,14.94,7.8,1.06)
@@ -112,6 +113,8 @@ function K.plan(g,x,z)
                 c.stall=K.crate
             elseif id==0x2ab and g:mid(i,j-1)==0x2a3 then
                 c.stall,c.stallArg=K.crate,true
+                local above=g:at(i,j-1)
+                if above then above.infill=1 end
             elseif id==0x2bb then c.stall=K.planter
             elseif id==0x2b9 or id==0x2bc then c.stall=K.jar
             elseif id==0x2a1 and g:mid(i,j-1)==0x2a0 then

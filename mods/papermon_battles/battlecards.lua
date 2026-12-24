@@ -21,30 +21,60 @@ local types={[0]={.62,.62,.55},{.76,.28,.22},{.52,.60,.88},{.62,.32,.66},{.80,.6
         {.36,.30,.28}}
 local ailments={{"PSN",.62,.32,.66},{"PAR",.80,.64,.14},{"SLP",.44,.48,.56},{"FRZ",.30,.62,.78},{"BRN",.84,.36,.20}}
 
-local fonts={}
+local fonts,fontOrder={},{}
 local zoom=1
+local maxFonts=24
+local outlines={}
+for i=0,7 do
+    local a=i*math.pi/4
+    outlines[i+1]={math.cos(a)*1.6,math.sin(a)*1.6+.5}
+end
+local function releaseFont(f)
+    if f and f.release then f:release() end
+end
+function C.dispose()
+    for _,f in pairs(fonts) do releaseFont(f) end
+    fonts,fontOrder={},{}
+end
 -- Call with the size of one unit in screen pixels before drawing.
-function C.begin(scale) zoom=scale end
+function C.begin(scale)
+    if scale~=zoom then
+        C.dispose()
+        zoom=scale
+    end
+end
 local function font(size)
     local px=max(6,floor(size*zoom+.5))
-    if not fonts[px] then fonts[px]=G.newFont(px,"normal",1) end
-    return fonts[px],1/zoom
+    local f=fonts[px]
+    if not f then
+        if #fontOrder>=maxFonts then
+            local oldest=table.remove(fontOrder,1)
+            releaseFont(fonts[oldest])
+            fonts[oldest]=nil
+        end
+        f=G.newFont(px,"normal",1)
+        fonts[px]=f
+        fontOrder[#fontOrder+1]=px
+    end
+    return f,1/zoom
 end
 
-local function width(text,size)
-    local f,k=font(size)
+local function width(text,size,f,k)
+    if not f then f,k=font(size) end
     if text~="" and f:hasGlyphs(text) then return f:getWidth(text)*k+1 end
     return GameFont.measure(text)*size/12
 end
 -- align: 0 starts at x, .5 centres on it, 1 ends there.
 local function label(text,x,y,size,align,limit,color)
     text=tostring(text)
+    if text=="" then return end
     local f,k=font(size)
-    local w=width(text,size)
+    local w=width(text,size,f,k)
     local fit=limit and min(1,limit/w) or 1
     x=x-w*fit*(align or 0)
-    if text=="" then return end
+    color=color or {1,1,1}
     if not f:hasGlyphs(text) then
+        G.setColor(color[1],color[2],color[3],1)
         G.push()
         G.translate(x,y)
         G.scale(size/12*fit,size/12)
@@ -54,15 +84,15 @@ local function label(text,x,y,size,align,limit,color)
     end
     G.setFont(f)
     G.setColor(.02,.03,.07,.85)
-    for i=0,7 do
-        local a=i*math.pi/4
-        G.print(text,x+math.cos(a)*1.6,y+math.sin(a)*1.6+.5,0,k*fit,k)
+    local sx,sy=k*fit,k
+    for i=1,8 do
+        local o=outlines[i]
+        G.print(text,x+o[1],y+o[2],0,sx,sy)
     end
-    color=color or {1,1,1}
     G.setColor(color[1],color[2],color[3],1)
-    G.print(text,x,y,0,k*fit,k)
+    G.print(text,x,y,0,sx,sy)
     -- A second pass, half a unit over, makes the built-in font bold.
-    G.print(text,x+.7,y,0,k*fit,k)
+    G.print(text,x+.7,y,0,sx,sy)
 end
 
 local function plate(points,color,line)
@@ -121,13 +151,15 @@ function C.card(st,side,edgeX,top,time)
     local limit=164
     label(name,x,13,20,0,limit)
     local gender=mon.mon.gender or Pokemon.gender(mon.species,mon.mon.personality)
-    if gender=="M" or gender=="F" then
+    local male=gender=="M" or gender=="male"
+    local female=gender=="F" or gender=="female"
+    if male or female then
         local after=x+min(limit,width(name,20))+7
         local r,g,b=.42,.68,1
-        if gender=="F" then r,g,b=1,.50,.62 end
+        if female then r,g,b=1,.50,.62 end
         G.setColor(r,g,b)
         G.setLineWidth(2)
-        if gender=="M" then
+        if male then
             G.circle("line",after+5,27,4.6)
             G.line(after+8.4,23.4,after+13,18.6,after+8.6,18.6)
             G.line(after+13,18.6,after+13,23)

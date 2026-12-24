@@ -149,7 +149,8 @@ local function threshold(m,g,x,z,w,h,columns)
             face(math.max(l,nextRow[2]),r)
         else face(l,r) end
         for _,i in ipairs({l,r}) do
-            m:solid(p:pt(i,level,back),p:pt(i,level,front),p:pt(i,0,front),p:pt(i,0,back),edge)
+            if i==l then m:solid(p:pt(i,level,back),p:pt(i,level,front),p:pt(i,0,front),p:pt(i,0,back),edge)
+            else m:solid(p:pt(i,level,front),p:pt(i,level,back),p:pt(i,0,back),p:pt(i,0,front),edge) end
         end
     end
     for j=0,h-1 do for i=0,w-1 do

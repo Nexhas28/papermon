@@ -177,6 +177,7 @@ end
 local function pockets(g,region,blocked,rim,stride,W,H,stone)
     local checkpoint=g.checkpoint
     local seen={}
+    local dirs={1,-1,stride,-stride}
     local count=0
     for first,start in pairs(region) do
         count=count+1
@@ -194,7 +195,7 @@ local function pockets(g,region,blocked,rim,stride,W,H,stone)
                     members[a]=true
                     if a.exits or x==0 or z==0 or x==W-1 or z==H-1 or stone(x,z) then open=true end
                 end
-                for _,d in ipairs({1,-1,stride,-stride}) do
+                for _,d in ipairs(dirs) do
                     local j=k+d
                     local b=region[j]
                     if d==stride and rim[j] or d==-stride and rim[k] then
@@ -223,6 +224,7 @@ end
 local function pools(g,plan,region,water,stride,W,H)
     local checkpoint=g.checkpoint
     local seen={}
+    local dirs={1,-1,stride,-stride}
     local count=0
     for first,kind in pairs(water) do
         count=count+1
@@ -236,7 +238,7 @@ local function pools(g,plan,region,water,stride,W,H)
                 local k=queue[pos]
                 local x,z=(k-1)%stride,math.floor((k-1)/stride)
                 if x==0 or z==0 or x==W-1 or z==H-1 then open=true end
-                for _,d in ipairs({1,-1,stride,-stride}) do
+                for _,d in ipairs(dirs) do
                     local j=k+d
                     if water[j] then
                         if water[j]~="falls" and not seen[j] then
@@ -263,11 +265,12 @@ end
 -- either side climbs one course. The foam at its foot can lie level.
 local function falls(region,water,stride,face)
     local links={}
+    local dirs={1,-1,stride,-stride}
     local function floors(first)
         local queue,seen,found={first},{[first]=true},{}
         local pos=1
         while pos<=#queue do
-            for _,d in ipairs({1,-1,stride,-stride}) do
+            for _,d in ipairs(dirs) do
                 local j=queue[pos]+d
                 if not seen[j] then
                     seen[j]=true
@@ -367,6 +370,8 @@ local function levels(g,l,pair,stairEdge,loose,bank,minimum)
     local cap=pair=="sevii_outdoor" and 0x351 or 0x291
     local blocked={}
     local checkpoint=g.checkpoint
+    local Outcrops=g.outdoor and ts and module("outcrops")
+    local CaveForms=g.cave and module("caveforms")
     for z=0,H-1 do
         if checkpoint and z%4==0 then checkpoint(g) end
         for x=0,W-1 do
@@ -375,11 +380,11 @@ local function levels(g,l,pair,stairEdge,loose,bank,minimum)
             -- Blocked stair tiles still carry the same visible flight.
             local id=l:midAt(x,z)
             local jump=g.cave and (behavior[id]==0x39 or behavior[id]==0x3b)
-            rims[k]=g.outdoor and ts and module("outcrops").rearRim(ts,id) or nil
+            rims[k]=Outcrops and Outcrops.rearRim(ts,id) or nil
             if behavior[id]==0x2a and (stairEdge or coll~=7 and coll~=255 and coll~=0x29) then stairs[k]={x,z}
             elseif coll~=7 and coll~=255 and coll~=0x29 and not jump then
                 code[k]=l:elevAt(x,z)
-                rear[k]=g.cave and (behavior[id]==0x32 or module("caveforms").rearRim(ts,id,cap)) and true or nil
+                rear[k]=CaveForms and (behavior[id]==0x32 or CaveForms.rearRim(ts,id,cap)) and true or nil
             -- A line of boulders blocks movement but does not divide
             -- the supporting terrain into separate height regions.
             elseif coll==7 then
@@ -588,7 +593,10 @@ local function levels(g,l,pair,stairEdge,loose,bank,minimum)
     end
     if minimum then
         plan.key=minimum.key
-        found.joined=plan
+        if found and found.revision==l._revision and found.stairEdge==stairEdge
+            and found.loose==loose and found.bank==bank and found.pair==pair then
+            found.joined=plan
+        end
     else cache[l]=plan end
     return plan
 end

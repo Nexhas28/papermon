@@ -2509,3 +2509,171 @@ do
     Inst.upload(g)
     assert(builds==builtAfterStage,"Instances.upload rebuilt staged model")
 end
+
+-- Steps apron and riser cheeks face outward (-X west, +X east), and
+-- fieldflora/reefart safely skip Art when g.sources is absent and cache when present.
+do
+    local Mesh=dofile("mods/papermon/mesh.lua")
+    local Steps=assert(loadfile("mods/papermon/steps.lua"))({},function(name) return name=="mesh" and Mesh or {} end)
+    local tex={getDimensions=function() return 16,16 end}
+    local m=Mesh.new(tex)
+    local sg={steps=true,at=function() return nil end}
+    assert(Steps.tile(m,sg,2,3,{apron=.5}))
+    local apronWest,apronEast=false,false
+    for i=1,#m.indices,3 do
+        local a=m.vertices[m.indices[i]]
+        local b=m.vertices[m.indices[i+1]]
+        local c=m.vertices[m.indices[i+2]]
+        if a[9]<0 and a[1]==b[1] and a[1]==c[1] then
+            if a[1]==2 then assert(a[6]<-.9,"apron west cheek inverted"); apronWest=true
+            elseif a[1]==3 then assert(a[6]>.9,"apron east cheek inverted"); apronEast=true end
+        end
+    end
+    assert(apronWest and apronEast,"missing apron cheeks")
+
+    local s2=Mesh.new(tex)
+    local run={profile={start=0,count=2,stride=8,light=0,dark=4},low=0,high=.5,rise=.25}
+    assert(Steps.tile(s2,sg,2,3,{steps=run}))
+    local stepWest,stepEast=false,false
+    for i=1,#s2.indices,3 do
+        local a=s2.vertices[s2.indices[i]]
+        local b=s2.vertices[s2.indices[i+1]]
+        local c=s2.vertices[s2.indices[i+2]]
+        if a[9]<0 and a[1]==b[1] and a[1]==c[1] then
+            if a[1]==2 then assert(a[6]<-.9,"step west cheek inverted"); stepWest=true
+            elseif a[1]==3 then assert(a[6]>.9,"step east cheek inverted"); stepEast=true end
+        end
+    end
+    assert(stepWest and stepEast,"missing step cheeks")
+
+    local artCalls=0
+    local tileData={}
+    local mockArt={
+        tile=function(_,id)
+            artCalls=artCalls+1
+            tileData[id]=tileData[id] or {}
+            return tileData[id]
+        end,
+        pixel=function(_,tile,x,y)
+            return tile==tileData[0x280] and 0x802020 or ((x+y)%2==0 and 0x802020 or 0x904040)
+        end,
+    }
+    local function fakeMod(name)
+        assert(name=="art","unexpected module: "..tostring(name))
+        return mockArt
+    end
+    local Flora=assert(loadfile("mods/papermon/fieldflora.lua"))({},fakeMod)
+    local Reef=assert(loadfile("mods/papermon/reefart.lua"))({},fakeMod)
+    local noSrc={pixel=function() return nil end}
+    assert(Flora.shrub(noSrc,{pair="p",mid=0x280,coll=7})==false)
+    assert(not Reef.part(noSrc,{pair="p",mid=0x280,coll=7,beh=0x11}))
+    assert(artCalls==0,"loaded Art when g.sources was absent")
+    local withSrc={sources={p={}},pixel=function() return 0x802020 end}
+    assert(Flora.shrub(withSrc,{pair="p",mid=0x280,coll=7})==false and tileData[0x280].isShrub==false)
+    local cachedCalls=artCalls
+    assert(Flora.shrub(withSrc,{pair="p",mid=0x280,coll=7})==false and artCalls==cachedCalls+1)
+    assert(Reef.part(withSrc,{pair="p",mid=0x280,coll=7,beh=0x11})==false and tileData[0x280].reefPart==false)
+end
+
+-- Use the real grid and scheduler together. A 4x travel window can run
+-- out of time before sampling even one row and must still pass validation.
+do
+    local savedLove=_G.love
+    local time=0
+    local host={
+        ["src.core.game3.map"]={current="TOWN_1",world={}},
+        ["src.core.game3.tileset_native"]={
+            _pairs={},
+            get=function() return {image={}} end,
+            slotFor=function() return nil end,
+        },
+        ["src.core.game3.asset_stream"]={},
+        ["src.core.game3.scripting.interaction_scripts"]={behaviors={}},
+    }
+    _G.love={
+        timer={getTime=function() return time end},
+        graphics={
+            newCanvas=function()
+                time=time+.010
+                return {setFilter=noop,release=noop,getDimensions=function() return 64,64 end}
+            end,
+            setCanvas=noop,clear=noop,setBlendMode=noop,
+            getCanvasFormats=function() return {} end,
+        },
+    }
+    local function makeLayout(w,h)
+        return {width=w,height=h,pair="p",_revision=1,
+            midAt=function() return 0 end,collAt=function() return 0 end,elevAt=function() return 0 end}
+    end
+    local def1={mapType=1,pair="p",midLayout=makeLayout(40,40)}
+    local def2={mapType=1,pair="p",midLayout=makeLayout(40,40)}
+    host["src.core.game3.map"].world={{def=def2,ox=40,oy=0}}
+    local mods={}
+    local function loadMod(name)
+        if mods[name] then return mods[name] end
+        if name=="grid" or name=="scenery" then
+            local fn=assert(loadfile("mods/papermon/"..name..".lua"))
+            setfenv(fn,setmetatable({require=function(n) return assert(host[n],n) end},{__index=_G}))
+            mods[name]=fn({},loadMod)
+            return mods[name]
+        end
+        local stub=setmetatable({
+            new=function()
+                return {indices={},vertices={},recycle=noop,
+                    upload=function() return {setTexture=noop,release=noop} end}
+            end,
+            view=function() return 20,8 end,
+            spans=function() return {} end,
+            room=function() return false end,
+        },{__index=function() return noop end})
+        mods[name]=stub
+        return stub
+    end
+    local Scenery=loadMod("scenery")
+    local g1=assert(Scenery.acquire(def1,5,5,16,12,false,nil,nil,1))
+    assert(not g1.window)
+    local sawWindow=false
+    for i=1,80 do
+        local x=8+math.min(i,10)*.2
+        time=time+.001
+        local g,mesh=Scenery.acquire(def1,x,5,16,12,false,nil,nil,4)
+        assert(g and mesh,"4x-speed acquire lost the field on frame "..i)
+        if g.window then sawWindow=true; break end
+    end
+    assert(sawWindow,"4x-speed streamed travel window never committed")
+
+    -- Route 4 meets Cerulean ten rows below the city's origin. The 10 ms
+    -- canvas allocation above consumes the first slice on either side.
+    -- Keep drawing the previous map until the new one is ready, even if
+    -- the host refreshes its list of connections between those draws.
+    local world=host["src.core.game3.map"]
+    for _,speed in ipairs({1,4}) do
+        local route={mapType=3,midLayout=makeLayout(108,20)}
+        local city={mapType=2,midLayout=makeLayout(48,40)}
+        world.current="FR_ROUTE_4"
+        world.world={{def=city,ox=108,oy=-10}}
+        local current=assert(Scenery.acquire(route,107.5,11.73,16,12,false,nil,nil,speed))
+        local function cross(def,x,z,dx,dz)
+            local previous=current
+            world.current=def==city and "FR_CERULEAN_CITY" or "FR_ROUTE_4"
+            for i=0,8 do
+                world.world={{def=previous.def,ox=-dx,oy=-dz}}
+                local u=x+(dx>0 and 1 or -1)*i*speed/8
+                local g,mesh,view=Scenery.acquire(def,u,z,16,12,false,nil,nil,speed)
+                assert(g and mesh and g.painted and not g.released,"lost 3D terrain at map boundary")
+                if g.def==def then
+                    assert(i>=2 and not view and previous.released,"invalid terrain handoff")
+                    assert(g.world==world.world and g.offsets[previous.layout]==g.key(-dx,-dz))
+                    current=g
+                    return
+                end
+                assert(g==previous and view and view.dx==dx and view.dz==dz,"wrong map origin during crossing")
+            end
+            error("destination never committed at "..speed.."x")
+        end
+        cross(city,-.5,21.73,108,-10)
+        cross(route,108.5,11.73,-108,10)
+        cross(city,-.5,21.73,108,-10)
+    end
+    _G.love=savedLove
+end

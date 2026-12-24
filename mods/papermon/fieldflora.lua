@@ -1,5 +1,11 @@
 -- Outdoor metatiles shared by the renderer and the catalogue. Secondary
 -- IDs are local to one pair, even when they contain a standard pine.
+local _,module=...
+local Art
+local function art()
+    if Art==nil then Art=module and module("art") or false end
+    return Art
+end
 local F={}
 F.roots={[20]=true,[22]=true,[36]=true,[38]=true}
 function F.isPine(id)
@@ -26,17 +32,19 @@ end
 -- Compare painted crown pixels rather than the lawn around the silhouette.
 -- Require colour variation and agreement in both axes to reject solid fills.
 local references={14,15,28,29,30,31,20,21,22,23,36,37,38,39}
-local function recognise(g,pair,id)
+local function recognise(g,pair,id,A,ts,src)
     local best,score=id,0
     for _,ref in ipairs(references) do
+        local refTile=A and ts and A.tile(ts,ref)
         local hits,count,first,contrast=0,0,nil,false
         local left,right,top,bottom=16,0,16,0
         for y=0,15,2 do for x=0,15,2 do
             if ref>=20 and ref<28 or ref>=36 or not g.foreground or g:foreground(pair,ref,x,y) then
-                local ink=g:pixel(pair,ref,x,y)
+                local ink=refTile and A.pixel(ts,refTile,x,y) or g:pixel(pair,ref,x,y)
                 if ink and ink>0 then
                     count=count+1
-                    if ink==g:pixel(pair,id,x,y) then
+                    local other=src and A.pixel(ts,src,x,y) or g:pixel(pair,id,x,y)
+                    if ink==other then
                         hits=hits+1
                         first=first or ink
                         contrast=contrast or ink~=first
@@ -54,10 +62,18 @@ local function recognise(g,pair,id)
 end
 function F.pineId(g,pair,id)
     if id<0x280 or not g.pixel then return id end
+    local ts=g.sources and g.sources[pair]
+    local A=ts and art() or nil
+    local src=A and A.tile(ts,id)
+    if src and src.pineId then return src.pineId end
     g.pineParts=g.pineParts or {}
     local bank=g.pineParts[pair] or {}
     g.pineParts[pair]=bank
-    if not bank[id] then bank[id]=recognise(g,pair,id) end
+    if not bank[id] then
+        local found=recognise(g,pair,id,A,ts,src)
+        bank[id]=found
+        if src then src.pineId=found end
+    end
     return bank[id]
 end
 
@@ -65,12 +81,17 @@ end
 -- the opposite panel intact and a full strip of matching, varied pixels.
 local function upperPanel(g,c,first)
     if not g.pixel then return false end
+    local ts=g.sources and g.sources[c.pair]
+    local A=ts and art() or nil
+    local src=A and A.tile(ts,c.mid)
     for ref=first,first+2,2 do
+        local refTile=A and ts and A.tile(ts,ref)
         local ink,contrast,match=nil,false,true
         for y=0,7 do
             for x=0,15 do
-                local v=g:pixel(c.pair,ref,x,y)
-                if not v or v<0 or v~=g:pixel(c.pair,c.mid,x,y) then match=false;break end
+                local v=refTile and A.pixel(ts,refTile,x,y) or g:pixel(c.pair,ref,x,y)
+                local other=src and A.pixel(ts,src,x,y) or g:pixel(c.pair,c.mid,x,y)
+                if not v or v<0 or v~=other then match=false;break end
                 ink=ink or v
                 contrast=contrast or ink~=v
             end
@@ -110,11 +131,13 @@ end
 
 -- Ignore the ground and shoreline around the crown. Secondary sets can
 -- redraw the whole bush, so compare against the local crown as well.
-local function crown(g,c,ref)
+local function crown(g,c,ref,A,ts,src)
+    local refTile=A and ts and A.tile(ts,ref)
     local first,contrast
     for y=3,10,2 do for x=4,11,2 do
-        local colour=g:pixel(c.pair,ref,x,y)
-        if not colour or colour<=0 or colour~=g:pixel(c.pair,c.mid,x,y) then return false end
+        local colour=refTile and A.pixel(ts,refTile,x,y) or g:pixel(c.pair,ref,x,y)
+        local other=src and A.pixel(ts,src,x,y) or g:pixel(c.pair,c.mid,x,y)
+        if not colour or colour<=0 or colour~=other then return false end
         first=first or colour
         if colour~=first then contrast=true end
     end end
@@ -125,6 +148,13 @@ function F.shrub(g,c)
     if c.mid<0x280 or c.coll~=7 then return false end
     local localBush=c.pair:find("4b54",1,true) and 0x2f4
     if c.mid==localBush then return true end
-    return g.pixel and (crown(g,c,5) or localBush and crown(g,c,localBush)) or false
+    if not g.pixel then return false end
+    local ts=g.sources and g.sources[c.pair]
+    local A=ts and art() or nil
+    local src=A and A.tile(ts,c.mid)
+    if src and src.isShrub~=nil then return src.isShrub end
+    local found=(crown(g,c,5,A,ts,src) or localBush and crown(g,c,localBush,A,ts,src)) or false
+    if src then src.isShrub=found end
+    return found
 end
 return F

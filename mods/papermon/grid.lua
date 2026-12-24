@@ -499,7 +499,7 @@ end
 function Grid.prefetch(id,def)
     Grid.arrived()
     local native=Tiles._stream
-    local pair=def and (def.pair or def.midLayout and def.midLayout.pair)
+    local pair=def and (def.midLayout and def.midLayout.pair or def.pair)
     if type(pair)~="string" or not native or not native.pending or not native.publish then return end
     if Stream.workerFailed or Tiles._pairs[pair] or native.pending[pair] then return end
     incoming={id=id,pair=pair,native=native,request=requestSheet(native,pair)}
@@ -529,7 +529,7 @@ local function connectedTiles(g,pair)
     return Tiles.get(pair)
 end
 
-local populate
+local prepareGrid,fillGrid,populate
 -- Link each roof to the street entrance and stop at its parapet.
 -- Rows beyond it depict the facade in the original flat map.
 local overlooks={
@@ -622,12 +622,22 @@ function Grid.new(def,cx,cz,rx,rz,checkpoint,compact,fringe,trim,maps,parent,mar
         cx,cz=math.floor(l.width/2),math.floor(l.height/2)
     end
     local g=setmetatable({x0=cx-rx,x1=cx+rx,z0=cz-rz,z1=cz+rz,cx=cx,cz=cz,
-        -- Pending grids are validated between checkpoints, including during sampling.
         mapId=World.current,compact=compact,
         cells={},def=def,layout=l,revision=l._revision,batches={},primary=primary,checkpoint=checkpoint,
         marine=marine,whole=mapType==8 and not marine and rx>=math.ceil(l.width/2)+1 and rz>=math.ceil(l.height/2)+1,
         outdoor=marine or mapType<=3 or mapType==5 or mapType==6, cave=mapType==4,
-        building={},contacts={},sources={},rx=rx,rz=rz,samples={},sampleCount=0},Grid)
+        building={},contacts={},rx=rx,rz=rz,samples={},sampleCount=0,
+        hostPrimary=hostPrimary,hostPairs={[primary]=hostPrimary},sources={[primary]=tiles},
+        world=World.world or {},connections={},offsets={}},Grid)
+    -- Canvas allocation can exhaust the first frame's budget. Capture the
+    -- map origins and revisions before the scheduler can see this grid.
+    for _,other in ipairs(g.world) do
+        local layout=other.def and other.def.midLayout
+        if layout then
+            g.connections[layout]=layout._revision or 0
+            g.offsets[layout]=index(other.ox,other.oy)
+        end
+    end
     if fringe then includeGates(g,fringe) end
     if g.outdoor and not parent then
         includeSpans(g,l,0,0)
@@ -649,32 +659,19 @@ function Grid.new(def,cx,cz,rx,rz,checkpoint,compact,fringe,trim,maps,parent,mar
         end
         g.texture=G.newCanvas(width*16,height*16,{dpiscale=1})
     end
-    g.hostPrimary=hostPrimary
     if parent then return populate(g,tiles) end
-    if checkpoint then return populate(g,tiles,fringe,trim) end
+    if checkpoint then
+        local ok,lake,inland=pcall(prepareGrid,g,fringe)
+        if not ok then g:release();error(lake,0) end
+        return fillGrid(g,tiles,trim,lake,inland)
+    end
     local ok,result=pcall(populate,g,tiles,fringe,trim)
     if not ok then g:release();error(result,0) end
     return result
 end
-populate=function(g,tiles,fringe,trim)
-    local def,primary,compact,checkpoint=g.def,g.primary,g.compact,g.checkpoint
-    local filter=compact and "nearest" or "linear"
+prepareGrid=function(g,fringe)
+    local filter=g.compact and "nearest" or "linear"
     g.texture:setFilter(filter,filter)
-    local sources={[primary]=tiles}
-    g.sources=sources
-    -- Host tables keep their own labels.
-    local hostPrimary=g.hostPrimary
-    g.hostPairs={[primary]=hostPrimary}
-    g.connections={}
-    g.offsets={}
-    for _,other in ipairs(World.world or {}) do
-        local layout=other.def and other.def.midLayout
-        if layout then
-            g.connections[layout]=layout._revision or 0
-            g.offsets[layout]=index(other.ox,other.oy)
-        end
-    end
-    g.world=World.world
     -- Include real cells just past the second connection, where the host
     -- would otherwise supply decorative border until the next crossing.
     local s=g.survey or g
@@ -701,6 +698,11 @@ populate=function(g,tiles,fringe,trim)
     end
     local lake,inland
     if g.outdoor and fringe then lake,inland,g.coast=Lakes.plan(g,fringe) end
+    return lake,inland
+end
+fillGrid=function(g,tiles,trim,lake,inland)
+    local def,compact,checkpoint,sources,hostPrimary=g.def,g.compact,g.checkpoint,g.sources,g.hostPrimary
+    local s=g.survey or g
     for z=s.z0,s.z1 do
         if checkpoint then checkpoint(g) end
         for x=s.x0,s.x1 do
@@ -795,6 +797,10 @@ populate=function(g,tiles,fringe,trim)
         end
     end
     return g
+end
+populate=function(g,tiles,fringe,trim)
+    local lake,inland=prepareGrid(g,fringe)
+    return fillGrid(g,tiles,trim,lake,inland)
 end
 -- The contact and glow stamps live in map space. Build the batches once
 -- per patch so the same placements survive display changes.
@@ -902,27 +908,35 @@ function Grid:occlusion(force)
     self.occlusionPainted=true
 end
 function Grid:release()
+    if self.released then return end
+    self.released=true
     if self.pendingMesh then self.pendingMesh:release() end
     if self.loading then self.loading:cancel() end
-    for _,batch in pairs(self.batches) do
-        for _,cells in pairs(batch.positions or {}) do
-            if cells[Tiles.quad] then cells[Tiles.quad]:release() end
-            if cells[Tiles.overQuad] then cells[Tiles.overQuad]:release() end
+    if not self.atlasRow then
+        for _,batch in pairs(self.batches) do
+            for _,cells in pairs(batch.positions or {}) do
+                if cells[Tiles.quad] then cells[Tiles.quad]:release() end
+                if cells[Tiles.overQuad] then cells[Tiles.overQuad]:release() end
+            end
+            batch.under:release()
+            if batch.over then batch.over:release() end
         end
-        batch.under:release()
-        if batch.over then batch.over:release() end
     end
-    if self.water and self.water.distance then self.water.distance:release() end
+    if self.water then
+        if self.water.src then self.water.src:release(); self.water.src=nil end
+        if self.water.distance then self.water.distance:release() end
+    end
     if self.contactBatch then self.contactBatch:release() end
     if self.upperBatch then self.upperBatch:release() end
     if self.lights then self.lights:release() end
     if self.trimMesh then self.trimMesh:release() end
     if self.mask then self.mask:release() end
     if self.glowMap then self.glowMap:release() end
-    self.texture:release()
+    if not self.atlasRow then self.texture:release() end
 end
 function Grid.disposeField(release)
     Grid.arrived()
     release(stamp)
+    stamp,upperReady=nil,false
 end
 return Grid

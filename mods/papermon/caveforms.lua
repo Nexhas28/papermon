@@ -268,8 +268,9 @@ local function touchesSky(g,x,z)
 end
 function F.sky(m,g)
     local sky=g.geology.sky
+    local u,v=g:sampleOr(sky.mid,sky.x,sky.z,sky.pair)
     -- Keep the backdrop below recessed ladders as well as the rock.
-    m:floor(g.x0,g.z0,g.x1-g.x0+1,g.z1-g.z0+1,-1,sky.x,sky.z,1,9)
+    m:floor(g.x0,g.z0,g.x1-g.x0+1,g.z1-g.z0+1,-1,u,v,1,9)
     local ink=g:pixel(sky.pair,sky.mid,0,0)
     for z=g.z0,g.z1 do for x=g.x0,g.x1 do
         local c=g:at(x,z)
@@ -459,7 +460,8 @@ function F.detail(m,g,x,z,c)
     local p=P.at(m,g,x,z)
     if c.outlet then
         local X,Z=x+1,z+1
-        local pool=g:at(x,z+1).plate or 0
+        local below=g:at(x,z+1)
+        local pool=c.springPool or below and below.plate or 0
         local lip=c.springLip
         local start=lip and lip[2] or .716
         local back=lip and Z-lip[3] or .089

@@ -183,19 +183,25 @@ local function mineral(p,maxDepth,backScale,style)
     if not p.art then return false end
     local rise,depth=Mesh.indoorRise,Mesh.indoorDepth
     local function key(x,y) return y*17+x+1 end
-    local mask,pool={},{}
+    local mask,pool,feat={},{},{}
     local minY,maxY=16,-1
+    local checkFeat=style=="fossil" or style=="broken"
     for v=0,15 do
         if p.checkpoint and v%2==0 then p.checkpoint() end
         for u=0,15 do
             if p.opaque(u,v) then
-                mask[key(u,v)]=true
+                local k=key(u,v)
+                mask[k]=true
                 if v<minY then minY=v end
                 if v>maxY then maxY=v end
                 local r,g,b=p.swatch(u,v)
                 local lum=.3*r+.59*g+.11*b
                 local warm=(r+g)*.5-b
                 pool[#pool+1]={u+.5,v+.5,lum,warm}
+                if checkFeat then
+                    if style=="fossil" and b>r-.04 and b>.35 then feat[k]=true
+                    elseif style=="broken" and lum<.08 then feat[k]=true end
+                end
             end
         end
     end
@@ -214,7 +220,10 @@ local function mineral(p,maxDepth,backScale,style)
     for y=-1,16 do
         for x=-1,16 do
             if x<0 or y<0 or x>15 or y>15 or not mask[key(x,y)] then
-                exterior[#exterior+1]={x,y}
+                if (x>0 and mask[key(x-1,y)]) or (x<15 and mask[key(x+1,y)])
+                    or (y>0 and mask[key(x,y-1)]) or (y<15 and mask[key(x,y+1)]) then
+                    exterior[#exterior+1]={x,y}
+                end
             end
         end
     end
@@ -304,18 +313,16 @@ local function mineral(p,maxDepth,backScale,style)
         local base=maxDepth*math.sqrt(math.max(0,1-(1-t)*(1-t)))
         if side<0 then return base*backScale end
         local fade=math.min(1,t*3)
-        if style=="fossil" or style=="broken" then
+        if checkFeat then
             local hits,feature=0,0
             for oy=-1,0 do
                 for ox=-1,0 do
                     local u,v=x+ox,y+oy
-                    if u>=0 and v>=0 and u<16 and v<16 and mask[key(u,v)] then
-                        hits=hits+1
-                        local r,g,b=p.swatch(u,v)
-                        if style=="fossil" and b>r-.04 and b>.35 then
-                            feature=feature+1
-                        elseif style=="broken" and .3*r+.59*g+.11*b<.08 then
-                            feature=feature+1
+                    if u>=0 and v>=0 and u<16 and v<16 then
+                        local k=key(u,v)
+                        if mask[k] then
+                            hits=hits+1
+                            if feat[k] then feature=feature+1 end
                         end
                     end
                 end
@@ -328,12 +335,17 @@ local function mineral(p,maxDepth,backScale,style)
     end
 
     local low=math.huge
+    local vcache={{},{}}
     local function vertex(x,y,side)
         local k=key(x,y)
+        local bank=vcache[side>0 and 1 or 2]
+        local entry=bank[k]
+        if entry then return entry[1],entry[2] end
         local h=heightAt(x,y,side)
         local d=side>0 and h or -h
         local pos=p:pt(px[k],(cy-py[k])*rise+d*depth,8+(py[k]-cy)*depth+d*rise)
         if pos[2]<low then low=pos[2] end
+        bank[k]={pos,h}
         return pos,h
     end
     local function tri(a,b,c,u,v,light)

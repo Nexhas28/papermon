@@ -34,15 +34,17 @@ local function pigment(g,left,z)
 end
 
 local function pitchedBeam(p,l,r,z,Z,u,v,h,c,light)
+    if l>r then l,r,u,v=r,l,v,u end
+    if z>Z then z,Z=Z,z end
     local m=p.m
     local A,B,C,D=p:pt(l,u,z),p:pt(r,v,z),p:pt(r,v,Z),p:pt(l,u,Z)
     local E,F,G,H=p:pt(l,u-h,z),p:pt(r,v-h,z),p:pt(r,v-h,Z),p:pt(l,u-h,Z)
-    m:solid(A,B,C,D,c,light)
-    m:solid(D,C,G,H,c,light)
-    m:solid(B,A,E,F,c,light)
-    m:solid(C,B,F,G,c,light)
-    m:solid(A,D,H,E,c,light)
-    m:solid(H,G,F,E,c,light)
+    m:solid(A,B,C,D,c,light,true)
+    m:solid(D,C,G,H,c,light,true)
+    m:solid(B,A,E,F,c,light,true)
+    m:solid(C,B,F,G,c,light,true)
+    m:solid(A,D,H,E,c,light,true)
+    m:solid(H,G,F,E,c,light,true)
 end
 
 -- Local depths are in source pixels. Move geometry only, leaving the
@@ -841,7 +843,10 @@ function S.place(m,g,x,z,c,paint,plain)
     end
     if not down and not home then beneath(g,paint,x,z+1,dir,plain,floor) end
     if home and not down and dir>0 and wall then
-        for i=left,left+1 do g:at(i,z-2).fixtureRow=z-1 end
+        for i=left,left+1 do
+            local head=g:at(i,z-2)
+            if head then head.fixtureRow=z-1 end
+        end
         S.houseFlight(P.at(m,g,x,z))
         return true
     end

@@ -8,47 +8,47 @@ extern vec3 timeShade;
 extern float outdoors;
 extern Image haze;
 extern Image atmosphere;
-extern vec2 volumeSize;
+extern highp vec2 volumeSize;
 extern float mist;
 extern highp Image geometry;
 extern Image revealed;
-extern float inverseDistance;
+extern highp float inverseDistance;
 extern bool hasDepth;
 extern vec4 subject;
 extern vec4 cutout;
-extern vec3 probeFeet;
-extern vec3 probeMiddle;
-extern vec3 probeHead;
-extern vec3 probeCrown;
+extern highp vec3 probeFeet;
+extern highp vec3 probeMiddle;
+extern highp vec3 probeHead;
+extern highp vec3 probeCrown;
 
 // Invert the depth projection used by light.glsl after the homogeneous
 // divide. A surface behind the subject is out of focus even on its row.
-float distanceAt(vec2 uv) {
+highp float distanceAt(highp vec2 uv) {
     highp float z=2.*Texel(geometry,uv).r-1.;
     if (z>.9999) return -28.;
     return z/(z*inverseDistance-.018);
 }
-float obstacle(vec3 samplePoint) {
+float obstacle(highp vec3 samplePoint) {
     return smoothstep(.12,.48,distanceAt(samplePoint.xy)-samplePoint.z);
 }
 
 // Gather only illumination from the current depth layer. An object
 // in the foreground must not darken an unrelated surface behind it.
-vec2 lightingAt(vec2 uv,float depth,float defocus) {
+vec2 lightingAt(highp vec2 uv,highp float depth,float defocus) {
     if(mist<.5 || depth< -23.) return vec2(0.);
     // Read texel centres so the depth test precedes any interpolation
     // between an actor and the floor. The weights sum to four.
-    vec2 cell=uv*volumeSize;
-    vec2 start=floor(cell-.5)-.5;
+    highp vec2 cell=uv*volumeSize;
+    highp vec2 start=floor(cell-.5)-.5;
     // The tent is separable, the depth test isn't. Compute eight axis
     // weights once but still test each of the sixteen original depths.
-    vec4 x=start.x+vec4(0.,1.,2.,3.);
+    highp vec4 x=start.x+vec4(0.,1.,2.,3.);
     vec4 wx=max(vec4(0.),1.-.5*abs(x-cell.x));
     highp vec4 u=x/volumeSize.x;
     vec3 total=vec3(0.);
     float hazeLight=0.;
     for (int j=0;j<4;j++) {
-        float y=start.y+float(j);
+        highp float y=start.y+float(j);
         highp float v=y/volumeSize.y;
         vec3 a=Texel(atmosphere,vec2(u.x,v)).rgb;
         vec3 b=Texel(atmosphere,vec2(u.y,v)).rgb;
@@ -151,7 +151,7 @@ vec4 effect(vec4 color, Image tex, vec2 uv, vec2 here) {
     vec3 blur=Texel(haze,uv).rgb;
     vec2 offset=(uv/pixel-subject.xy)/subject.z;
     float radius=length(offset*vec2(1.09,.94));
-    float z=hasDepth ? distanceAt(uv)-subject.w : delta.y*14.;
+    highp float z=hasDepth ? distanceAt(uv)-subject.w : delta.y*14.;
     // The fallback already measures screen distance. Keep lighting and
     // occlusion in world units even when the focus band widens.
     float focusDistance=abs(z)*(hasDepth ? lensScale : 1.);
@@ -179,18 +179,20 @@ vec4 effect(vec4 color, Image tex, vec2 uv, vec2 here) {
             cover=max(mid*mix(.87,1.,feet),max(head,top));
             density=smoothstep(.7,3.8,feet+mid+head+top);
         }
-        vec2 localUV=(uv/pixel-cutout.xy)/cutout.z;
-        vec4 layer=Texel(revealed,localUV);
-        // A broad roof should show the ground at the trainer's feet.
-        // Leave a thin beam translucent across the silhouette to keep
-        // the depth ordering obvious while walking underneath it.
-        vec2 d=vec2(.048*subject.z/cutout.z,0.);
-        float rim=max(max(Texel(revealed,localUV+d).a,Texel(revealed,localUV-d).a),
-                      max(Texel(revealed,localUV+d.yx).a,Texel(revealed,localUV-d.yx).a));
-        float surround=mix(.43,.85,density)*(1.-smoothstep(.56,1.61,radius));
-        float opacity=mix(.78+.17*density,.66,cutout.w);
-        float window=max(surround*(1.-.52*cutout.w)+.078*rim,layer.a*opacity);
-        c=mix(c,layer.rgb,min(.967,window)*smoothstep(.025,.73,cover));
+        if (cover>.025) {
+            vec2 localUV=(uv/pixel-cutout.xy)/cutout.z;
+            vec4 layer=Texel(revealed,localUV);
+            // A broad roof should show the ground at the trainer's feet.
+            // Leave a thin beam translucent across the silhouette to keep
+            // the depth ordering obvious while walking underneath it.
+            vec2 d=vec2(.048*subject.z/cutout.z,0.);
+            float rim=max(max(Texel(revealed,localUV+d).a,Texel(revealed,localUV-d).a),
+                          max(Texel(revealed,localUV+d.yx).a,Texel(revealed,localUV-d.yx).a));
+            float surround=mix(.43,.85,density)*(1.-smoothstep(.56,1.61,radius));
+            float opacity=mix(.78+.17*density,.66,cutout.w);
+            float window=max(surround*(1.-.52*cutout.w)+.078*rim,layer.a*opacity);
+            c=mix(c,layer.rgb,min(.967,window)*smoothstep(.025,.73,cover));
+        }
     }
     float bright=smoothstep(.70,1.,dot(blur,vec3(.28,.61,.11)));
     c+=blur*bright*(.053+.029*outdoors)*strength;

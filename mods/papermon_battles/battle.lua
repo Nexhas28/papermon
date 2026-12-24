@@ -49,8 +49,12 @@ local textScale=2.2
 
 local layers,wash,swatch,primary,sceneShader,layerShader,unit
 local saved={}
-local pending,target,used,shake
+local pending,target,used,shake,speaking
 local pushed,band,direct=false,0,false
+local language=G.getRendererInfo()=="OpenGL ES" and G.getSupported and G.getSupported().glsl3 and "#pragma language glsl3\n" or ""
+local function releaseObj(o)
+    if o and o.release then o:release() end
+end
 
 -- How far a Pokémon has shrunk on its way into a ball or out of it.
 local function shrunk(pres) return max(0,min(1,(1-(pres.scale or 1))/.84)) end
@@ -95,25 +99,51 @@ local function canvas(w,h,filter,grain)
     c:setFilter(filter or "linear",filter or "linear")
     return c
 end
+function Battle.dispose()
+    if layers then
+        for _,c in pairs(layers) do releaseObj(c) end
+        layers=nil
+    end
+    if wash then
+        for _,c in ipairs(wash) do releaseObj(c) end
+        wash=nil
+    end
+    releaseObj(swatch);releaseObj(primary);releaseObj(sceneShader);releaseObj(layerShader);releaseObj(unit)
+    swatch,primary,sceneShader,layerShader,unit=nil,nil,nil,nil,nil
+    Arena.dispose()
+    Animated.dispose()
+    Cards.dispose()
+    local Props=module("arenaprops")
+    if Props and Props.dispose then Props.dispose() end
+end
 local function setup()
     if layers then return end
     local code=assert(mod:read("battle.glsl"))
-    layerShader=G.newShader(code)
-    sceneShader=G.newShader("#define SCENE\n"..code)
-    local data=love.image.newImageData(4,1)
-    data:setPixel(0,0,0,0,0,1)
-    data:setPixel(1,0,1,0,0,1)
-    data:setPixel(2,0,0,1,0,1)
-    data:setPixel(3,0,0,0,1,1)
-    primary=G.newImage(data)
-    data:release()
-    swatch=canvas(4,1,"nearest")
-    unit=G.newMesh({{0,0,0,0},{1,0,1,0},{1,1,1,1},{0,1,0,1}},"fan","static")
-    local set={}
-    for _,name in ipairs({"rival","trainer","back","mid","front","ball","panel"}) do set[name]=canvas(lw,lh) end
-    for _,name in ipairs({"foe","own"}) do set[name]=canvas(lw,lh,nil,Animated.grain) end
-    wash={canvas(240,160,"nearest"),canvas(240,160,"nearest"),canvas(240,160,"nearest")}
-    layers=set
+    local set,data
+    local ok,err=pcall(function()
+        layerShader=G.newShader(language..code)
+        sceneShader=G.newShader(language.."#define SCENE\n"..code)
+        data=love.image.newImageData(4,1)
+        data:setPixel(0,0,0,0,0,1)
+        data:setPixel(1,0,1,0,0,1)
+        data:setPixel(2,0,0,1,0,1)
+        data:setPixel(3,0,0,0,1,1)
+        primary=G.newImage(data)
+        releaseObj(data);data=nil
+        swatch=canvas(4,1,"nearest")
+        unit=G.newMesh({{0,0,0,0},{1,0,1,0},{1,1,1,1},{0,1,0,1}},"fan","static")
+        set={}
+        for _,name in ipairs({"rival","trainer","back","mid","front","ball","panel"}) do set[name]=canvas(lw,lh) end
+        for _,name in ipairs({"foe","own"}) do set[name]=canvas(lw,lh,nil,Animated.grain) end
+        wash={canvas(240,160,"nearest"),canvas(240,160,"nearest"),canvas(240,160,"nearest")}
+        layers=set
+    end)
+    releaseObj(data)
+    if not ok then
+        if set then for _,c in pairs(set) do releaseObj(c) end end
+        Battle.dispose()
+        error(err,0)
+    end
 end
 
 -- Which scene a battle belongs in. The place wins over the ground, except on
@@ -342,8 +372,10 @@ local function voiceover(original)
                 aim(target.canvas)
             end
             local stage=Anim.stage()
-            target.stage,target.bars=stage,stage.win0
-            stage.win0=nil
+            if stage then
+                target.stage,target.bars=stage,stage.win0
+                stage.win0=nil
+            end
         end
         return original(...)
     end
@@ -371,7 +403,7 @@ local seen={}
 -- so the hook goes with the first frame that has no battle in it.
 function Battle.leave()
     if target then release() end
-    pending,target,sized=nil,nil,nil
+    pending,target,sized,speaking=nil,nil,nil,nil
     seen.kind,seen.mon,seen.box=nil,nil,nil
     if unwrap then unwrap();unwrap=nil end
 end
@@ -412,7 +444,7 @@ function Battle.prepare(st)
     if shown and (tonumber(Anim.present("enemy").monFrame) or 0)==0 and Animated.foe.update(shown,kind,target.frame) then
         local box=Animated.foe.box
         local lift=1.5*(Pics.elev[tonumber(kind) or 0] or 0)
-        local fallen=Anim.displayHpRatio("enemy",st.enemy)<=0
+        local fallen=Anim.displayHpRatio("enemy",shown)<=0
         target.foe,target.pose=Animated.foe,{body=64-box.foot,lift=lift,sinks=fallen and max(1,(box.h+lift+4)/64) or nil}
     end
     swap(Bg,"draw",sample)
@@ -588,7 +620,6 @@ function Battle.lean(ox,out)
 end
 
 -- The message box stays away until both sides have slid into place.
-local speaking
 local function spoken(st,stage)
     if speaking==st then return true end
     local box,thrower=stage.healthbox and stage.healthbox.enemy,stage.trainer and stage.trainer.player
@@ -627,152 +658,158 @@ function Battle.compose(ctx)
     foeSpot.y,ownSpot.y=Arena.stand(430),Arena.stand(622)
     rivalSpot.y,dollSpot.y=foeSpot.y,ownSpot.y
     G.push("all")
-    G.origin()
-    G.setScissor()
-    G.setShader()
-    G.setBlendMode("alpha")
-    G.clear(.02,.025,.04,1)
-    G.setScissor(rx,ry,rw,rh)
-    G.setColor(1,1,1,1)
-    G.setShader(sceneShader)
-    sceneShader:send("swatch",swatch)
-    sceneShader:send("shake",{-shake[1]*3.6*fit/rw,-shake[2]*3.6*fit/rh})
-    G.draw(picture,rx,ry,0,pw/picture:getWidth()/dx,ph/picture:getHeight()/dy)
-    G.translate(rx+left,ry+top)
-    G.scale(fit)
-    local bottom=view.y+view.h
-    throwSpot.y=bottom
-    -- The cards grow on an upright phone, where the scene itself is small.
-    local hud=ctx.wh>ctx.ww and 1.35 or 1
-    -- Keep the cards clear of notches and rounded corners.
-    local sx,sy,sw,sh=SafeArea.windowRect()
-    local cl=max(view.x,(sx-rx-left)/fit)+12
-    local cr=min(view.x+view.w,(sx+sw-rx-left)/fit)-12
-    local ct=max(view.y,(sy-ry-top)/fit)+14
-    local cb=min(bottom,(sy+sh-ry-top)/fit)-14
-    local foe,mine=Anim.present("enemy"),Anim.present("player")
-    -- A hit makes the foe blink. Its size has to last through those frames.
-    local kind,shown=species("enemy",st.enemy)
-    local mon=shown and shown.mon
-    if target.front or seen.kind~=kind or seen.mon~=mon then seen.kind,seen.mon,seen.box=kind,mon,target.front end
-    local front,back=target.foe and target.foe.box or seen.box,target.own and target.own.box
-    foeSpot.k=Size.fit(Size.foe,kind,front) or rivalSpot.k
-    -- Its feet go on the ground, unless the game lets it float or fly.
-    local floats=(Pics.elev[tonumber(kind) or 0] or 0)>0
-    foeSpot.v=(target.foe and footing or 72)-(front and not floats and front.sink*(1-shrunk(foe)) or 0)
-    -- On the way into a ball or out of it, a Pokémon meets the ball.
-    local function approach(spot,to,part)
-        for _,key in ipairs({"x","y","k"}) do spot[key]=spot[key]+(to[key]-spot[key])*part end
-    end
-    approach(foeSpot,rivalSpot,shrunk(foe))
-    -- A ball that catches a foe hangs in the air, and the foe rises to it.
-    local _,center=Ui.battlerSpriteCenter("enemy",tonumber(kind),{x=176,y=40},0,false)
-    if not target.foe and not held() then foeSpot.v=foeSpot.v-Battle.drop(foe,72-center) end
-    kind=species("player",st.player)
-    ownSpot.k=Size.fit(Size.own,kind,back) or dollSpot.k
-    -- A close-up fills its frame at any height. Its cut has to stay hidden.
-    cropSpot.k=max(3.2,min(6,Size.fit(Size.own,kind,closeUp) or throwSpot.k))
-    approach(ownSpot,dollSpot,shrunk(mine))
-    cropSpot.x,cropSpot.y,cropSpot.v=440,bottom,112
-    approach(cropSpot,dollSpot,shrunk(mine))
-    local _,y=Ui.battlerSpriteCenter("player",tonumber(kind),{x=72,y=80},0,false)
-    cropSpot.v=cropSpot.v-Battle.drop(mine,112-y)
-    local far=foe.substitute and Anim.substituteImage("enemy") and rivalSpot or foeSpot
-    local own=mine.substitute and Anim.substituteImage("player") and dollSpot or target.own and ownSpot or cropSpot
-    -- FireRed aims at the middle of its sprites. On the player's side that is
-    -- a close-up of the back, so aim at the chest of a full body instead.
-    local sharp=far==foeSpot and target.foe
-    local middle=far==foeSpot and front and front.h/2 or 26
-    local farAim=sharp and reach(far,center,target.pose.lift+middle,2.6,4) or reach(far,far.v-middle,middle,2.6,4)
-    local ownAim=reach(own,80,own==ownSpot and back and max(32,back.h*.45+22) or 32,3,4.6)
-    G.setShader(layerShader)
-    G.setBlendMode("alpha","premultiplied")
-    local flat=used[1]
-    effects(1,"back",ownAim,farAim)
-    -- A fainting Pokémon sinks out of sight at the ground, not through it.
-    local down=foe.visible and Anim.displayHpRatio("enemy",st.enemy)<=0 and (sharp and footing or 72)+3 or nil
-    if not flat then
-        ballShadow(stage.ball)
-        for _,ball in pairs(stage.balls or {}) do if ball~=stage.ball then ballShadow(ball) end end
-    end
-    local rival=stage.trainer and stage.trainer.enemy
-    if rival and rival.visible then
-        if not flat then stand("rival",rivalSpot,rival,74,56) end
-        if used.rival then place(layers.rival,rivalSpot) end
-    end
-    -- The game parks a new doll beside its picture, which is inside this one.
-    local function parked(spot,doll,pres) return spot==doll and spot.u+(pres.ox or 0)-32>=240 end
-    local gone=parked(far,rivalSpot,foe)
-    if foe.visible and not flat and not gone then
-        local wide=far==foeSpot and front and max(30,min(140,front.w*far.k*.42)) or 74
-        local tall=(front and front.h or 56)/(target.pose and target.pose.sinks or 1)
-        stand("foe",far,foe,wide,tall,down,far==foeSpot and not floats and front)
-    end
-    if not gone and used.foe then place(layers.foe,far,{ground=down}) end
-    effects(2,"mid",ownAim,farAim)
-    if own~=dollSpot and used.trainer then
-        local thrower=stage.trainer and stage.trainer.player
-        throwSpot.x=165+Battle.lean(thrower and thrower.ox or 0,78-view.x/throwSpot.k)*throwSpot.k
-        place(layers.trainer,throwSpot)
-    end
-    local fallen=own~=cropSpot and mine.visible and Anim.displayHpRatio("player",st.player)<=0 and own.v+2 or nil
-    local body=own==dollSpot and "trainer" or "own"
-    gone=parked(own,dollSpot,mine)
-    if own~=cropSpot and mine.visible and not flat and not gone then
-        stand(body,own,mine,own==ownSpot and back and max(44,min(170,back.w*own.k*.3)) or 96,back and back.h or 56,fallen)
-    end
-    -- The text box hides what a stretched sprite would push into the ground.
-    -- A wing or a tail may still reach below the feet.
-    local lowest=own~=cropSpot and shrunk(mine)==0 and own.v+3+(own==ownSpot and back and back.foot or 0) or nil
-    if not gone and used[body] then place(layers[body],own,{ground=fallen or lowest}) end
-    effects(3,"front",ownAim,farAim)
-    effects(4,"ball",dollSpot,rivalSpot)
+    local ok,err=pcall(function()
+        G.origin()
+        G.setScissor()
+        G.setShader()
+        G.setBlendMode("alpha")
+        G.clear(.02,.025,.04,1)
+        G.setScissor(rx,ry,rw,rh)
+        G.setColor(1,1,1,1)
+        G.setShader(sceneShader)
+        sceneShader:send("swatch",swatch)
+        sceneShader:send("shake",{-shake[1]*3.6*fit/rw,-shake[2]*3.6*fit/rh})
+        G.draw(picture,rx,ry,0,pw/picture:getWidth()/dx,ph/picture:getHeight()/dy)
+        G.translate(rx+left,ry+top)
+        G.scale(fit)
+        local bottom=view.y+view.h
+        throwSpot.y=bottom
+        -- The cards grow on an upright phone, where the scene itself is small.
+        local hud=ctx.wh>ctx.ww and 1.35 or 1
+        -- Keep the cards clear of notches and rounded corners.
+        local sx,sy,sw,sh=SafeArea.windowRect()
+        local cl=max(view.x,(sx-rx-left)/fit)+12
+        local cr=min(view.x+view.w,(sx+sw-rx-left)/fit)-12
+        local ct=max(view.y,(sy-ry-top)/fit)+14
+        local cb=min(bottom,(sy+sh-ry-top)/fit)-14
+        local foe,mine=Anim.present("enemy"),Anim.present("player")
+        -- A hit makes the foe blink. Its size has to last through those frames.
+        local kind,shown=species("enemy",st.enemy)
+        local mon=shown and shown.mon
+        if target.front or seen.kind~=kind or seen.mon~=mon then seen.kind,seen.mon,seen.box=kind,mon,target.front end
+        local front,back=target.foe and target.foe.box or seen.box,target.own and target.own.box
+        foeSpot.k=Size.fit(Size.foe,kind,front) or rivalSpot.k
+        -- Its feet go on the ground, unless the game lets it float or fly.
+        local floats=(Pics.elev[tonumber(kind) or 0] or 0)>0
+        foeSpot.v=(target.foe and footing or 72)-(front and not floats and front.sink*(1-shrunk(foe)) or 0)
+        -- On the way into a ball or out of it, a Pokémon meets the ball.
+        local function approach(spot,to,part)
+            spot.x=spot.x+(to.x-spot.x)*part
+            spot.y=spot.y+(to.y-spot.y)*part
+            spot.k=spot.k+(to.k-spot.k)*part
+        end
+        approach(foeSpot,rivalSpot,shrunk(foe))
+        -- A ball that catches a foe hangs in the air, and the foe rises to it.
+        local _,center=Ui.battlerSpriteCenter("enemy",tonumber(kind),{x=176,y=40},0,false)
+        if not target.foe and not held() then foeSpot.v=foeSpot.v-Battle.drop(foe,72-center) end
+        local ownKind,shownOwn=species("player",st.player)
+        ownSpot.k=Size.fit(Size.own,ownKind,back) or dollSpot.k
+        -- A close-up fills its frame at any height. Its cut has to stay hidden.
+        cropSpot.k=max(3.2,min(6,Size.fit(Size.own,ownKind,closeUp) or throwSpot.k))
+        approach(ownSpot,dollSpot,shrunk(mine))
+        cropSpot.x,cropSpot.y,cropSpot.v=440,bottom,112
+        approach(cropSpot,dollSpot,shrunk(mine))
+        local _,y=Ui.battlerSpriteCenter("player",tonumber(ownKind),{x=72,y=80},0,false)
+        cropSpot.v=cropSpot.v-Battle.drop(mine,112-y)
+        local far=foe.substitute and Anim.substituteImage("enemy") and rivalSpot or foeSpot
+        local own=mine.substitute and Anim.substituteImage("player") and dollSpot or target.own and ownSpot or cropSpot
+        -- FireRed aims at the middle of its sprites. On the player's side that is
+        -- a close-up of the back, so aim at the chest of a full body instead.
+        local sharp=far==foeSpot and target.foe
+        local middle=far==foeSpot and front and front.h/2 or 26
+        local farAim=sharp and reach(far,center,target.pose.lift+middle,2.6,4) or reach(far,far.v-middle,middle,2.6,4)
+        local ownAim=reach(own,80,own==ownSpot and back and max(32,back.h*.45+22) or 32,3,4.6)
+        G.setShader(layerShader)
+        G.setBlendMode("alpha","premultiplied")
+        local flat=used[1]
+        effects(1,"back",ownAim,farAim)
+        -- A fainting Pokémon sinks out of sight at the ground, not through it.
+        local down=foe.visible and Anim.displayHpRatio("enemy",shown)<=0 and (sharp and footing or 72)+3 or nil
+        if not flat then
+            ballShadow(stage.ball)
+            for _,ball in pairs(stage.balls or {}) do if ball~=stage.ball then ballShadow(ball) end end
+        end
+        local rival=stage.trainer and stage.trainer.enemy
+        if rival and rival.visible then
+            if not flat then stand("rival",rivalSpot,rival,74,56) end
+            if used.rival then place(layers.rival,rivalSpot) end
+        end
+        -- The game parks a new doll beside its picture, which is inside this one.
+        local function parked(spot,doll,pres) return spot==doll and spot.u+(pres.ox or 0)-32>=240 end
+        local gone=parked(far,rivalSpot,foe)
+        if foe.visible and not flat and not gone then
+            local wide=far==foeSpot and front and max(30,min(140,front.w*far.k*.42)) or 74
+            local tall=(front and front.h or 56)/(target.pose and target.pose.sinks or 1)
+            stand("foe",far,foe,wide,tall,down,far==foeSpot and not floats and front)
+        end
+        if not gone and used.foe then place(layers.foe,far,{ground=down}) end
+        effects(2,"mid",ownAim,farAim)
+        if own~=dollSpot and used.trainer then
+            local thrower=stage.trainer and stage.trainer.player
+            throwSpot.x=165+Battle.lean(thrower and thrower.ox or 0,78-view.x/throwSpot.k)*throwSpot.k
+            place(layers.trainer,throwSpot)
+        end
+        local fallen=own~=cropSpot and mine.visible and Anim.displayHpRatio("player",shownOwn)<=0 and own.v+2 or nil
+        local body=own==dollSpot and "trainer" or "own"
+        gone=parked(own,dollSpot,mine)
+        if own~=cropSpot and mine.visible and not flat and not gone then
+            stand(body,own,mine,own==ownSpot and back and max(44,min(170,back.w*own.k*.3)) or 96,back and back.h or 56,fallen)
+        end
+        -- The text box hides what a stretched sprite would push into the ground.
+        -- A wing or a tail may still reach below the feet.
+        local lowest=own~=cropSpot and shrunk(mine)==0 and own.v+3+(own==ownSpot and back and back.foot or 0) or nil
+        if not gone and used[body] then place(layers[body],own,{ground=fallen or lowest}) end
+        effects(3,"front",ownAim,farAim)
+        effects(4,"ball",dollSpot,rivalSpot)
 
-    Cards.begin(fit*dx*hud)
-    G.setShader()
-    G.setBlendMode("alpha")
-    cl,cr,ct,cb=cl/hud,cr/hud,ct/hud,cb/hud
-    G.push()
-    G.scale(hud)
-    local boxes=stage.healthbox or {}
-    if boxes.player and boxes.player.visible~=false then Cards.card(st,"player",cl,ct,time) end
-    if boxes.enemy and boxes.enemy.visible~=false then Cards.card(st,"enemy",cr,ct,time) end
-    local team=stage.partyBar or {}
-    Cards.team(team.player,cl,ct+30,true)
-    Cards.team(team.enemy,cr,ct+30,false)
-    G.pop()
-    if bars then
-        -- The game opens the picture like a pair of curtains.
-        G.setColor(0,0,0)
-        G.rectangle("fill",view.x,view.y,view.w,view.h*bars[1]/160)
-        local lower=view.h*bars[2]/160
-        G.rectangle("fill",view.x,view.y+lower,view.w,view.h-lower)
-        G.setColor(1,1,1)
-    end
-    local custom=target.panel=="menu" or target.panel=="moves" and Ui._mode=="moves" and not Ui._swap
-    if custom then
+        Cards.begin(fit*dx*hud)
+        G.setShader()
+        G.setBlendMode("alpha")
+        cl,cr,ct,cb=cl/hud,cr/hud,ct/hud,cb/hud
         G.push()
         G.scale(hud)
-        if target.panel=="menu" then Cards.commands(cr,cb) else Cards.moves(st,cr,cb) end
+        local boxes=stage.healthbox or {}
+        if boxes.player and boxes.player.visible~=false then Cards.card(st,"player",cl,ct,time) end
+        if boxes.enemy and boxes.enemy.visible~=false then Cards.card(st,"enemy",cr,ct,time) end
+        local team=stage.partyBar or {}
+        Cards.team(team.player,cl,ct+30,true)
+        Cards.team(team.enemy,cr,ct+30,false)
         G.pop()
-    elseif target.panel=="none" and spoken(st,stage) and not (Message.isOpen() and Message.frameKind()=="voiceover") then
-        G.push()
-        G.scale(hud)
-        Cards.message(cr,cb,240*textScale,48*textScale)
-        G.pop()
-    end
-    -- Oak's dialogue comes with its own frame. The UI layer extends its
-    -- dimming across the scene just like other full-screen fades.
-    local box={u=240,v=160,x=cr*hud,y=cb*hud,k=textScale*hud}
-    G.setColor(1,1,1,1)
-    G.setShader(layerShader)
-    G.setBlendMode("alpha","premultiplied")
-    if target.panel and not custom then place(layers.panel,box) end
-    local filter,mag=ctx.uiCanvas:getFilter()
-    ctx.uiCanvas:setFilter("linear","linear")
-    place(ctx.uiCanvas,box,{sheet=bare,flood=160})
-    ctx.uiCanvas:setFilter(filter,mag)
+        if bars then
+            -- The game opens the picture like a pair of curtains.
+            G.setColor(0,0,0)
+            G.rectangle("fill",view.x,view.y,view.w,view.h*bars[1]/160)
+            local lower=view.h*bars[2]/160
+            G.rectangle("fill",view.x,view.y+lower,view.w,view.h-lower)
+            G.setColor(1,1,1)
+        end
+        local custom=target.panel=="menu" or target.panel=="moves" and Ui._mode=="moves" and not Ui._swap
+        if custom then
+            G.push()
+            G.scale(hud)
+            if target.panel=="menu" then Cards.commands(cr,cb) else Cards.moves(st,cr,cb) end
+            G.pop()
+        elseif target.panel=="none" and spoken(st,stage) and not (Message.isOpen() and Message.frameKind()=="voiceover") then
+            G.push()
+            G.scale(hud)
+            Cards.message(cr,cb,240*textScale,48*textScale)
+            G.pop()
+        end
+        -- Oak's dialogue comes with its own frame. The UI layer extends its
+        -- dimming across the scene just like other full-screen fades.
+        local box={u=240,v=160,x=cr*hud,y=cb*hud,k=textScale*hud}
+        G.setColor(1,1,1,1)
+        G.setShader(layerShader)
+        G.setBlendMode("alpha","premultiplied")
+        if target.panel and not custom then place(layers.panel,box) end
+        local filter,mag=ctx.uiCanvas:getFilter()
+        ctx.uiCanvas:setFilter("linear","linear")
+        local uok,uerr=pcall(place,ctx.uiCanvas,box,{sheet=bare,flood=160})
+        ctx.uiCanvas:setFilter(filter,mag)
+        if not uok then error(uerr,0) end
+    end)
     G.pop()
+    if not ok then error(err,0) end
     return true
 end
 return Battle

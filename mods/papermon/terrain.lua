@@ -204,7 +204,7 @@ local function build(m,g)
     for z=g.z0,g.z1 do
         for x=g.x0,g.x1 do
             if g.checkpoint and (x-g.x0)%8==0 then g.checkpoint(g) end
-            local c=g.high and g:at(x,z)
+            local c=g.high and not g.grade and g:at(x,z)
             if c and c.plate then
                 Plateau.begin(m,g,c)
                 surface(m,g,x,z)

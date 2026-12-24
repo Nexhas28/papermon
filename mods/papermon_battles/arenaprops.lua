@@ -52,5 +52,8 @@ end
 function P.hills(put,key,z,seed,width,height,low,high)
     put(form(key,F.hills,seed,width,height,low,high),0,z,1)
 end
+function P.dispose()
+    shapes={}
+end
 P.rnd,P.form=rnd,form
 return P

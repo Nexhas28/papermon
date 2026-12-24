@@ -392,33 +392,48 @@ function B.draw(m,g)
         -- adjoining wall. The two meshes then share both end vertices.
         local cuts={t}
         local edge,h=B.edge,B.height
-        local joins={}
+        local westJoins,eastJoins={},{}
         if cap then edge,h=B.voidEdge,cap.height end
+        local function recordSide(side,gx,joins)
+            if not side then return end
+            local a,b=gx.a,gx.b
+            if cap or g.officeWall then
+                -- At a recessed stair the corner ends at the actual
+                -- face, half a row before the ordinary trim.
+                if side.wallCap then a,b=side.wallCap.back,side.wallCap.front end
+                joins[a]=gx.j
+            end
+            if a>t and a<f then cuts[#cuts+1]=a end
+            if b>t and b<f then cuts[#cuts+1]=b end
+        end
         for j=z-2,q[3] do
-            if cross(x-1,j) or cross(X,j) then
-                local west,east=g:at(x-1,j),g:at(X,j)
+            local westHit,eastHit=cross(x-1,j),cross(X,j)
+            if westHit or eastHit then
+                local west,east=westHit and g:at(x-1,j),eastHit and g:at(X,j)
                 if not cap and (west and west.voidCap or east and east.voidCap) then
                     -- Only a rail between two rooms has the dark gap on top.
                     edge,h=X==x+1 and B.edge or B.voidEdge,B.voidHeight
                 end
                 local a,b=j+back,j+2+(cap and 0 or B.front)
                 if g.officeWall then
-                    b=west and west.wallFront or east and east.wallFront or j+2
-                    a=b-B.officeDepth
+                    local wb=west and west.wallFront or j+2
+                    local eb=east and east.wallFront or j+2
+                    recordSide(west,{a=wb-B.officeDepth,b=wb,j=j},westJoins)
+                    recordSide(east,{a=eb-B.officeDepth,b=eb,j=j},eastJoins)
+                else
+                    recordSide(west,{a=a,b=b,j=j},westJoins)
+                    recordSide(east,{a=a,b=b,j=j},eastJoins)
                 end
-                if cap or g.officeWall then
-                    -- At a recessed stair the corner ends at the actual
-                    -- face, half a row before the ordinary trim.
-                    local side=west and west.wallCap or east and east.wallCap
-                    if side then a,b=side.back,side.front end
-                    joins[a]=j
-                end
-                if a>t and a<f then cuts[#cuts+1]=a end
-                if b>t and b<f then cuts[#cuts+1]=b end
             end
         end
         if g.officeWall then h=B.officeHeight end
         cuts[#cuts+1]=f
+        table.sort(cuts)
+        local unique={cuts[1]}
+        for i=2,#cuts do
+            if cuts[i]>unique[#unique] then unique[#unique+1]=cuts[i] end
+        end
+        cuts=unique
         for i=2,#cuts do
             local a,b=cuts[i-1],cuts[i]
             if b>a and (cap or g.officeWall) then
@@ -426,6 +441,7 @@ function B.draw(m,g)
                 -- between the inner outlines belongs to the dark gap.
                 for _,l in ipairs(X==x+1 and {left} or {left,right-.5}) do
                     -- Keep the painted corner open where a wall meets the rail.
+                    local joins=l==x and westJoins or eastJoins
                     local j=joins[a]
                     local side=j and g:at(l==x and x-1 or X,j)
                     local join=side and side.wallCap and side.wallCap.front==b

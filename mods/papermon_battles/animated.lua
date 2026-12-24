@@ -28,16 +28,37 @@ function A.frame()
     return math.floor(love.timer.getTime()*A.fps)
 end
 
+local function releaseObj(o)
+    if o and o.release then o:release() end
+end
+
 local function sheet(id,w,h,look)
     local bytes=assert(mod.packs:read(importer,pack,id))
     local file=love.filesystem.newFileData(bytes,"sprite.png")
-    local data=love.image.newImageData(file)
+    local data
+    local ok,err=pcall(function()
+        data=love.image.newImageData(file)
+    end)
     file:release()
-    local image=G.newImage(data)
-    image:setFilter("nearest","nearest")
-    assert(image:getWidth()==w and image:getHeight()==h,"unexpected sheet size")
-    if look then look(data) end
-    data:release()
+    if not ok then error(err,0) end
+    local image
+    local ok2,res=pcall(function()
+        if data.getDimensions then
+            local dw,dh=data:getDimensions()
+            assert(dw==w and dh==h,"unexpected sheet size")
+        end
+        if look then look(data) end
+        image=G.newImage(data)
+        image:setFilter("nearest","nearest")
+        if not data.getDimensions then
+            assert(image:getWidth()==w and image:getHeight()==h,"unexpected sheet size")
+        end
+    end)
+    releaseObj(data)
+    if not ok2 then
+        releaseObj(image)
+        error(res,0)
+    end
     return image
 end
 
@@ -79,16 +100,24 @@ local function parts(s)
     local meta=assert(mod.packs:metadata(importer,pack,s.partsEntry))
     assert(meta.format=="gen5-parts" and meta.version==1,"unknown part format")
     local p={kind="parts",width=meta.width,height=meta.height,meta=meta}
-    p.image=sheet(s.partsEntry,meta.atlasWidth,meta.atlasHeight)
-    p.quad=G.newQuad(0,0,1,1,meta.atlasWidth,meta.atlasHeight)
-    local data=love.image.newImageData(256,1)
-    local colors=meta.palettes[s.partsPalette]
-    for i=1,#colors/4-1 do
-        data:setPixel(i,0,colors[i*4+1]/255,colors[i*4+2]/255,colors[i*4+3]/255,colors[i*4+4]/255)
+    local data
+    local ok,err=pcall(function()
+        p.image=sheet(s.partsEntry,meta.atlasWidth,meta.atlasHeight)
+        p.quad=G.newQuad(0,0,1,1,meta.atlasWidth,meta.atlasHeight)
+        data=love.image.newImageData(256,1)
+        local colors=meta.palettes[s.partsPalette]
+        for i=1,#colors/4-1 do
+            data:setPixel(i,0,colors[i*4+1]/255,colors[i*4+2]/255,colors[i*4+3]/255,colors[i*4+4]/255)
+        end
+        p.inks=G.newImage(data)
+        p.inks:setFilter("nearest","nearest")
+        p.inks:setWrap("clamp")
+    end)
+    releaseObj(data)
+    if not ok then
+        releaseObj(p.image);releaseObj(p.quad);releaseObj(p.inks)
+        error(err,0)
     end
-    p.inks=G.newImage(data)
-    p.inks:setFilter("nearest","nearest")
-    data:release()
     local list,last={},0
     for _,track in ipairs(meta.tracks) do last=math.max(last,track.intro) end
     for tick=last,last+596,4 do
@@ -121,25 +150,33 @@ local function load(id,fallback)
         id=fallback
         entry=mod.packs:entry(importer,pack,id)
     end
-    local s=entry and entry.sprite
-    if not s then return end
-    if s.cycleCapped then
-        if type(s.partsEntry)~="string" then return end
-        return parts(s)
+    local raw=entry and entry.sprite
+    if not raw then return end
+    if raw.cycleCapped then
+        if type(raw.partsEntry)~="string" then return end
+        return parts(raw)
     end
+    local s={}
+    for k,v in pairs(raw) do s[k]=v end
     s.kind="frames"
     s.loopStartFrame=s.loopStartFrame or 0
     s.cycleTicks=0
     for _,ticks in ipairs(s.durations) do s.cycleTicks=s.cycleTicks+ticks end
-    s.image=sheet(id,s.columns*s.width,math.ceil(s.frames/s.columns)*s.height,function(data)
-        local list={}
-        for i=s.loopStartFrame,s.frames-1 do
-            local rows=under(data,i%s.columns*s.width,math.floor(i/s.columns)*s.height,s.width,s.height)
-            if rows then list[#list+1]={rows,s.durations[i+1]} end
-        end
-        s.ground=A.ground(list)
+    local ok,err=pcall(function()
+        s.image=sheet(id,s.columns*s.width,math.ceil(s.frames/s.columns)*s.height,function(data)
+            local list={}
+            for i=s.loopStartFrame,s.frames-1 do
+                local rows=under(data,i%s.columns*s.width,math.floor(i/s.columns)*s.height,s.width,s.height)
+                if rows then list[#list+1]={rows,s.durations[i+1]} end
+            end
+            s.ground=A.ground(list)
+        end)
+        s.quad=G.newQuad(0,0,s.width,s.height,s.image:getDimensions())
     end)
-    s.quad=G.newQuad(0,0,s.width,s.height,s.image:getDimensions())
+    if not ok then
+        releaseObj(s.image);releaseObj(s.quad)
+        error(err,0)
+    end
     s.pace=A.steady(s)
     return s
 end
@@ -230,7 +267,6 @@ local function drawParts(p,chosen)
     end
     x,y,X,Y=math.max(0,x),math.max(0,y),math.min(p.width,X),math.min(p.height,Y)
     if x>=X or y>=Y then return end
-    p.inks:setWrap("clamp")
     shader=shader or G.newShader(lookup)
     G.setShader(shader)
     shader:send("inks",p.inks)
@@ -277,24 +313,48 @@ A.grain=smooth and 4 or 1
 -- One side of the battle: "back" for the player's Pokémon, "front" for a foe.
 local function side(name)
     local B={}
-    local current,lastId
+    local current,lastId,lastDex,lastShiny,lastFemale
     -- Twice the density of FireRed's 64 pixels, for the host's own effects on
     -- the sprite. small is the same picture for effects that make copies of it.
     local full,small,tick,drawn
     -- Three pictures cover the current move and the next. Keep the more
     -- expensive motion between pairs of pictures for the rest of the cycle.
-    local pictures,moves,solve,busy,turn={},{},nil,nil,0
+    local pictures,moves,solve,releaseSolve,busy,turn={},{},nil,nil,nil,0
+
+    local function releaseTween()
+        for _,pic in ipairs(pictures) do
+            releaseObj(pic.image)
+            pic.image,pic.from,pic.at=nil,nil,nil
+        end
+        for _,move in ipairs(moves) do
+            if move.ways then
+                for _,c in ipairs(move.ways) do releaseObj(c) end
+                move.ways=nil
+            end
+            move.from,move.to,move.work=nil,nil,nil
+        end
+        if releaseSolve then releaseSolve() end
+        solve,releaseSolve,busy=nil,nil,nil
+    end
 
     local function drop()
         if current then
-            for _,key in ipairs({"image","inks","quad"}) do if current[key] then current[key]:release() end end
+            for _,key in ipairs({"image","inks","quad"}) do releaseObj(current[key]) end
         end
-        current,lastId,drawn=nil,nil,nil
+        current,lastId,lastDex,lastShiny,lastFemale,drawn=nil,nil,nil,nil,nil,nil
         if full then full.pose=nil end
         if small then small.pose=nil end
         for _,pic in ipairs(pictures) do pic.from,pic.at=nil,nil end
         for _,move in ipairs(moves) do move.from,move.work=nil,nil end
         busy=nil
+    end
+
+    function B.dispose()
+        drop()
+        releaseTween()
+        if full then releaseObj(full.image);full=nil end
+        if small then releaseObj(small.image);small=nil end
+        B.full,B.box=nil,nil
     end
 
     local function guarded(work,...)
@@ -305,7 +365,7 @@ local function side(name)
         G.setBlendMode("alpha","alphamultiply")
         local ok,err=pcall(work,...)
         G.pop()
-        if not ok then print("[papermon_battles] Sprite "..lastId..": "..tostring(err)) end
+        if not ok then print("[papermon_battles] Sprite "..tostring(lastId)..": "..tostring(err)) end
         return ok
     end
     local function still(entry,density)
@@ -315,7 +375,10 @@ local function side(name)
             entry.pose=key
             return true
         end
-        current=nil
+        if current then
+            for _,keyName in ipairs({"image","inks","quad"}) do releaseObj(current[keyName]) end
+        end
+        current,drawn=nil,nil
     end
 
     -- Keep consecutive passes on the GPU. Restore the host's target
@@ -378,9 +441,10 @@ local function side(name)
         return pic
     end
     local function take(a,b)
+        if a==b then return {from=a.from,to=a.from} end
         local move,fresh=slot(moves,Tween.capacity,a.from,b.from)
-        if fresh and a~=b then
-            solve=solve or Tween.solver()
+        if fresh then
+            if not solve then solve,releaseSolve=Tween.solver() end
             move.ways=move.ways or Tween.ways()
             busy,move.work=move,coroutine.create(function()
                 solve(a.image,b.image,move.ways,coroutine.yield)
@@ -407,7 +471,17 @@ local function side(name)
         G.scale(.5)
         G.setBlendMode("replace","premultiplied")
         Tween.draw(a.image,b.image,now.ways,part)
-        if not current.box then current.box=Size.box(a.image:newImageData()) end
+        if not current.box then
+            local data=a.image:newImageData()
+            local box=Size.box(data)
+            releaseObj(data)
+            if not box and b~=a then
+                local bdata=b.image:newImageData()
+                box=Size.box(bdata)
+                releaseObj(bdata)
+            end
+            current.box=box
+        end
     end
 
     -- Choose the sprite of this Pokémon and paint its frame for this moment.
@@ -418,13 +492,15 @@ local function side(name)
         local dex=Pokemon.national(sp)
         if not mon or not dex or changing[dex] then return false end
         local gender=mon.gender or Pokemon.gender(sp,pid)
-        -- Each pack lookup reads and validates the whole manifest. Remember
-        -- the requested variant even when it falls back to the base sprite.
-        local base=(shiny and "shiny/" or "normal/")..string.format("%03d/",dex)..name
-        local id=(gender=="F" or gender=="female") and base.."/female" or base
-        if id~=lastId then
+        local isShiny=shiny and true or false
+        local isFemale=gender=="F" or gender=="female"
+        if dex~=lastDex or isShiny~=lastShiny or isFemale~=lastFemale then
+            -- Each pack lookup reads and validates the whole manifest. Remember
+            -- the requested variant even when it falls back to the base sprite.
+            local base=(isShiny and "shiny/" or "normal/")..string.format("%03d/",dex)..name
+            local id=isFemale and base.."/female" or base
             drop()
-            lastId=id
+            lastId,lastDex,lastShiny,lastFemale=id,dex,isShiny,isFemale
             local ok,result=pcall(load,id,id~=base and base or nil)
             if ok then current=result else print("[papermon_battles] Sprite "..id..": "..tostring(result)) end
         end
@@ -446,11 +522,18 @@ local function side(name)
         if smooth and not guarded(glide) then
             -- This computer can't do it. Show the poses as they are.
             smooth=false
+            A.own._releaseTween()
+            A.foe._releaseTween()
             return B.update(battler,species,frame)
         end
         if not smooth and not still(full,2) then return false end
         -- How large it stands, in pixels of the native picture.
-        local box=current.box or Size.box(full.image:newImageData())
+        local box=current.box
+        if not box and not smooth then
+            local data=full.image:newImageData()
+            box=Size.box(data)
+            releaseObj(data)
+        end
         if not box then return false end
         if box~=current.sized then
             current.box,current.sized=box,box
@@ -460,6 +543,7 @@ local function side(name)
         return true
     end
 
+    B._releaseTween=releaseTween
     function B.copy()
         still(small,1)
         return small
@@ -467,4 +551,10 @@ local function side(name)
     return B
 end
 A.own,A.foe=side("back"),side("front")
+function A.dispose()
+    releaseObj(shader);shader=nil
+    A.own.dispose()
+    A.foe.dispose()
+    if Tween.dispose then Tween.dispose() end
+end
 return A

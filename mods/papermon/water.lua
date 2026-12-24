@@ -429,6 +429,7 @@ function Water.prepare(g)
     end
     local w,h=g.x1-g.x0+1,g.z1-g.z0+1
     local d,src={},love.image.newImageData(w,h)
+    g.water.src=src
     local depth=g.water.deep and {} or nil
     local stride=w+2
     local runs={}
@@ -471,6 +472,7 @@ function Water.prepare(g)
     g.water.distance=G.newImage(src)
     g.water.distance:setFilter("linear","linear")
     src:release()
+    g.water.src=nil
 end
 -- A patch can contain several disconnected ponds with dry land between
 -- them. Project each run with the widest possible lens scale and a

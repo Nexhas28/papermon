@@ -117,7 +117,7 @@ vec4 position(mat4 tp,vec4 vertex) {
     // Normalize before interpolation so the inner and outer edges are
     // exactly zero and one for swimmer ripples.
     if (Surface.w==18.) tileUV.y=step(.5*(clampArea.y+clampArea.w),tileUV.y);
-#if !defined(SUN_PASS) && !defined(MIRROR_PASS) && !defined(OPAQUE_PASS)
+#if !defined(SUN_PASS) && !defined(MIRROR_PASS) && !defined(OPAQUE_PASS) && !defined(NO_SPRAY)
     if (Surface.w==23.) {
         // Flight time and the key-light side of the round jet. Sample
         // the phase in world space so neighbouring jets don't flash in sync.
@@ -186,9 +186,10 @@ vec4 position(mat4 tp,vec4 vertex) {
     bool actor=kind==4. || kind==26.;
     bool floorFace=kind==5. || kind==25.;
     bool water=kind==2. || kind==19. || kind==20. || (kind>=34. && kind<=37.);
-    vec3 eye=vec3(centre.x,eyeLevel,centre.y)*camera.w+vec3(0.,camera.x,camera.y);
-    if ((kind==-2. || kind==21. || kind==22. || kind==28.) && dot(surface.xyz,eye-p*camera.w)<=0.)
-        return vec4(2.,2.,2.,1.);
+    // Closed solid faces use flat normals and can skip rasterization.
+    highp vec3 eye=vec3(centre.x,eyeLevel,centre.y)*camera.w+vec3(0.,camera.x,camera.y);
+    highp float facing=dot(surface.xyz,eye-p*camera.w);
+    if (kind==-2. && facing<=0.) return vec4(2.,2.,2.,1.);
     vec3 sky=mix(vec3(.58,.65,.73),vec3(.52,.46,.66),dusk);
     vec3 direct=mix(vec3(.58,.49,.34),vec3(.78,.39,.18),dusk);
     float incidence=max(dot(surface.xyz,normalize(vec3(sunSlope.x,1.,sunSlope.y))),0.);
@@ -219,7 +220,9 @@ vec4 position(mat4 tp,vec4 vertex) {
 #ifdef OPAQUE_PASS
     surface.z=kind<0. || kind==11. || kind==12. ? 0. : 1.;
 #else
-
+    // Smoothed normals can change direction within a textured triangle.
+    // Interpolate facing so a single hidden corner cannot stretch the face.
+    surface.z=facing;
     if (kind>=0. && (kind<4. || floorFace || kind==6. || (kind>=10. && kind<15.) || water || kind==21. || kind==27. || kind==28.)) {
         vec2 inset=min(.5*(clampArea.zw-clampArea.xy),.5/sheetSize);
         clampArea+=vec4(inset,-inset);
@@ -531,18 +534,21 @@ extern float flashRadius;
 extern vec2 gameSize;
 vec4 effect(vec4 col, Image tex, vec2 uv, vec2 screen) {
 #ifdef OPAQUE_PASS
+#ifndef DAYLIGHT
+    if (flashRadius>=0. && length((screen/resolution-.5)*gameSize)>flashRadius) return vec4(0.,0.,0.,1.);
+#endif
     mediump vec3 base=Texel(tex,tileUV).rgb*surface.z+(1.-surface.z);
     mediump float shade=Texel(ao,continuousXZ).r*surface.x+(1.-surface.x);
     mediump vec3 light=tint*shade*sunlight();
 #ifdef DAYLIGHT
     return vec4(base*light,1.);
 #else
-    if (flashRadius>=0. && length((screen/resolution-.5)*gameSize)>flashRadius) return vec4(0.,0.,0.,1.);
     if (lampPower>0.) light+=Texel(radiance,continuousXZ).rgb*lampPower*(1.-surface.y);
     return vec4(base*light+surface.y,1.);
 #endif
 #else
     float k=floor(surface.w+.5);
+    if ((k==21. || k==22. || k==28.) && surface.z<=0.) discard;
     if (k==7.) {
         float falloff=1.-dot(tileUV,tileUV);
         if (falloff<=0.) discard;
@@ -558,8 +564,8 @@ vec4 effect(vec4 col, Image tex, vec2 uv, vec2 screen) {
     highp vec2 coord=tileUV;
     bool pose=(k==4. || k==26.) && clampArea.x<0. && clampArea.y>0.;
     bool mark=k==13. || k==18.;
-    vec4 px=mark ? waterMark(k) : Texel(tex,pose ? coord : clamp(coord,clampArea.xy,clampArea.zw));
-    if (k<0. || k==11. || k==12.) px=vec4(1.);
+    bool flatColor=k<0. || k==11. || k==12.;
+    vec4 px=mark ? waterMark(k) : (flatColor ? vec4(1.) : Texel(tex,pose ? coord : clamp(coord,clampArea.xy,clampArea.zw)));
     if (px.a<.007) discard;
 
     mediump float shade=Texel(ao,continuousXZ).r*surface.x+(1.-surface.x);
@@ -633,13 +639,13 @@ highp vec2 reflectedUV(highp vec3 p) {
     highp float lens=max(.25,1.-(d.y*camera.y-eyeLevel*camera.x)*camera.w);
     return vec2(.5,originY)+vec2(d.x,d.y*camera.x+eyeLevel*camera.y)*camera.z/(resolution*lens);
 }
-vec3 pool(vec3 albedo,highp vec3 p,vec3 pixelColor,float visibility,float clouds) {
+vec3 pool(vec3 albedo,highp vec3 p,vec3 pixelColor,float visibility,float clouds,vec4 guide,bool hasGuide) {
     // Limit the effect to water pixels. Many shoreline stamps also contain
     // grass, sand and cliff faces, which have to remain completely dry.
     float blue=smoothstep(.03,.135,pixelColor.b-pixelColor.g)*
                smoothstep(.08,.27,pixelColor.b-pixelColor.r);
     if (blue<.01) return albedo;
-    vec3 guide=Texel(shoreline,(p.xz-gridBounds.xy)/gridBounds.zw).rgb;
+    if (!hasGuide) guide=Texel(shoreline,(p.xz-gridBounds.xy)/gridBounds.zw);
     float dist=guide.r*5.-.5;
     float shallows=1.-smoothstep(.07,1.93,dist);
     float fall=guide.g;
@@ -718,6 +724,7 @@ float surfaceShadow(highp vec2 uv,highp vec3 p,vec3 n) {
             highp vec2 at=start+tap;
             vec2 delta=offset+tap;
             float r2=dot(delta,delta);
+            if (r2>=4.) continue;
             vec2 w=max(vec2(0.),1.-r2*falloff);
             w*=w;
             float height=Texel(shadows,(at+.5)*spacing).r;
@@ -808,7 +815,7 @@ vec4 effect(vec4 col, Image tex, vec2 uv, vec2 screen) {
     }
 #endif
     highp vec2 coord=tileUV;
-    if (k>=0. && (k<4. || k==5. || k==6. || (k>=10. && k<15.))) {
+    if (k>=0. && (k<4. || k==5. || k==6. || (k>=10. && k<15. && k!=13.))) {
 #if defined(SUN_PASS) || defined(MIRROR_PASS)
         coord=bounded(coord*sheetSize);
 #else
@@ -830,10 +837,11 @@ vec4 effect(vec4 col, Image tex, vec2 uv, vec2 screen) {
 #endif
     vec4 px=(k<-.5 || k==13. || k==17. || k==18. || k==23. || k==24.) ? vec4(1.) : Texel(tex,coord);
 #if !defined(SUN_PASS) && !defined(MIRROR_PASS)
+    vec4 shoreGuide=vec4(0.);
     if (offshore) {
-        float depth=Texel(shoreline,(p.xz-gridBounds.xy)/gridBounds.zw).a;
+        shoreGuide=Texel(shoreline,(p.xz-gridBounds.xy)/gridBounds.zw);
         vec4 deep=Texel(tex,coord+vec2(16./sheetSize.x,0.));
-        px=mix(px,deep,smoothstep(.103,.824,depth));
+        px=mix(px,deep,smoothstep(.103,.824,shoreGuide.a));
     } else if (pond) {
         // Remove the old fixed band, including subpixel blends of dark
         // and light blue. Leave bank, pebble and grass pixels unaltered.
@@ -906,8 +914,9 @@ vec4 effect(vec4 col, Image tex, vec2 uv, vec2 screen) {
     // The local light maps describe the playable deck. Below the rim,
     // use directional daylight and fade the streets toward the sky.
     bool below=streetDepth>0. && p.y<-.05;
-    float visibility=below ? 1. : max(0.,1.-shade(worldPos,n,k==5.));
     float incidence=max(dot(n,sun),0.);
+    bool skipCaveShade=cave>.5 && indoors>.5 && !actor && !decal && k!=2. && incidence<=0.;
+    float visibility=(below || skipCaveShade) ? 1. : max(0.,1.-shade(worldPos,n,k==5.));
     float direct=.22+.78*incidence;
     if (actor || decal) {
         direct=.88;
@@ -985,7 +994,7 @@ vec4 effect(vec4 col, Image tex, vec2 uv, vec2 screen) {
     vec3 excess=max(color-.70,vec3(0.));
     color=min(color,vec3(.70))+.32*(1.-exp(-excess*3.13));
     if (below) color=mix(color,vec3(.55,.69,.84)*dayLeft,.32*smoothstep(0.,streetDepth,-p.y));
-    else if (k==2.) color=pool(color,p,px.rgb,visibility,clouds);
+    else if (k==2.) color=pool(color,p,px.rgb,visibility,clouds,shoreGuide,offshore);
     if (polished) {
         vec4 mirror=Texel(reflections,reflectedUV(p));
         float finish=mix(.237,.311,cave);

@@ -66,8 +66,8 @@ V.forest={floor=meadow,light=daylight.light,sun=daylight.sun,sky=daylight.sky,bo
 V.route={floor=meadow,light=daylight.light,sun=daylight.sun,sky=daylight.sky,bounce=daylight.bounce,
     hazeColor={.66,.80,.90},haze={.72,14,.032,.02},zenith={.23,.47,.84},cloud={1,1,1},
     place=function(put)
-        hills(put,"hills1",52,1.2,110,7.6,{.33,.47,.34},{.40,.55,.40})
-        hills(put,"hills2",42,4.1,92,4.4,{.33,.49,.27},{.45,.60,.32})
+        hills(put,"route_hills1",52,1.2,110,7.6,{.33,.47,.34},{.40,.55,.40})
+        hills(put,"route_hills2",42,4.1,92,4.4,{.33,.49,.27},{.45,.60,.32})
         hills(put,"hills3",33,2.2,76,2.2,{.36,.52,.25},{.48,.62,.30})
         for i,q in ipairs({{-6.4,13.8,4.6},{7.6,15.4,5.0},{-10.2,15.8,5.2},{11.6,14.2,5.2},{-3.6,23.5,4.6},{4.4,25,4.8},
             {-8.8,8.6,4.7},{12.5,20,5.2},{-13,21,5}}) do
@@ -104,8 +104,8 @@ local pasture={style=0,base={.300,.445,.215},deep={.215,.350,.180},bright={.420,
 V.tallgrass={floor=pasture,light=daylight.light,sun=daylight.sun,sky=daylight.sky,bounce=daylight.bounce,
     hazeColor={.66,.80,.90},haze={.72,14,.036,.03},zenith={.23,.47,.84},cloud={1,1,1},
     place=function(put)
-        hills(put,"hills1",50,3.4,110,8.4,{.31,.45,.36},{.38,.53,.42})
-        hills(put,"hills2",36,6.3,84,3.6,{.30,.46,.27},{.42,.58,.32})
+        hills(put,"grass_hills1",50,3.4,110,8.4,{.31,.45,.36},{.38,.53,.42})
+        hills(put,"grass_hills2",36,6.3,84,3.6,{.30,.46,.27},{.42,.58,.32})
         for i,q in ipairs({{-9.6,14.6,5.6},{9.8,13.2,5.4},{13.4,17.6,6.0},{-14.2,18.4,6.0},{4.6,22.5,4.6}}) do
             oak(put,q[1],q[2],q[3],i+1)
         end
@@ -178,7 +178,7 @@ V.sea={stand=.1,floor=meadow,water={.20,.47,.70},light={-.38,.84,-.39},sun={.74,
             {6.9,11.0,1.3},{3.1,20,1.5},{-3.05,4.05,.9}}) do
             boulder(put,q[1],q[2],q[3],i,{1.02,.96,.92})
         end
-        hills(put,"isle",46,2.7,70,3.6,{.34,.50,.36},{.44,.60,.40})
+        hills(put,"sea_isle",46,2.7,70,3.6,{.34,.50,.36},{.44,.60,.40})
         for i,q in ipairs({{-9.2,18.4,4.4},{-10.7,19.4,5.0},{10.2,19.2,4.7},{12.4,18.8,5.2}}) do
             put(form("palm"..i%2,F.palm,i%2+1),q[1],q[2],q[3],{turn=i*2.2,y=1.0,sway=.02})
         end
@@ -237,7 +237,7 @@ V.volcano={floor={style=1,base={.335,.270,.255},deep={.240,.190,.190},bright={.4
     place=function(put)
         put(form("volcano",F.volcano,3),-4.2,46,30,{turn=.35,tall=.66})
         for i,q in ipairs({{15,50,13},{27,48,15},{-28,50,14}}) do
-            put(form("peak"..i%2,F.peak,i%2+2),q[1],q[2],q[3],{turn=i*1.3,tall=.62,tint={.58,.46,.46}})
+            put(form("bare_peak"..i%2,F.peak,i%2+2),q[1],q[2],q[3],{turn=i*1.3,tall=.62,tint={.58,.46,.46}})
         end
         local black={.72,.60,.58}
         for i,q in ipairs({{-7.6,15.0,5.4},{-11.6,13.2,7.2},{8.5,15.4,5.8},{12.4,12.8,7.4},{5.2,19.6,3.8},{-14.5,18,8},{15.5,18,8}}) do

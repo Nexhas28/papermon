@@ -251,7 +251,7 @@ end
 
 local function building(pair)
     return pair=="house" or pair=="player_house" or pair=="oak_lab" or pair=="network"
-        or pair=="pewter_gym" or pair:sub(1,14)=="building__rom_"
+        or pair=="pewter_gym" or pair=="building" or pair:sub(1,10)=="building__"
 end
 
 local plantPart=module("foliage")
@@ -301,13 +301,13 @@ function C.scan(g)
             local c=g:at(x,z)
             if c and not c.void and not c.object then
                 match(g,x,z,c,rules[c.pair])
-                local reef=c.coll==7 and not c.object and not c.underlay and ReefArt.match(g,x,z,c)
+                local reef=x<g.x1 and z<g.z1 and c.coll==7 and not c.object and not c.underlay and ReefArt.match(g,x,z,c)
                 if reef then
                     claim(g,x,z,c,reef,x,z,2,2,"pattern")
                 elseif not c.object and c.mid<0x280 and building(c.pair) then
                     match(g,x,z,c,rules.building)
                 elseif g.outdoor and not g.marine and not c.object and not c.underlay then
-                    if Flora.coveredPine(g,x,z,c) and not g:at(x+1,z).underlay then
+                    if x<g.x1 and Flora.coveredPine(g,x,z,c) and not g:at(x+1,z).underlay then
                         -- Only the middle panels belong exclusively to this tree.
                         claim(g,x,z,c,covered,x,z,2,1,"pattern")
                     elseif not match(g,x,z,c,rules.outdoor) and (c.mid==5 or c.mid>=0x280 and c.coll==7) then

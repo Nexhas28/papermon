@@ -38,6 +38,7 @@ end
 -- The part of a picture that can be seen, and what of it rests on the ground:
 -- up to 16 places along its lower edge, as distances from the middle of the
 -- picture and from the lowest point. foot is the empty edge below that.
+-- The caller owns the readback and releases it after measuring.
 local places=16
 function S.box(data)
     local w,h=data:getDimensions()
@@ -50,7 +51,6 @@ function S.box(data)
         end
         return r,g,b,a
     end)
-    data:release()
     if right<0 then return end
     local box={w=right-left+1,h=bottom-top+1,foot=h-1-bottom,rests={},sink=0}
     for i=1,places do
@@ -73,18 +73,26 @@ local boxes=setmetatable({},{__mode="k"})
 function S.measure(image)
     if boxes[image]==nil then
         local canvas=G.newCanvas(image:getWidth(),image:getHeight(),{dpiscale=1})
+        local data
         G.push("all")
-        G.setCanvas(canvas)
-        G.origin()
-        G.setScissor()
-        G.setShader()
-        G.setBlendMode("alpha")
-        G.setColor(1,1,1,1)
-        G.clear(0,0,0,0)
-        G.draw(image)
+        local ok,err=pcall(function()
+            G.setCanvas(canvas)
+            G.origin()
+            G.setScissor()
+            G.setShader()
+            G.setBlendMode("alpha")
+            G.setColor(1,1,1,1)
+            G.clear(0,0,0,0)
+            G.draw(image)
+            -- LÖVE only allows readback after the draw target is detached.
+            G.setCanvas()
+            data=canvas:newImageData()
+            boxes[image]=S.box(data) or false
+        end)
         G.pop()
-        boxes[image]=S.box(canvas:newImageData()) or false
+        if data and data.release then data:release() end
         canvas:release()
+        if not ok then error(err,0) end
     end
     return boxes[image] or nil
 end

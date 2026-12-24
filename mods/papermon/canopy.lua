@@ -176,11 +176,15 @@ local copse={{0x288,0x289,0x28a},{0x2a0,0x2a1,0x2a2}}
 local savanna={{0x31d,0x31e,0x31f},{0x305,0x306,0x307}}
 -- Cache full crown depth. For a low bank only the part of each triangle
 -- below its crest needs clearance, so branches can project over the rock.
-local reaches={}
+local reaches,prototypes={},{}
 local function reach(g,build,crest)
     if not crest and reaches[build] then return reaches[build] end
-    local m=module("mesh").new(g.texture)
-    build(m)
+    local m=prototypes[build]
+    if not m then
+        m=module("mesh").new(g.texture)
+        build(m)
+        prototypes[build]=m
+    end
     local far=0
     if not crest then
         for _,v in ipairs(m.vertices) do far=math.max(far,v[3]) end

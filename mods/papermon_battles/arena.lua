@@ -16,14 +16,26 @@ local shader,lens,gather
 local open,sheet
 local mapSize,floorSize=1024,1024
 
+local language=mobile and G.getSupported and G.getSupported().glsl3 and "#pragma language glsl3\n" or ""
+local function releaseObj(o)
+    if o and o.release then o:release() end
+end
+
 local function setup()
     if shader then return end
     local scene,floor,glass=
         assert(mod:read("arena.glsl")),assert(mod:read("arenafloor.glsl")),assert(mod:read("arenalens.glsl"))
-    gather=G.newShader("#define GATHER\n"..glass)
-    lens=G.newShader(glass)
-    A.floor=G.newShader(floor)
-    shader=G.newShader((instanced and "#define INSTANCED\n" or "")..scene)
+    local ok,err=pcall(function()
+        gather=G.newShader(language.."#define GATHER\n"..glass)
+        lens=G.newShader(language..glass)
+        A.floor=G.newShader(language..floor)
+        shader=G.newShader(language..(instanced and "#define INSTANCED\n" or "")..scene)
+    end)
+    if not ok then
+        releaseObj(gather);releaseObj(lens);releaseObj(A.floor);releaseObj(shader)
+        gather,lens,A.floor,shader=nil,nil,nil,nil
+        error(err,0)
+    end
 end
 
 local function mesh(shape)
@@ -204,11 +216,14 @@ local function build(name)
 end
 
 -- Prepare a venue ahead of its first frame. Returns false when it can't.
+local boundScene
 local failed={}
 function A.open(name)
     if open and open.name==name then return true end
     if failed[name] or not Venues[name] then return false end
     G.push("all")
+    -- The shadow pass changes the shared shader even if the build fails.
+    boundScene=nil
     local ok,result=pcall(function() setup();return build(name) end)
     G.pop()
     if not ok then
@@ -222,29 +237,37 @@ function A.open(name)
 end
 
 local function uniforms(scene,scale,ox,oy,time)
-    local v=scene.venue
     shader:send("moment",time)
-    shader:send("toLight",v.light)
-    shader:send("mapArea",v.map or {-15,1,30,30})
-    shader:send("heights",scene.map)
-    shader:send("floorArt",scene.floor)
-    shader:send("floorArea",scene.area)
-    shader:send("sunColor",v.sun)
-    shader:send("skyColor",v.sky)
-    shader:send("bounceColor",v.bounce)
-    shader:send("hazeColor",v.hazeColor)
-    shader:send("haze",v.haze)
-    shader:send("focus",v.focus or {12.5,36,2.6,4.0})
-    send(shader,"zenith",v.zenith or v.hazeColor)
-    send(shader,"mossColor",v.moss or {.38,.46,.21})
-    send(shader,"lichen",v.lichen or 1)
-    send(shader,"cloudColor",v.cloud or {1,1,1})
+    if boundScene~=scene then
+        local v=scene.venue
+        shader:send("toLight",v.light)
+        shader:send("mapArea",v.map or {-15,1,30,30})
+        shader:send("heights",scene.map)
+        shader:send("floorArt",scene.floor)
+        shader:send("floorArea",scene.area)
+        shader:send("sunColor",v.sun)
+        shader:send("skyColor",v.sky)
+        shader:send("bounceColor",v.bounce)
+        shader:send("hazeColor",v.hazeColor)
+        shader:send("haze",v.haze)
+        shader:send("focus",v.focus or {12.5,36,2.6,4.0})
+        send(shader,"zenith",v.zenith or v.hazeColor)
+        send(shader,"mossColor",v.moss or {.38,.46,.21})
+        send(shader,"lichen",v.lichen or 1)
+        send(shader,"cloudColor",v.cloud or {1,1,1})
+        boundScene=scene
+    end
     shader:send("lens",{A.focal*scale,oy+A.horizon*scale,ox+A.W/2*scale,A.eye})
 end
 
 -- Limit the multisampled backdrop to a 1080p safe area on dense displays.
 -- The sprites, effects and type are composed at the window's own resolution.
 local daylight={0,0,0}
+local function releaseSheet()
+    if not sheet then return end
+    for _,canvas in ipairs({sheet.raw,sheet.half,sheet.view}) do releaseObj(canvas) end
+    sheet=nil
+end
 function A.draw(w,h,scale,ox,oy,time,shade)
     local scene=open
     if not scene then return end
@@ -259,44 +282,63 @@ function A.draw(w,h,scale,ox,oy,time,shade)
     shade=shade or daylight
     if same and sheet.r==shade[1] and sheet.g==shade[2] and sheet.b==shade[3] then return sheet.view end
     G.push("all")
-    reset()
-    if not sheet or sheet.w~=w or sheet.h~=h then
-        if sheet then for _,canvas in ipairs({sheet.raw,sheet.half,sheet.view}) do canvas:release() end end
-        sheet=nil
-        local raw=G.newCanvas(w,h,{dpiscale=1,msaa=mobile and 0 or 4})
-        local half=G.newCanvas(math.ceil(w/2),math.ceil(h/2),{dpiscale=1})
-        local view=G.newCanvas(w,h,{dpiscale=1})
-        for _,canvas in ipairs({raw,half,view}) do canvas:setFilter("linear","linear") end
-        sheet={raw=raw,half=half,view=view,w=w,h=h}
-    end
-    if not same then
-        G.setCanvas({sheet.raw,depth=true})
-        local back=scene.venue.hazeColor
-        G.clear(back[1],back[2],back[3],1,0,1)
-        G.setDepthMode("less",true)
-        G.setShader(shader)
-        uniforms(scene,scale,ox,oy,moment)
-        models(scene.list,false)
+    local ok,err=pcall(function()
         reset()
-        G.setCanvas(sheet.half)
-        G.setShader(gather)
-        gather:send("stride",{8.5*scale/w,8.5*scale/h})
-        G.draw(sheet.raw,0,0,0,.5,.5)
-        sheet.scene,sheet.scale,sheet.ox,sheet.oy,sheet.moment=scene,scale,ox,oy,moment
-    end
-    -- A change of hour only affects this last pass. The clock reuses its
-    -- colour table, so keep the three values that were actually drawn.
-    G.setCanvas(sheet.view)
-    G.setShader(lens)
-    local v=scene.venue
-    send(lens,"soft",sheet.half)
-    send(lens,"warmth",v.warmth or {1.03,1.0,.96})
-    send(lens,"shade",shade)
-    send(lens,"vignette",v.vignette or .34)
-    G.draw(sheet.raw)
+        if not sheet or sheet.w~=w or sheet.h~=h then
+            releaseSheet()
+            local raw,half,view
+            local hw,hh=math.ceil(w/2),math.ceil(h/2)
+            local cok,cerr=pcall(function()
+                raw=G.newCanvas(w,h,{dpiscale=1,msaa=mobile and 0 or 4})
+                half=G.newCanvas(hw,hh,{dpiscale=1})
+                view=G.newCanvas(w,h,{dpiscale=1})
+                for _,canvas in ipairs({raw,half,view}) do canvas:setFilter("linear","linear") end
+            end)
+            if not cok then
+                releaseObj(raw);releaseObj(half);releaseObj(view)
+                error(cerr,0)
+            end
+            sheet={raw=raw,half=half,view=view,w=w,h=h,hw=hw,hh=hh}
+        end
+        if not same then
+            G.setCanvas({sheet.raw,depth=true})
+            local back=scene.venue.hazeColor
+            G.clear(back[1],back[2],back[3],1,0,1)
+            G.setDepthMode("less",true)
+            G.setShader(shader)
+            uniforms(scene,scale,ox,oy,moment)
+            models(scene.list,false)
+            reset()
+            G.setCanvas(sheet.half)
+            G.setShader(gather)
+            gather:send("stride",{8.5*scale/w,8.5*scale/h})
+            G.draw(sheet.raw,0,0,0,sheet.hw/w,sheet.hh/h)
+            sheet.scene,sheet.scale,sheet.ox,sheet.oy,sheet.moment=scene,scale,ox,oy,moment
+        end
+        -- A change of hour only affects this last pass. The clock reuses its
+        -- colour table, so keep the three values that were actually drawn.
+        G.setCanvas(sheet.view)
+        G.setShader(lens)
+        local v=scene.venue
+        send(lens,"soft",sheet.half)
+        send(lens,"warmth",v.warmth or {1.03,1.0,.96})
+        send(lens,"shade",shade)
+        send(lens,"vignette",v.vignette or .34)
+        G.draw(sheet.raw)
+    end)
     G.pop()
+    if not ok then error(err,0) end
     sheet.r,sheet.g,sheet.b=shade[1],shade[2],shade[3]
     return sheet.view
+end
+
+function A.dispose()
+    releaseSheet()
+    if open then release(open);open=nil end
+    boundScene=nil
+    failed={}
+    releaseObj(gather);releaseObj(lens);releaseObj(A.floor);releaseObj(shader)
+    gather,lens,A.floor,shader=nil,nil,nil,nil
 end
 
 -- The row where something stands, given the row for level ground.

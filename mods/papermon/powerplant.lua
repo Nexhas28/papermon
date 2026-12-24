@@ -73,24 +73,30 @@ local function draw(m,g,panels,plan,last,u,v)
         end
         side(l,-1)
         side(r,1)
-        if not plan[g.key(l,t-1)] then face(r,t,l,t,u,v) end
-        if not plan[g.key(l,t+1)] then
-            -- Preserve the diagonal braces and end trim. Expose a clean
-            -- striped wall behind any fixture lifted from these courses.
-            local x=math.floor(l)
-            local foot=g:at(x,t)
-            local box=foot.object and foot.object.key=="power_box"
-            if box or f==last or foot.stamp=="console" or g.panel[g.key(x,t)] or foot.mid==0x2e0 then
-                face(l,f,r,f,u,v)
-            else
-                face(l,f,r,f,l,p.row+p.rows)
-            end
-            if box then
-                powerBox(module("parts").at(m,g,x,f,x,t-1))
-                foot.object.drawn=true
-            end
-            g:contact((l+r)/2,f,r-l+.24,.78,.39)
+        for x=l,r-.5,.5 do
+            if not plan[g.key(x,t-1)] then face(x+.5,t,x,t,u,v) end
         end
+        local southOpen=false
+        for x=l,r-.5,.5 do
+            if not plan[g.key(x,t+1)] then
+                southOpen=true
+                -- Preserve the diagonal braces and end trim. Expose a clean
+                -- striped wall behind any fixture lifted from these courses.
+                local cellX=math.floor(x)
+                local foot=g:at(cellX,t)
+                local box=foot and foot.object and foot.object.key=="power_box"
+                if box or f==last or (foot and (foot.stamp=="console" or g.panel[g.key(cellX,t)] or foot.mid==0x2e0)) then
+                    face(x,f,x+.5,f,u,v)
+                else
+                    face(x,f,x+.5,f,x,p.row+p.rows)
+                end
+                if box and not foot.object.drawn then
+                    powerBox(module("parts").at(m,g,cellX,f,cellX,t-1))
+                    foot.object.drawn=true
+                end
+            end
+        end
+        if southOpen then g:contact((l+r)/2,f,r-l+.24,.78,.39) end
     end
 end
 

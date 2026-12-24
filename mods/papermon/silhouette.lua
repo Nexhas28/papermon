@@ -14,7 +14,7 @@ return function(g,obj,bounds)
         local a,b=math.floor(x/16),math.floor(y/16)
         local c=g:at(obj.left+a,obj.top+b)
         if not c or c.void or c.pair~=obj.pair then return end
-        return brush[b*obj.w+a] or c.mid
+        return (a>=0 and a<obj.w and brush[b*obj.w+a]) or c.mid
     end
     -- A complete stamp has the same outline everywhere on its source
     -- sheet. Key it by the resolved underlay, just as ink() sees it.
