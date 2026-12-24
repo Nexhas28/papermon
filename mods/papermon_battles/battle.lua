@@ -247,15 +247,17 @@ local function drawParticles(original)
     end
 end
 
--- The first picture of a Pokémon sets its size. A mod that replaces the
--- game's sprites may animate them, and a wing or a tail that rises and falls
--- would make the Pokémon grow and shrink. Measuring once also saves reading
--- every new picture back from the graphics card.
-local sized={}
-local function measure(image,sp,form)
-    local key=tostring(sp).."/"..tostring(form)
-    if sized.key~=key or not sized.box then sized.key,sized.box=key,Size.measure(image) end
-    return sized.box
+-- Measure the first visible frame so a flapping wing never changes the scale.
+-- Two foes of the same species can have different art, and Transform can
+-- change the personality used to pick a picture without changing the foe.
+local sized
+local function measure(image,sp,form,shiny,pid,mon)
+    if sized and sized.mon==mon and sized.sp==sp and sized.form==form and sized.shiny==shiny and sized.pid==pid then
+        return sized.box
+    end
+    local box=Size.measure(image)
+    sized=box and {mon=mon,sp=sp,form=form,shiny=shiny,pid=pid,box=box}
+    return box
 end
 
 -- The host asks for a sprite just before it draws it. Give it a sharper one,
@@ -273,7 +275,9 @@ local function sidePic(original)
         local sprite=back and target.own or not back and target.foe
         if not sprite then
             local entry=original(back,ignore,sp,form,shiny,pid,mon)
-            if not back and target.open and entry and entry.image then target.front=measure(entry.image,sp,form) end
+            if not back and target.open and entry and entry.image then
+                target.front=measure(entry.image,sp,form,shiny,pid,mon)
+            end
             return entry
         end
         if not drawing then return sprite.copy() end
@@ -361,11 +365,13 @@ local function species(side,battler)
 end
 
 local unwrap
+local seen={}
 -- Papermon shares its finished field only while nobody composes the window,
 -- so the hook goes with the first frame that has no battle in it.
 function Battle.leave()
     if target then release() end
-    pending,target=nil,nil
+    pending,target,sized=nil,nil,nil
+    seen.kind,seen.mon,seen.box=nil,nil,nil
     if unwrap then unwrap();unwrap=nil end
 end
 
@@ -583,7 +589,6 @@ local function spoken(st,stage)
     return true
 end
 
-local seen={}
 local function region(ctx)
     -- Portrait screens keep the lower part for the buttons of the player's
     -- choice, so the scene takes a band around the game's own picture.
@@ -639,8 +644,9 @@ function Battle.compose(ctx)
     local cb=min(bottom,(sy+sh-ry-top)/fit)-14
     local foe,mine=Anim.present("enemy"),Anim.present("player")
     -- A hit makes the foe blink. Its size has to last through those frames.
-    local kind=species("enemy",st.enemy)
-    if target.front or seen.kind~=kind then seen.kind,seen.box=kind,target.front end
+    local kind,shown=species("enemy",st.enemy)
+    local mon=shown and shown.mon
+    if target.front or seen.kind~=kind or seen.mon~=mon then seen.kind,seen.mon,seen.box=kind,mon,target.front end
     local front,back=target.foe and target.foe.box or seen.box,target.own and target.own.box
     foeSpot.k=Size.fit(Size.foe,kind,front) or rivalSpot.k
     -- Its feet go on the ground, unless the game lets it float or fly.
