@@ -426,6 +426,13 @@ function Battle.prepare(st)
     end)(AnimPal.drawBg))
     swap(Streaks,"draw",balls(Streaks.draw))
     swap(BallOpen,"draw",finish(BallOpen.draw))
+    -- At scene scale the menu's one-pixel steps look like jumps. The game
+    -- adds them before sidePic, separately from the offsets for moves.
+    local bounceOffset=Ui.bounceOffset
+    swap(Ui,"bounceOffset",function(part,id)
+        if target.open and part=="mon" and id==0 then return 0 end
+        return bounceOffset(part,id)
+    end)
     swap(Ui,"sidePic",sidePic(Ui.sidePic))
     swap(Ui,"voiceoverDim",voiceover(Ui.voiceoverDim))
     swap(Chrome,"drawPanel",drawPanel(Chrome.drawPanel))

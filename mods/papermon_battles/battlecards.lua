@@ -97,8 +97,9 @@ function C.card(st,side,edgeX,top,time)
     local ratio,hp,maximum=Anim.displayHpRatio(side,mon)
     local status=ailments[Healthbox.shownAilment(pres,mon) or 0]
     local caught=not player and not status and Healthbox.shouldShowCaughtMarker(st,mon)
+    local bounce=not player and Ui.bounceOffset("hb",1) or 0
     G.push()
-    G.translate(edgeX,top+(Ui.bounceOffset("hb",player and 0 or 1) or 0)*1.5)
+    G.translate(edgeX,top+bounce*1.5)
     G.push()
     if not player then G.scale(-1,1) end
     if player or status or caught then
