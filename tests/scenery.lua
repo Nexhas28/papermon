@@ -1775,7 +1775,7 @@ local Stream={poll=noop}
 local requested
 function Stream.new(_,_,_,_,publish)
     requested={pending={},publish=publish,decoded=noop}
-    function requested:prefetch(key) self.pending[key]={spec=true} end
+    function requested:prefetch(key,priority) self.pending[key]={spec=true,priority=priority} end
     function requested:cancel() self.cancelled=true end
     return requested
 end
@@ -2088,29 +2088,27 @@ local abandoned=resume(build())
 abandoned:release()
 assert(requested.cancelled,"cancelled patch left a decoder job behind")
 requested=nil
--- Hosts with pins can use the native queue even outside the camera's
--- warm rectangle. Keep the request alive until the new sheet is published.
+-- A distant sheet can be demoted behind nearby actors or rejected by a
+-- full native queue. Keep it on the shared worker at terrain priority,
+-- then protect the result from trimming before the build resumes.
 do
     World.pinnedPairs={}
-    local calls=0
-    function Tiles.prefetch(key,priority)
-        assert(key=="road" and priority==0)
-        calls=calls+1
-        native.pending[key]={spec=true}
-    end
+    Tiles.prefetch=function() error("distant sheet entered the native warm queue") end
+    native.pending.road={spec=true}
     local job=build()
     resume(job)
-    for _=1,4 do
-        assert(World.pinnedPairs.road==clock and calls==1 and not requested,"lost or duplicated a pending sheet")
-        clock=clock+.2
-        resume(job)
-    end
-    native.pending.road=nil
-    Tiles._pairs.road={image=true}
+    assert(not requested and not World.pinnedPairs.road,"duplicated or demoted the native request")
+    native.pending.road=nil -- The warm rectangle moved.
+    resume(job)
+    local load=assert(requested)
+    assert(load.pending.road.priority==0 and not World.pinnedPairs.road,"duplicated an urgent decode")
+    clock=clock+.2
+    load.publish("road",{image=true})
+    assert(World.pinnedPairs.road==clock,"new sheet could be evicted before the next slice")
     local g=resume(job)
-    assert(g.sampled and g.sources.road==Tiles._pairs.road and not g.loading)
+    assert(g.sampled and g.sources.road==Tiles._pairs.road and load.cancelled)
     g:release()
-    Tiles._pairs.road,Tiles.prefetch,World.pinnedPairs=nil,nil,nil
+    Tiles._pairs.road,Tiles.prefetch,World.pinnedPairs,requested=nil,nil,nil,nil
 end
 native.pending.road={spec=true}
 local co=build()
