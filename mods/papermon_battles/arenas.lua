@@ -254,6 +254,12 @@ V.volcano={floor={style=1,base={.335,.270,.255},deep={.240,.190,.190},bright={.4
         for i,q in ipairs({{-2.95,4.1,.9},{3.0,3.9,.85},{6.7,11.0,1.3},{-6.6,10.8,1.2}}) do boulder(put,q[1],q[2],q[3],i+1,black) end
         P.pebbles(put,30,{.80,.66,.62})
     end}
+local function caveWalls(put,tint)
+    for i=0,13 do
+        local a=(i/13-.5)*2.5
+        boulder(put,math.sin(a)*18.5,6+math.cos(a)*16,rnd(i,71,7.0,9.4),i,tint)
+    end
+end
 local function cave(water)
     return {indoors=true,water=water,stand=water and .1,floor={style=1,base={.450,.375,.360},deep={.330,.275,.285},
         bright={.560,.480,.440},path={.500,.420,.370},trail={.95,2.95,10.4,.80}},
@@ -261,10 +267,7 @@ local function cave(water)
         hazeColor={.135,.115,.195},haze={.90,11,.075,.0},warmth={1.05,1.0,.98},vignette=.50,focus={13,34,2.6,4.0},
         place=function(put)
             local brown={.98,.84,.80}
-            for i=0,13 do
-                local a=(i/13-.5)*2.5
-                boulder(put,math.sin(a)*18.5,6+math.cos(a)*16,rnd(i,71,7.0,9.4),i,brown)
-            end
+            caveWalls(put,brown)
             for i,q in ipairs({{-6.9,13.0,3.6},{-5.0,14.6,2.6},{7.0,13.4,3.9},{5.3,15.2,2.5},{-8.8,10.4,4.2},{9.4,10.2,4.4},
                 {-2.1,16.2,2.4},{1.9,16.6,2.9},{-10.4,8,5},{11,8,5}}) do
                 put(form("spire"..i%3,F.spire,i%3+1),q[1],q[2],q[3],{turn=i*1.3,contact=q[3]*.24,tint=brown,tall=1.05})
@@ -277,14 +280,43 @@ local function cave(water)
                 {-3.7,13.6,1.2},{3.4,14.0,1.2}}) do
                 boulder(put,q[1],q[2],q[3],i,brown)
             end
-            for i,q in ipairs({{-4.75,11.9,1.25},{5.5,12.4,1.5},{-6.1,7.7,.9},{6.9,8.5,.95},{.9,14.9,1.1},{-7.9,14.4,2.0},
-                {8.6,14.8,2.1}}) do
-                put(form("crystals"..i%2,F.crystals,i%2+1,i%2==0 and {.42,.70,.95} or {.66,.52,.95}),q[1],q[2],q[3],{turn=i,contact=.4})
-            end
             if water then return stones(put) end
             P.pebbles(put,30,brown)
         end}
 end
 V.cave,V.cavepool=cave(),cave({.13,.27,.40})
+
+local function icecave(water)
+    return {indoors=true,water=water,stand=water and .1,floor={style=1,base={.690,.800,.870},deep={.460,.600,.750},
+        bright={.880,.940,.990},path={.770,.850,.920},trail={.95,2.95,10.4,.80}},
+        light={-.34,.90,-.27},sun={.56,.57,.53},sky={.39,.46,.57},bounce={.25,.33,.43},moss={.86,.93,.98},
+        hazeColor={.065,.145,.250},haze={.85,10,.080,0},warmth={.98,1,1.02},vignette=.44,
+        place=function(put)
+            caveWalls(put,P.frost)
+            -- Ice pillars flank the fight. Leave a quiet stretch of wall behind the foe.
+            for i,q in ipairs({{-7.8,13.6,3.9},{-5.6,13.2,2.1},{-1.6,15.8,1.8},{-.3,15.2,1.1},{7.7,13.8,2.4},{9.4,13.2,3.7},
+                {-8.8,9.6,2.2},{9.2,9.6,2.4}}) do
+                P.icePillar(put,q[1],q[2],q[3],i)
+            end
+            -- Stretch the hanging spires into long, narrow icicles.
+            for i,q in ipairs({{-9.8,11.0,3.7},{-7.6,10.6,3.3},{-6.4,11.4,2.7},{-4.4,10.6,3.4},{-3.7,11.7,3.6},
+                {-2.0,10.8,2.7},{-.8,11.6,3.0},{.1,11.2,3.8},{.9,10.6,3.3},{5.2,11.4,3.1},{6.6,11.0,3.7},
+                {7.3,10.8,3.0},{9.2,11.0,3.7}}) do
+                P.icicle(put,q[1],q[2],q[3],i)
+            end
+            for i,q in ipairs({{-5.9,11.0,1.8},{6.2,11.3,1.6},{-4.1,4.5,.95},{3.0,3.9,.9},{7.6,9.4,1.5},{-7.4,8.8,1.7},
+                {-3.7,13.6,1.2},{.5,14.4,1.1}}) do
+                boulder(put,q[1],q[2],q[3],i,P.frost)
+            end
+            -- Low banks of snow at the foot of the ice.
+            local snow={2.05,2.08,2}
+            for i,q in ipairs({{-5.3,11.0,2.6},{-4.1,11.8,1.4},{-1.6,14.9,2.7},{6.6,11.1,2.9},{7.6,10.4,1.8}}) do
+                put(form("drift",F.boulder,2,2,.14),q[1],q[2],q[3],{y=-.035,turn=i,tint=snow,contact=.48*q[3]})
+            end
+            if water then return stones(put) end
+            P.pebbles(put,18,P.frost)
+        end}
+end
+V.icecave,V.icecavepool=icecave(),icecave({.085,.25,.355})
 for name,venue in pairs(module("arenahalls")) do V[name]=venue end
 return V
