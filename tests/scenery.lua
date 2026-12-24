@@ -2575,8 +2575,8 @@ do
     assert(Reef.part(withSrc,{pair="p",mid=0x280,coll=7,beh=0x11})==false and tileData[0x280].reefPart==false)
 end
 
--- At 4x speed a larger travel window must never yield before prepareGrid
--- initializes connections/offsets/world/sources, and must finish cleanly.
+-- Use the real grid and scheduler together. A 4x travel window can run
+-- out of time before sampling even one row and must still pass validation.
 do
     local savedLove=_G.love
     local time=0
@@ -2641,5 +2641,39 @@ do
         if g.window then sawWindow=true; break end
     end
     assert(sawWindow,"4x-speed streamed travel window never committed")
+
+    -- Route 4 meets Cerulean ten rows below the city's origin. The 10 ms
+    -- canvas allocation above consumes the first slice on either side.
+    -- Keep drawing the previous map until the new one is ready, even if
+    -- the host refreshes its list of connections between those draws.
+    local world=host["src.core.game3.map"]
+    for _,speed in ipairs({1,4}) do
+        local route={mapType=3,midLayout=makeLayout(108,20)}
+        local city={mapType=2,midLayout=makeLayout(48,40)}
+        world.current="FR_ROUTE_4"
+        world.world={{def=city,ox=108,oy=-10}}
+        local current=assert(Scenery.acquire(route,107.5,11.73,16,12,false,nil,nil,speed))
+        local function cross(def,x,z,dx,dz)
+            local previous=current
+            world.current=def==city and "FR_CERULEAN_CITY" or "FR_ROUTE_4"
+            for i=0,8 do
+                world.world={{def=previous.def,ox=-dx,oy=-dz}}
+                local u=x+(dx>0 and 1 or -1)*i*speed/8
+                local g,mesh,view=Scenery.acquire(def,u,z,16,12,false,nil,nil,speed)
+                assert(g and mesh and g.painted and not g.released,"lost 3D terrain at map boundary")
+                if g.def==def then
+                    assert(i>=2 and not view and previous.released,"invalid terrain handoff")
+                    assert(g.world==world.world and g.offsets[previous.layout]==g.key(-dx,-dz))
+                    current=g
+                    return
+                end
+                assert(g==previous and view and view.dx==dx and view.dz==dz,"wrong map origin during crossing")
+            end
+            error("destination never committed at "..speed.."x")
+        end
+        cross(city,-.5,21.73,108,-10)
+        cross(route,108.5,11.73,-108,10)
+        cross(city,-.5,21.73,108,-10)
+    end
     _G.love=savedLove
 end

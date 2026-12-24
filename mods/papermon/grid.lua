@@ -622,12 +622,22 @@ function Grid.new(def,cx,cz,rx,rz,checkpoint,compact,fringe,trim,maps,parent,mar
         cx,cz=math.floor(l.width/2),math.floor(l.height/2)
     end
     local g=setmetatable({x0=cx-rx,x1=cx+rx,z0=cz-rz,z1=cz+rz,cx=cx,cz=cz,
-        -- Pending grids are validated between checkpoints, including during sampling.
         mapId=World.current,compact=compact,
         cells={},def=def,layout=l,revision=l._revision,batches={},primary=primary,checkpoint=checkpoint,
         marine=marine,whole=mapType==8 and not marine and rx>=math.ceil(l.width/2)+1 and rz>=math.ceil(l.height/2)+1,
         outdoor=marine or mapType<=3 or mapType==5 or mapType==6, cave=mapType==4,
-        building={},contacts={},connections={},offsets={},sources={},rx=rx,rz=rz,samples={},sampleCount=0},Grid)
+        building={},contacts={},rx=rx,rz=rz,samples={},sampleCount=0,
+        hostPrimary=hostPrimary,hostPairs={[primary]=hostPrimary},sources={[primary]=tiles},
+        world=World.world or {},connections={},offsets={}},Grid)
+    -- Canvas allocation can exhaust the first frame's budget. Capture the
+    -- map origins and revisions before the scheduler can see this grid.
+    for _,other in ipairs(g.world) do
+        local layout=other.def and other.def.midLayout
+        if layout then
+            g.connections[layout]=layout._revision or 0
+            g.offsets[layout]=index(other.ox,other.oy)
+        end
+    end
     if fringe then includeGates(g,fringe) end
     if g.outdoor and not parent then
         includeSpans(g,l,0,0)
@@ -649,10 +659,9 @@ function Grid.new(def,cx,cz,rx,rz,checkpoint,compact,fringe,trim,maps,parent,mar
         end
         g.texture=G.newCanvas(width*16,height*16,{dpiscale=1})
     end
-    g.hostPrimary=hostPrimary
     if parent then return populate(g,tiles) end
     if checkpoint then
-        local ok,lake,inland=pcall(prepareGrid,g,tiles,fringe)
+        local ok,lake,inland=pcall(prepareGrid,g,fringe)
         if not ok then g:release();error(lake,0) end
         return fillGrid(g,tiles,trim,lake,inland)
     end
@@ -660,25 +669,9 @@ function Grid.new(def,cx,cz,rx,rz,checkpoint,compact,fringe,trim,maps,parent,mar
     if not ok then g:release();error(result,0) end
     return result
 end
-prepareGrid=function(g,tiles,fringe)
-    local primary,compact=g.primary,g.compact
-    local filter=compact and "nearest" or "linear"
+prepareGrid=function(g,fringe)
+    local filter=g.compact and "nearest" or "linear"
     g.texture:setFilter(filter,filter)
-    local sources={[primary]=tiles}
-    g.sources=sources
-    -- Host tables keep their own labels.
-    local hostPrimary=g.hostPrimary
-    g.hostPairs={[primary]=hostPrimary}
-    g.connections={}
-    g.offsets={}
-    for _,other in ipairs(World.world or {}) do
-        local layout=other.def and other.def.midLayout
-        if layout then
-            g.connections[layout]=layout._revision or 0
-            g.offsets[layout]=index(other.ox,other.oy)
-        end
-    end
-    g.world=World.world or {}
     -- Include real cells just past the second connection, where the host
     -- would otherwise supply decorative border until the next crossing.
     local s=g.survey or g
@@ -806,7 +799,7 @@ fillGrid=function(g,tiles,trim,lake,inland)
     return g
 end
 populate=function(g,tiles,fringe,trim)
-    local lake,inland=prepareGrid(g,tiles,fringe)
+    local lake,inland=prepareGrid(g,fringe)
     return fillGrid(g,tiles,trim,lake,inland)
 end
 -- The contact and glow stamps live in map space. Build the batches once
