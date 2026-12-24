@@ -816,6 +816,8 @@ local function room(m,g)
     end
     local estate=module("mansion")
     if g.primary==estate.pair then estate.plan(m,g,paint,plain) end
+    local plantWalls=module("powerplant")
+    if g.primary==plantWalls.pair then plantWalls.plan(m,g,paint,plain) end
     Gym.walls(m,g,paint,plain)
     Partitions.stagger(m,g,paint)
     Partitions.plan(g,paint,plain)

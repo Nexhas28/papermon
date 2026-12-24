@@ -25,8 +25,7 @@ local patterns={
         {0xc1,0xd1,0xe1,0xe4,0xf2},{0xd2,0xdd,0xe2,0xea,0xf4},{0x77,0x78}},
     {"standard",{0x03,0x21,0x6b,0x48},{0x02,0x38,0x75,0x82},{0x06,0x33,0x4b,0x67},{0x01,0x50,0x2f},{0x17,0x18}},
     {"blossom",{0x35,0x45,0x74,0xba},{0x36,0x55,0x63,0xac},{0x81,0xdb,0xe7},{0x3a,0x82,0x95},{0x44,0x8b}},
-    {"upright",{0x02,0x14,0x29,0x3b},{0x01,0x41,0x59,0x91},{0x42,0x6a,0x8d},{0x54,0x67,0x94},{0x76,0x85,0x98}},
-    {"fallen",{0x05,0x22,0x39,0x6e,0xda},{0x52,0x65,0xea},{0x15,0x35,0x9d,0xc7},{0x23,0x58,0xb3},{0x27,0x45,0x9a}}
+    {"upright",{0x02,0x14,0x29,0x3b},{0x01,0x41,0x59,0x91},{0x42,0x6a,0x8d},{0x54,0x67,0x94},{0x76,0x85,0x98}}
 }
 local function pass(ts,t,test)
     for i=2,#test do
@@ -79,58 +78,6 @@ function M.upright(g,x,z)
     end
     I.place(g,M.uprightDrum,x,0,z,1,1,1,x,at)
     g:contact(x+.5,z+.5,.86,.84,.59)
-end
-
--- Construct a transverse cylinder in the direction of the painted end
--- faces. Its ribs and both caps have thickness, even in a dense heap.
-function M.fallenDrum(m)
-    local p=P.at(m,nil,0,0)
-    local function point(d,r,i)
-        local a=(i%12)*tau/12
-        local lateral=math.sin(a)*r
-        return p:pt(8+.669*d+.743*lateral,5.41+math.cos(a)*r,8-.743*d+.669*lateral)
-    end
-    local function band(d,r,D,R,color)
-        for i=0,11 do
-            local a,b,c,f=point(d,r,i),point(d,r,i+1),point(D,R,i+1),point(D,R,i)
-            if color then m:solid(a,b,c,f,color)
-            else
-                -- Project the uninterrupted diagonal panel down the barrel,
-                -- instead of repeating a dark rim on every radial segment.
-                local function material(v)
-                    return .5+(v[1]-.5)*.81,.49+(v[3]-.5)*.49-(v[2]-.34)*.71
-                end
-                local u,v=material(a)
-                local U,V=material(b)
-                local x,y=material(c)
-                local X,Y=material(f)
-                m:tri(a,b,c,u,v,U,V,x,y,1.16)
-                m:tri(a,c,f,u,v,x,y,X,Y,1.16)
-            end
-        end
-    end
-    band(-4.83,5.03,4.83,5.03)
-    for _,side in ipairs({1,-1}) do
-        band(4*side,5.03,4.29*side,5.38,ink)
-        band(4.29*side,5.38,5.08*side,5.38,edge)
-        band(5.08*side,5.38,5.48*side,4.59,ink)
-        local at=5.48*side
-        local center=point(at,0,0)
-        local u,v=4.8/16,9.34/16
-        local function cap(i)
-            local a=i*tau/12
-            return point(at,4.59,i),u+.207*math.sin(a),v-.264*math.cos(a)
-        end
-        for i=0,11 do
-            local l,a,b=cap(i)
-            local r,c,d=cap(i+side)
-            m:tri(center,l,r,u,v,a,b,c,d,1.16)
-        end
-    end
-end
-function M.fallen(g,x,z)
-    g:contact(x+.5,z+.52,.93,.81,.62)
-    I.place(g,M.fallenDrum,x,0,z,1,1,1,x,z)
 end
 
 -- The host can replace the visible flower tile as part of its animation.
@@ -200,7 +147,7 @@ function M.panel(m,g,x,z,first,rows)
         -- Stand clear of the two restored wall courses, like the
         -- neighbouring glass cabinets.
         z,front=z+1,8
-    elseif g.primary==module("mansion").pair then
+    elseif g.primary==module("mansion").pair or g.primary==module("powerplant").pair then
         z,front=z+1,8
     elseif not (back and not back.void and back.extent and back.extent.n>0) then
         g:at(x,z).artCrop={x,z-1+(last-3)/16,1,2/16}

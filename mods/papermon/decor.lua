@@ -123,6 +123,9 @@ function D.populate(m,g,replace,plain)
                         local above=g:at(x,z-1)
                         spots[#spots+1]={x,z,c,above,above.plantPart}
                     end
+                elseif c.coll==7 and c.object and c.object.owner=="stonepile.lua" then
+                    module("stonepile").place(g,x,z)
+                    replace[g.key(x,z)]=plain[0x29f] or plain.base
                 elseif tile and not part then
                     if c.mid>=0x280 or c.beh==0x9e then collect(x,z,c) end
                     if not c.stamp then
@@ -176,9 +179,6 @@ function D.populate(m,g,replace,plain)
         elseif kind=="blossom" then
             Motifs.blossom(m,g,x,z)
             replace[k]=choose(ts,floor,c.mid,rim) or plain.base
-        elseif kind=="fallen" then
-            Motifs.fallen(g,x,z)
-            replace[k]=plain.base
         else
             local head=g:at(x,z-1)
             local forest=kind=="standard"

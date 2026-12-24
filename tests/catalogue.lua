@@ -674,6 +674,18 @@ do
     g:at(1,1).mid=0x287
     assert(#C.scan(g)==0,"a book requires the whole table")
 end
+-- The rubble has three floor backings. The yellow drums next to it
+-- still use their own two-row art and stacked labels.
+do
+    local g=grid("building__rom_082d4e9c",{{0x2b5,0x2b6,0x2e2,0x2d8,0x2d9}})
+    for x=0,4 do g:at(x,0).coll=7 end
+    assert(#C.scan(g)==3)
+    for x=0,2 do
+        local obj=C.anchor(g,x,0)
+        assert(obj.root=="plant_rubble" and obj.builder=="stonepile.lua" and obj.art[3]==15 and obj.art[4]==15)
+    end
+    assert(not C.anchor(g,3,0) and not C.anchor(g,4,0),"replaced an upright drum")
+end
 for _,first in ipairs({0x2e8,0x2eb}) do
     local rows={}
     for n=first,first+24,8 do rows[#rows+1]={n,n+1,n+2} end
