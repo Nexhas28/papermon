@@ -22,7 +22,7 @@ To make small Pokémon bigger, open **Options → PAPERMON** and turn **POKÉDEX
 
 On high-resolution displays, the 3D background scales up from a 1080p view to save graphics memory. The Pokémon, move effects and text keep their usual resolution.
 
-Gen1Recomp still runs the battle and draws every move, so the rules and the timing do not change. Double battles, the Safari Zone, ghosts, tutorials, link battles and the Trainer Tower keep the original picture. When another mod shows battles in its own way and hides the game’s names and HP bars, this add-on leaves those battles to it.
+Gen1Recomp still runs the battle and draws every move, so the rules and the timing do not change. Oak’s advice during the first rival battle appears over the 3D scene. Double battles, the Safari Zone, ghosts, the Old Man and Poké Dude tutorials, link battles and the Trainer Tower keep the original picture. When another mod shows battles in its own way and hides the game’s names and HP bars, this add-on leaves those battles to it.
 
 ## Animated Pokémon
 

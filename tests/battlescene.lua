@@ -175,7 +175,7 @@ do
     function g.newShader() return {send=noop} end
     function g.newMesh() return {setTexture=noop,setVertexMap=noop} end
     function g.newImage() return {} end
-    function g.newCanvas() return {setFilter=noop} end
+    function g.newCanvas() return {setFilter=noop,getDPIScale=function() return 1 end} end
     env.love.image={newImageData=function() return {setPixel=noop,release=noop} end}
     mod.read=function() return "" end
     local hooked=0
@@ -245,6 +245,38 @@ do
     host.bg.terrainId=keep.bg.terrainId
     assert(not Battle.prepare({player=fighter}))
     untouched()
+
+    -- Oak speaks over the first rival fight. The game paints the dimming
+    -- and his framed dialogue on the UI canvas after the battle panel.
+    host.map.current="FR_PALLET_TOWN_PROFESSOR_OAKS_LAB"
+    host.bg.terrainId=function() return 8 end
+    local dim,frame,panels=0,"battle",0
+    local st={}
+    host.ui._st=st
+    host.ui.voiceoverDim=function() return dim end
+    host.message.isOpen=function() return true end
+    host.message.frameKind=function() return frame end
+    host.ui.battlerSpriteCenter=function(_,_,pos) return pos.x,pos.y end
+    host.pic_coords.elev={}
+    host.SafeArea.windowRect=function() return 0,0,1280,720 end
+    host.anim.stage=function() return {healthbox={enemy={visible=true}}} end
+    local cards=module("battlecards")
+    local begin,card,message=cards.begin,cards.card,cards.message
+    cards.begin,cards.card,cards.message=noop,noop,function() panels=panels+1 end
+    Arena.draw=function() return {getWidth=function() return 1280 end,getHeight=function() return 720 end} end
+    local ctx={ww=1280,wh=720,uiCanvas={getFilter=noop,setFilter=noop,getDPIScale=function() return 1 end}}
+    for _,step in ipairs({{0,"battle",1},{.125,"battle",2},{.5,"voiceover",2},{.125,"voiceover",2},{0,"battle",3}}) do
+        dim,frame=step[1],step[2]
+        assert(Battle.prepare(st) and opened=="indoors" and hooked==1,"lost Oak's lab during dialogue")
+        host.bg.draw()
+        host.battle_chrome.drawPanel("none")
+        assert(host.ui.voiceoverDim()==dim)
+        assert(present(noop,nil,ctx),"fell back during Oak's dialogue")
+        assert(panels==step[3],"wrong message background during Oak's dialogue")
+    end
+    Battle.leave()
+    cards.begin,cards.card,cards.message=begin,card,message
+    Arena.draw,host.ui._st=draw,nil
 end
 
 -- The cards are drawn after the game's own bounce offsets have been restored.
