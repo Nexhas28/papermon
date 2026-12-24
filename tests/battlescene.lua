@@ -320,6 +320,49 @@ do
     assert(Battle.lean(240,78)==0)
 end
 
+-- A mod may animate the game's own sprites. The first picture of a Pokémon
+-- sets its size, so it does not grow and shrink with every frame.
+do
+    local Battle,Size=module("battle"),module("battlesize")
+    local measure,sidePic,ground=Size.measure,host.ui.sidePic,host.bg.terrainId
+    local measured,frame=0,0
+    host.bg.terrainId=function() return 0 end
+    Size.measure=function(image) measured=measured+1 return {w=40,h=image,foot=0,rests={},sink=0} end
+    host.ui.sidePic=function() frame=frame+1 return {image=40+frame} end
+    local enemy={mon={personality=254},species=742}
+    local st={player={mon={}},enemy=enemy}
+    local function draw(form,shiny,pid)
+        assert(Battle.prepare(st))
+        host.anim.beginParticleFrame()
+        host.ui.sidePic(false,true,enemy.species,form or 0,shiny or false,pid or enemy.mon.personality,enemy.mon)
+    end
+    for _=1,16 do draw() end
+    assert(measured==1,"measured every frame of an animated sprite")
+    -- Male and female Meowstic can have different pictures in the same species slot.
+    enemy.mon={personality=1}
+    draw()
+    draw()
+    assert(measured==2,"reused the previous opponent's size after a switch")
+    draw(0,false,254)
+    assert(measured==3,"missed a change of personality during Transform")
+    enemy.mon={personality=254}
+    draw()
+    assert(measured==4,"missed a new opponent with the same personality")
+    Battle.leave()
+    draw()
+    assert(measured==5,"kept the sprite size after leaving battle")
+    enemy.species=385
+    draw()
+    assert(measured==6,"missed a species change")
+    draw(1)
+    draw(1)
+    assert(measured==7,"missed a form change or measured it twice")
+    draw(1,true)
+    assert(measured==8,"missed a shiny sprite change")
+    Battle.leave()
+    Size.measure,host.ui.sidePic,host.bg.terrainId=measure,sidePic,ground
+end
+
 -- Pokédex heights decide the sizes: true near a person's height, always in the
 -- right order, and never too small to see or too large for the scene.
 do
