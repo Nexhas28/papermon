@@ -128,8 +128,8 @@ do
     assert(draws>1 and lens[3]==641,"missed a camera change")
     image=desktop.draw(3840,2160,3,0,0,3)
     assert(image.w==1920 and image.h==1080 and lens[1]==1350 and lens[3]==960,"wrong high-density view")
-    for _,name in ipairs({"gym.water","gym.poison","gym.fire","forest"}) do
-        assert(desktop.open(name))
+    for _,name in ipairs({"gym.water","gym.poison","gym.fire","icecavepool","forest"}) do
+        assert(desktop.open(name),"failed to open "..name)
         desktop.draw(1280,720,1,0,0,1)
         draws=0
         desktop.draw(1280,720,1,0,0,2)
@@ -165,7 +165,7 @@ do
         end
     end},{__index=Venues["league.ice"]})
     local fast=arena("OpenGL",true)
-    for _,name in ipairs({"mixed","league.ice","tallgrass","forest"}) do
+    for _,name in ipairs({"mixed","league.ice","tallgrass","forest","icecave","icecavepool"}) do
         local count,shadows=1,0 -- the floor has no shadow
         local venue=assert(Venues[name],"missing venue "..name)
         venue.place(function(_,_,_,_,options)
@@ -179,6 +179,8 @@ do
         assert(instances==count and draws<count,"missed or unbatched models in "..name)
     end
     Venues.mixed=nil
+    assert(not Venues.icecave.water and Venues.icecavepool.water and Venues.icecavepool.stand==Venues.cavepool.stand,
+        "only the icy pool needs stepping stones")
 end
 
 -- The place decides the scene, then the ground. Water wins over both.
@@ -187,7 +189,12 @@ do
     local expect={
         {"FR_VIRIDIAN_FOREST",0,"forest"},{"FR_ROUTE_1",0,"route"},{"FR_ROUTE_1",1,"tallgrass"},{"FR_ROUTE_24",9,"route"},
         {"FR_ROUTE_21_NORTH",4,"sea"},{"FR_ROUTE_25",5,"pond"},{"FR_ROUTE_19",2,"beach"},{"FR_ROUTE_3",6,"mountain"},
-        {"FR_MT_MOON_1F",7,"cave"},{"FR_SEAFOAM_ISLANDS_B4F",4,"cavepool"},{"FR_CERULEAN_CAVE_1F",5,"cavepool"},
+        {"FR_SEAFOAM_ISLANDS_1F",7,"icecave"},{"FR_SEAFOAM_ISLANDS_B4F",4,"icecavepool"},{"FR_SEAFOAM_ISLANDS_B3F",5,"icecavepool"},
+        {"FR_FOUR_ISLAND_ICEFALL_CAVE_B1F",7,"icecave"},{"FR_FOUR_ISLAND_ICEFALL_CAVE_ENTRANCE",4,"icecavepool"},
+        {"FR_FOUR_ISLAND_ICEFALL_CAVE_BACK",5,"icecavepool"},{"FR_CERULEAN_CAVE_1F",5,"cavepool"},
+        {"FR_MT_MOON_1F",7,"cave"},{"FR_MT_MOON_1F",4,"cavepool"},{"FR_MT_MOON_1F",5,"cavepool"},
+        {"FR_ROCK_TUNNEL_1F",7,"cave"},{"FR_ROCK_TUNNEL_1F",4,"cavepool"},{"FR_ROCK_TUNNEL_1F",5,"cavepool"},
+        {"FR_VICTORY_ROAD_1F",7,"cave"},{"FR_VICTORY_ROAD_1F",4,"cavepool"},{"FR_VICTORY_ROAD_1F",5,"cavepool"},
         {"FR_PEWTER_CITY_GYM",11,"gym.rock"},{"FR_CERULEAN_CITY_GYM",12,"gym.water"},{"FR_VERMILION_CITY_GYM",12,"gym.electric"},
         {"FR_CELADON_CITY_GYM",12,"gym.grass"},{"FR_FUCHSIA_CITY_GYM",12,"gym.poison"},{"FR_SAFFRON_CITY_GYM",12,"gym.psychic"},
         {"FR_CINNABAR_ISLAND_GYM",12,"gym.fire"},{"FR_VIRIDIAN_CITY_GYM",12,"gym.ground"},{"FR_SAFFRON_CITY_DOJO",11,"dojo"},

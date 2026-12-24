@@ -164,7 +164,11 @@ function Battle.venue(map,terrain)
     map=tostring(map or "")
     local ground=grounds[tonumber(terrain) or 8]
     if not ground then return end
-    if ground=="sea" or ground=="pond" then
+    local water=ground=="sea" or ground=="pond"
+    if (ground=="cave" or water) and (map:find("SEAFOAM_ISLANDS") or map:find("ICEFALL_CAVE")) then
+        return water and "icecavepool" or "icecave"
+    end
+    if water then
         for _,name in ipairs({"SEAFOAM","CAVE","ROCK_TUNNEL","VICTORY_ROAD","MT_MOON","MT_EMBER_","DOTTED_HOLE"}) do
             if map:find(name) then return "cavepool" end
         end
