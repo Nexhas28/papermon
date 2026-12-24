@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.12.5
+
+- The first rival battle stays in 3D while Professor Oak gives you advice. (@Nexhas28)
+- To make small Pokémon easier to see in battle, turn off **POKÉDEX SIZES** under **Options → PAPERMON**. The setting is on by default. (@Nexhas28)
+
 ## 1.12.4
 
 - Walls in the Power Plant now meet at the same height without gaps at corners. (@Nexhas28)
