@@ -222,6 +222,8 @@ function A.open(name)
     if open and open.name==name then return true end
     if failed[name] or not Venues[name] then return false end
     G.push("all")
+    -- The shadow pass changes the shared shader even if the build fails.
+    boundScene=nil
     local ok,result=pcall(function() setup();return build(name) end)
     G.pop()
     if not ok then
@@ -230,7 +232,7 @@ function A.open(name)
         return false
     end
     if open then release(open) end
-    open,boundScene=result,nil
+    open=result
     return true
 end
 

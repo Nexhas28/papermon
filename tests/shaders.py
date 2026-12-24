@@ -333,6 +333,31 @@ vec4 effect(vec4, Image, vec2, vec2);
 """
 
 
+def check_es2(folder, shader, variant):
+    # LÖVE uses GLSL ES 1.00 on older devices without GLSL 3.
+    prefix = """#version 100
+#define extern uniform
+#define Image sampler2D
+#define Texel texture2D
+""" + variant
+    source = shader.read_text(encoding="utf-8")
+    frag = folder / (shader.stem + ".frag")
+    frag.write_text(prefix + "#define PIXEL\nprecision mediump float;\n#line 1\n" + source + """
+uniform Image sourceImage;
+void main() { gl_FragColor=effect(vec4(1.),sourceImage,vec2(.5),gl_FragCoord.xy); }
+""", encoding="utf-8")
+    args = [compiler, "-l", frag]
+    if "#ifdef VERTEX" in source:
+        vert = folder / (shader.stem + ".vert")
+        vert.write_text(prefix + "#define VERTEX\nattribute vec4 VertexTexCoord;\n#line 1\n" + source + """
+void main() { gl_Position=position(mat4(1.),vec4(0.,0.,0.,1.)); }
+""", encoding="utf-8")
+        args.append(vert)
+    result = subprocess.run(args, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    if result.returncode:
+        raise SystemExit(variant + result.stdout)
+
+
 def check(folder, shader, variant=""):
     source = variant + shader.read_text(encoding="utf-8")
     frag = folder / (shader.stem + ".frag")
@@ -397,13 +422,16 @@ with TemporaryDirectory() as folder:
             check(run, path, "#define NO_SPRAY\n")
             check(run, path, "#define SUN_PASS\n")
             check(run, path, "#define MIRROR_PASS\n")
-            check(run, path, "#define COMPACT\n")
-            check(run, path, "#define COMPACT\n#define OPAQUE_PASS\n")
-            check(run, path, "#define COMPACT\n#define OPAQUE_PASS\n#define DAYLIGHT\n")
+            for flags in ("", "#define OPAQUE_PASS\n", "#define OPAQUE_PASS\n#define DAYLIGHT\n"):
+                variant = "#define COMPACT\n" + flags
+                check(run, path, variant)
+                check_es2(run, path, variant)
         if path.name == "lens.glsl":
             check(run, path, "#define RESOLVE_EDGES\n")
         if path.name == "arenalens.glsl":
             check(run, path, "#define GATHER\n")
+            check_es2(run, path, "")
+            check_es2(run, path, "#define GATHER\n")
         if path.name == "arena.glsl":
             check(run, path, "#define INSTANCED\n")
         if path.name == "tween.glsl":

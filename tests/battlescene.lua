@@ -63,10 +63,40 @@ do
     end
 end
 
+-- Visiting another venue first must not change a model's shape or colour.
+do
+    local props=module("arenaprops")
+    local function models(venue)
+        local list={}
+        venue.place(function(shape) list[#list+1]=shape end)
+        return list
+    end
+    local shared={}
+    for name,venue in pairs(Venues) do shared[name]=models(venue) end
+    for name,venue in pairs(Venues) do
+        props.dispose()
+        local checked={}
+        for i,shape in ipairs(models(venue)) do
+            if not checked[shape] then
+                local cached=shared[name][i]
+                local msg=name..": model "..i.." depends on a previous venue"
+                assert(#cached.vertices==#shape.vertices and #cached.indices==#shape.indices,msg)
+                for j,v in ipairs(shape.vertices) do
+                    for k,n in ipairs(v) do assert(near(n,cached.vertices[j][k]),msg) end
+                end
+                for j,n in ipairs(shape.indices) do assert(n==cached.indices[j],msg) end
+                checked[shape]=true
+            end
+        end
+    end
+    props.dispose()
+end
+
 -- Reuse a still backdrop until the view changes. Water in a basin moves
 -- even in an indoor venue, and a change of daylight needs only the lens.
 do
     local draws,lens,instances=0,nil,0
+    local light,shadow,failShadow,warning
     local function arena(renderer,instanced)
         local graphics=setmetatable({
             getRendererInfo=function() return renderer end,
@@ -74,11 +104,18 @@ do
             newCanvas=function(w,h) return {w=w,h=h,setFilter=noop,setMipmapFilter=noop,setWrap=noop,generateMipmaps=noop,release=noop} end,
             newMesh=function() return {setVertexMap=noop,attachAttribute=noop,release=noop} end,
             newShader=function() return {hasUniform=function() return true end,
-                send=function(_,name,value) if name=="lens" then lens=value end end} end,
-            draw=function() draws=draws+1 end,
+                send=function(_,name,value)
+                    if name=="lens" then lens=value end
+                    if name=="toLight" then light=value end
+                    if name=="shadowPass" then shadow=value end
+                end} end,
+            draw=function()
+                if failShadow and shadow then error("simulated shadow failure") end
+                draws=draws+1
+            end,
             drawInstanced=function(_,count) draws,instances=draws+1,instances+count end,
         },{__index=function() return noop end})
-        local loader=setmetatable({love={graphics=graphics}},{__index=_G})
+        local loader=setmetatable({love={graphics=graphics},print=function(message) warning=message end},{__index=_G})
         return setfenv(assert(loadfile("mods/papermon_battles/arena.lua")),loader)({read=function() return "" end},module)
     end
     local desktop=arena("OpenGL")
@@ -98,6 +135,16 @@ do
         desktop.draw(1280,720,1,0,0,2)
         assert(draws>1,"froze "..name)
     end
+    -- A failed shadow pass must not change the previous venue's lighting.
+    assert(desktop.open("forest") and light==Venues.forest.light)
+    failShadow=true
+    local opened=desktop.open("mountain")
+    failShadow=false
+    assert(not opened and light==Venues.mountain.light and warning:find("simulated shadow failure",1,true))
+    assert(desktop.open("forest"))
+    desktop.draw(1280,720,1,0,0,3)
+    assert(light==Venues.forest.light,"kept the failed venue's light")
+
     local phone,shade=arena("OpenGL ES"),{.1,.2,.3}
     assert(phone.open("forest"))
     phone.draw(1280,720,1,0,0,1,shade)
@@ -480,6 +527,34 @@ do
             visit(x,y,1,1,1,solid and 1 or 0)
         end end
     end
+    -- Native sprites have to be drawn to a temporary canvas before measuring.
+    local previous,canvas={},{}
+    local active,releases,retired=previous,0,0
+    local graphics=setmetatable({
+        newCanvas=function() return canvas end,
+        setCanvas=function(c) active=c end,
+        draw=function() assert(active==canvas) end,
+        pop=function() active=previous end,
+    },{__index=function() return noop end})
+    function canvas:newImageData()
+        assert(active~=self,"cannot read an active canvas")
+        return setmetatable({release=function() releases=releases+1 end},{__index=data})
+    end
+    function canvas:release()
+        assert(active==previous,"released the sprite target before restoring the scene")
+        retired=retired+1
+    end
+    local loader=setmetatable({love={graphics=graphics}},{__index=env})
+    local native=setfenv(assert(loadfile("mods/papermon_battles/battlesize.lua")),loader)(mod,module)
+    local image={getWidth=function() return 64 end,getHeight=function() return 64 end}
+    local measured=native.measure(image)
+    assert(measured.w==32 and native.measure(image)==measured and releases==1 and retired==1)
+    local scan=data.mapPixel
+    data.mapPixel=function() error("simulated scan failure") end
+    local ok,err=pcall(native.measure,{getWidth=image.getWidth,getHeight=image.getHeight})
+    data.mapPixel=scan
+    assert(not ok and err:find("simulated scan failure",1,true) and releases==2 and retired==2)
+
     local found=Size.box(data)
     assert(found.w==32 and found.h==32,"measured the empty edge of a sprite")
     assert(#found.rests==8 and found.sink==3 and found.foot==12,"wrong place on the ground")

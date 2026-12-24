@@ -178,7 +178,7 @@ V.sea={stand=.1,floor=meadow,water={.20,.47,.70},light={-.38,.84,-.39},sun={.74,
             {6.9,11.0,1.3},{3.1,20,1.5},{-3.05,4.05,.9}}) do
             boulder(put,q[1],q[2],q[3],i,{1.02,.96,.92})
         end
-        hills(put,"isle",46,2.7,70,3.6,{.34,.50,.36},{.44,.60,.40})
+        hills(put,"sea_isle",46,2.7,70,3.6,{.34,.50,.36},{.44,.60,.40})
         for i,q in ipairs({{-9.2,18.4,4.4},{-10.7,19.4,5.0},{10.2,19.2,4.7},{12.4,18.8,5.2}}) do
             put(form("palm"..i%2,F.palm,i%2+1),q[1],q[2],q[3],{turn=i*2.2,y=1.0,sway=.02})
         end
@@ -237,7 +237,7 @@ V.volcano={floor={style=1,base={.335,.270,.255},deep={.240,.190,.190},bright={.4
     place=function(put)
         put(form("volcano",F.volcano,3),-4.2,46,30,{turn=.35,tall=.66})
         for i,q in ipairs({{15,50,13},{27,48,15},{-28,50,14}}) do
-            put(form("peak"..i%2,F.peak,i%2+2),q[1],q[2],q[3],{turn=i*1.3,tall=.62,tint={.58,.46,.46}})
+            put(form("bare_peak"..i%2,F.peak,i%2+2),q[1],q[2],q[3],{turn=i*1.3,tall=.62,tint={.58,.46,.46}})
         end
         local black={.72,.60,.58}
         for i,q in ipairs({{-7.6,15.0,5.4},{-11.6,13.2,7.2},{8.5,15.4,5.8},{12.4,12.8,7.4},{5.2,19.6,3.8},{-14.5,18,8},{15.5,18,8}}) do

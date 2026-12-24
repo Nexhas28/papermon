@@ -76,7 +76,7 @@ gym("gym.water",{.27,.57,.82},{water={.20,.56,.74},floor={style=4,base={.8,.86,.
         for _,x in ipairs({-7.2,-4.0,7.4,10.6}) do put(form("lane",Q.lane,9.4),x,4.4,1,still) end
         pair(put,form("white",R.column,{.88,.92,.95}),8.6,14.8,1,{y=.3})
         for i,x in ipairs({-3.4,-.9,2.1,4.6}) do
-            put(form("white_pot",R.pot,{.90,.92,.94}),x,16.2,.9,{y=.3});shrub(put,x,16.2,.62,i,nil,.72)
+            put(form("water_pot",R.pot,{.90,.92,.94}),x,16.2,.9,{y=.3});shrub(put,x,16.2,.62,i,nil,.72)
         end
     end})
 

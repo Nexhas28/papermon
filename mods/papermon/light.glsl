@@ -186,6 +186,10 @@ vec4 position(mat4 tp,vec4 vertex) {
     bool actor=kind==4. || kind==26.;
     bool floorFace=kind==5. || kind==25.;
     bool water=kind==2. || kind==19. || kind==20. || (kind>=34. && kind<=37.);
+    // Closed solid faces use flat normals and can skip rasterization.
+    highp vec3 eye=vec3(centre.x,eyeLevel,centre.y)*camera.w+vec3(0.,camera.x,camera.y);
+    highp float facing=dot(surface.xyz,eye-p*camera.w);
+    if (kind==-2. && facing<=0.) return vec4(2.,2.,2.,1.);
     vec3 sky=mix(vec3(.58,.65,.73),vec3(.52,.46,.66),dusk);
     vec3 direct=mix(vec3(.58,.49,.34),vec3(.78,.39,.18),dusk);
     float incidence=max(dot(surface.xyz,normalize(vec3(sunSlope.x,1.,sunSlope.y))),0.);
@@ -216,7 +220,9 @@ vec4 position(mat4 tp,vec4 vertex) {
 #ifdef OPAQUE_PASS
     surface.z=kind<0. || kind==11. || kind==12. ? 0. : 1.;
 #else
-
+    // Smoothed normals can change direction within a textured triangle.
+    // Interpolate facing so a single hidden corner cannot stretch the face.
+    surface.z=facing;
     if (kind>=0. && (kind<4. || floorFace || kind==6. || (kind>=10. && kind<15.) || water || kind==21. || kind==27. || kind==28.)) {
         vec2 inset=min(.5*(clampArea.zw-clampArea.xy),.5/sheetSize);
         clampArea+=vec4(inset,-inset);
@@ -542,6 +548,7 @@ vec4 effect(vec4 col, Image tex, vec2 uv, vec2 screen) {
 #endif
 #else
     float k=floor(surface.w+.5);
+    if ((k==21. || k==22. || k==28.) && surface.z<=0.) discard;
     if (k==7.) {
         float falloff=1.-dot(tileUV,tileUV);
         if (falloff<=0.) discard;

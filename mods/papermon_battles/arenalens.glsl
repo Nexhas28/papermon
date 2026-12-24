@@ -4,6 +4,7 @@
 #ifdef PIXEL
 #ifdef GATHER
 extern highp vec2 stride;
+#if __VERSION__ >= 120
 const highp vec3 disk[22]=vec3[22](
     vec3(-.157208,.144015,.213201),vec3(.026360,-.300357,.301511),
     vec3(.224681,.293058,.369274),vec3(-.419884,-.074273,.426401),
@@ -16,12 +17,23 @@ const highp vec3 disk[22]=vec3[22](
     vec3(-.878308,.036306,.879049),vec3(.641179,-.638036,.904534),
     vec3(-.042944,.928339,.929320),vec3(-.610886,-.732074,.953463),
     vec3(.968293,.130303,.977008),vec3(-.820882,.571122,1.000000));
+#endif
 vec4 effect(vec4 color,Image view,vec2 uv,vec2 screen) {
     vec4 centre=Texel(view,uv);
     vec4 sum=vec4(centre.rgb,1.)*(.35+centre.a);
     float spread=centre.a*1.;
+#if __VERSION__ < 120
+    // GLSL ES 1.00 has no array constructors. Rotate each tap instead.
+    highp vec2 turn=vec2(1.,0.);
+#endif
     for (int i=0;i<22;i++) {
+#if __VERSION__ >= 120
         highp vec3 tapAt=disk[i];
+#else
+        turn=vec2(turn.x*-.73737-turn.y*.67549,turn.x*.67549+turn.y*-.73737);
+        highp float r=sqrt(float(i+1)/22.);
+        highp vec3 tapAt=vec3(turn*r,r);
+#endif
         vec4 tap=Texel(view,uv+tapAt.xy*stride);
         // Only light which is itself out of focus may reach this far.
         float w=smoothstep(tapAt.z-.35,tapAt.z+.15,tap.a)+.002;
