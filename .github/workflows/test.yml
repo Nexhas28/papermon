@@ -1,6 +1,7 @@
 name: Test
 
-# Runs the release workflow's tests and packaging on every pull request to main.
+# Runs the release workflow's tests and packaging on every pull request to main
+# and on every push to main.
 # Nothing here publishes a release.
 #
 # Pull requests from forks run their own code in this job. The pull_request
@@ -10,12 +11,16 @@ name: Test
 on:
   pull_request:
     branches: [main]
+  push:
+    branches: [main]
 
 permissions:
   contents: read
 
+# A new push to a pull request cancels its older run. Each commit on main gets
+# its own group, so every one of them is tested.
 concurrency:
-  group: test-${{ github.event.pull_request.number }}
+  group: test-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 
 jobs:
