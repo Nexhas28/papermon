@@ -1,0 +1,43 @@
+name: Feature request
+description: Suggest a new feature or improvement for Papermon.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: request
+    attributes:
+      label: What would you like?
+      description: Say what you want added or changed, and why it would help. Screenshots or examples help a lot. You can write in any language.
+    validations:
+      required: true
+
+  - type: input
+    id: location
+    attributes:
+      label: Where in the game?
+      placeholder: Viridian City, interiors, battles or everywhere
+    validations:
+      required: false
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: What do you play on?
+      description: Pick every platform this would help.
+      multiple: true
+      options:
+        - Desktop
+        - Android
+        - iPhone or iPad
+        - Handheld console
+        - Other
+    validations:
+      required: true
+
+  - type: input
+    id: papermon
+    attributes:
+      label: Papermon version
+      description: Shown under Papermon in the launcher's Mods list.
+      placeholder: 1.12.6
+    validations:
+      required: true
