@@ -34,6 +34,35 @@ do
     end
 end
 
+-- The first outdoor draw can prepare the reveal behind the scenes. The
+-- lens must still receive a closed cutout until the player reaches a tree.
+do
+    local host={isVisible=function() return true end,flashRadius=function() end}
+    local source=assert(loadfile("mods/papermon/focus.lua"))
+    setfenv(source,setmetatable({require=function() return host end},{__index=_G}))
+    local target={}
+    local targets={fit=function() return target end}
+    local Focus=source({},function(name) return name=="camera" and Camera or targets end)
+    local g={outdoor=true,actorSurface=function() return 0 end}
+    function g:at(x,z)
+        if x==14 and z==70 then return {obstacle=true} end
+    end
+    local cam=Camera.new(g,1,16,20)
+    local side
+    local shader={send=function(_,key,v) if key=="cutout" then side=v[3] end end}
+    local function step(x,warm)
+        local p={x+.5,69.78}
+        local frame=Focus.project(g,cam,p,p,480,320,warm)
+        Focus.send(shader,frame,true,cam)
+        return frame.target
+    end
+    assert(not step(12.5,false) and side==0,"unexpected reveal on a clear view")
+    assert(step(12.5,true)==target and side==0,"warmup revealed the player")
+    assert(not step(12.5,true) and side==0,"repeated reveal warmup")
+    assert(step(12.75,true)==target and side>0,"missing reveal behind a tree")
+    assert(not step(12.5,true) and side==0,"reveal stayed open")
+end
+
 -- Even at the far end of the perspective cone an actor casting light
 -- or reflected at the edge needs its pose loaded before it is on screen.
 do

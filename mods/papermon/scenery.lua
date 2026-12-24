@@ -21,9 +21,19 @@ local S={footing=8}
 -- how much its patches survey for that.
 local sight,survey
 local Outskirts=module("outskirts")
-local margin=7.4
+local margin,desktopStride=7.4,5
+-- Limit the padded terrain before Grid adds complete spans, gatehouses
+-- and the eight extra columns of material samples.
+local routeCells,routeSpan=128*128,160
+-- Start a quarter tile past the midpoint and leave another quarter
+-- for the final upload before reaching the edge of the old patch.
+local approach=margin-desktopStride*.5-.5
+local function displacement(delta,padding)
+    if not padding then return delta end
+    return delta-math.max(-padding,math.min(padding,delta))
+end
 local function distance(g,x,z)
-    return math.max(0,math.abs(x-g.cx)-(g.extraX or 0),math.abs(z-g.cz)-(g.extraZ or 0))
+    return math.max(math.abs(displacement(x-g.cx,g.extraX)),math.abs(displacement(z-g.cz,g.extraZ)))
 end
 
 local function intact(g)
@@ -203,6 +213,26 @@ local function nextCentre(at,centre,stride,lo,hi)
     if centre-at>stride*.5 then return math.max(centre-stride,lo) end
     return centre
 end
+-- A route can take several times as long to build as a town patch. At
+-- a connected exit, extend the last town patch two strides down the
+-- road. Move its centre one stride so the town side stays covered.
+local function exitReach(layout,x,z)
+    local step=desktopStride
+    for _,n in ipairs(World.world or {}) do
+        local road=n.def and n.def.midLayout
+        if road and tonumber(n.def.mapType)==3 then
+            if x>=n.ox and x<n.ox+road.width then
+                if n.oy+road.height==0 and math.abs(z)<=step then return 0,-step end
+                if n.oy==layout.height and math.abs(z-n.oy)<=step then return 0,step end
+            end
+            if z>=n.oy and z<n.oy+road.height then
+                if n.ox+road.width==0 and math.abs(x)<=step then return -step,0 end
+                if n.ox==layout.width and math.abs(x-n.ox)<=step then return step,0 end
+            end
+        end
+    end
+    return 0,0
+end
 local function construct(def,x,z,rx,rz,checkpoint,interior,maps,window)
     -- A paced build must not mix two views.
     local far,ring=sight,survey
@@ -210,17 +240,34 @@ local function construct(def,x,z,rx,rz,checkpoint,interior,maps,window)
     -- Budget the actual padded grid. A 48x40 town on the Brick needs
     -- 87x81 cells; larger layouts still stream as the camera moves.
     local extraX,extraZ=0,0
-    local inset=0
+    local inset,resident=0,false
+    local mapType=tonumber(def.mapType) or 1
+    local outdoor=mapType<=3
+    -- Keep a bounded desktop route in one field. On a narrow road even
+    -- a turn across its width can otherwise discard a nearly built patch.
+    local desktop=not S.compact and not S.mobile
     if window then
         x,z,extraX,extraZ=window.cx,window.cz,window.ex,window.ez
-    elseif S.compact and (tonumber(def.mapType) or 1)<=3 then
+        resident=window.x0==window.x1 and window.z0==window.z1
+    elseif (desktop and mapType==3) or (S.compact and outdoor) then
         local layout=def.midLayout
         local cx,cz=math.floor(layout.width/2),math.floor(layout.height/2)
-        local padX,padZ=math.max(0,cx-5),math.max(0,cz-5)
-        local cells=(2*(rx+padX)+1)*(2*(rz+padZ)+1)
-        if cells<=8000 and math.abs(x-cx)<=cx and math.abs(z-cz)<=cz then
+        -- Leave four tiles of travel beyond the route for the return
+        -- crossing, even if a town needs a fresh tileset.
+        local edge=desktop and 3 or 5
+        local padX,padZ=math.max(0,cx-edge),math.max(0,cz-edge)
+        local w,h=2*(rx+padX)+1,2*(rz+padZ)+1
+        local fits=w*h<=8000
+        local inside=math.abs(x-cx)<=cx and math.abs(z-cz)<=cz
+        if desktop then
+            fits=w*h<=routeCells and math.max(w,h)<=routeSpan
+            -- A seamless step changes maps before the player lands.
+            -- The rounded camera can still be one tile past the edge.
+            inside=x>=-1 and x<=layout.width+1 and z>=-1 and z<=layout.height+1
+        end
+        if fits and inside then
             local mx,mz,hx,hz
-            if not checkpoint then mx,mz,hx,hz=district(def,rx,rz,x,z) end
+            if S.compact and not checkpoint then mx,mz,hx,hz=district(def,rx,rz,x,z) end
             if mx then
                 -- Leave 14/15 cells beyond the playable area at Brick scale.
                 x,z,extraX,extraZ,inset=mx,mz,hx-5,hz-5,5
@@ -228,12 +275,16 @@ local function construct(def,x,z,rx,rz,checkpoint,interior,maps,window)
                 extraX,extraZ=padX,padZ
                 x,z=cx,cz
             end
+            resident=extraX+extraZ>0
         end
+    elseif desktop and outdoor then
+        local dx,dz=exitReach(def.midLayout,x,z)
+        x,z=x+dx,z+dz
+        extraX,extraZ=math.abs(dx),math.abs(dz)
     end
-    -- Compact towns never swap their patches. Sliding windows still
-    -- need the same rock survey as normal streaming.
-    local outdoor=(tonumber(def.mapType) or 1)<=3
-    local wide=outdoor and (window or extraX+extraZ==0) and ring or nil
+    -- Keep the survey beyond a route's ends so its hills match the
+    -- connected towns. Only the compact resident field skips that ring.
+    local wide=outdoor and (not S.compact or not resident) and ring or nil
     -- Use the same connection reach for initial and streamed patches.
     -- Short routes can put several more layouts inside the camera bounds.
     local fringe
@@ -245,7 +296,6 @@ local function construct(def,x,z,rx,rz,checkpoint,interior,maps,window)
         fringe=World.computeWorld(maps,World.current,4,math.max(0,reachX),math.max(0,reachZ))
         Gates.extend(fringe,maps,World.current,def)
     end
-    local resident=not window or window.x0==window.x1 and window.z0==window.z1
     if checkpoint and (window or extraX+extraZ>0) then
         -- The first checkpoint publishes the grid to pending checks, which
         -- need the camera reach and padding rather than the padded build.
@@ -306,6 +356,11 @@ end
 local function start(def,x,z,rx,rz,maps,pad)
     local window=pad and travel(def,x,z,pad)
     local job={elapsed=0,window=window}
+    -- At two draws per tile even the first slice matters. Only borrow
+    -- a camera sample in the same map's coordinates.
+    if not window and not S.mobile and not S.compact and active.def==def then
+        job.x,job.z=active.cameraX,active.cameraZ
+    end
     local function checkpoint(g,force)
         job.grid=g
         if job.untilTime~=math.huge and (force or now()>=job.untilTime) then
@@ -374,10 +429,9 @@ local function paint(g,force)
     g:paint(force or g.stale)
     g.stale=nil
 end
-local function mobileBudget(dist,limit,x,z,budget,cost)
+local function mobileBudget(dist,limit,speed,budget,cost)
     -- Four ticks per tile on a bike can become two draws per tile under
     -- load. Allow longer slices at that pace or after a sheet delay.
-    local speed=math.max(math.abs(x-pending.x),math.abs(z-pending.z))
     local cap=math.max(.008,math.min(.022,speed*(pending.waited and .064 or .056)))
     local estimate=math.max(.072,active.buildTime)
     -- Around a corner the distance to the old centre can stay constant.
@@ -397,6 +451,28 @@ local function mobileBudget(dist,limit,x,z,budget,cost)
     local lead=math.max(1,math.min(4,limit-dist-2))
     return math.max(.0015,math.min(cap,math.max(estimate,pending.elapsed+.012)*speed/lead))
 end
+local function desktopBudget(dist,limit,speed,budget,cost)
+    -- Smooth repeated draws and skipped ticks. Aim to finish a patch as
+    -- expensive as the slowest recent one over a full approach.
+    local peak=active.peak or active.buildTime
+    -- Include the extra strip on an approaching town patch in the
+    -- estimate. A plain patch can otherwise underestimate the last one.
+    local g=pending.grid
+    if g and g.extraX and not g.resident and not active.extraX then
+        peak=peak*(1+g.extraX/g.rx)*(1+g.extraZ/g.rz)
+    end
+    local pace=pending.speed and (pending.speed+speed)*.5 or speed
+    pending.speed=pace
+    local slice=peak*pace/approach
+    -- A late start or a sheet wait can leave fewer draws. As the edge
+    -- approaches, divide the unfinished work (at least 12 ms for the
+    -- tail) over those draws. Keep the normal pace on a sideways step.
+    if pending.distance and dist>pending.distance then
+        local remainingTiles=math.max(.25,pace,limit-dist-.25)
+        slice=math.max(slice,math.max(peak-pending.elapsed,.012)*pace/remainingTiles)
+    end
+    return math.max(budget,math.min(.006,cost*speed/4),math.min(.022,slice))
+end
 local function advance(dist,limit,x,z,world)
     -- Keep the normal budget near the centre. Spend a little more on
     -- each approach frame instead of deferring the backlog to the edge.
@@ -410,23 +486,17 @@ local function advance(dist,limit,x,z,world)
         local cost=math.max(active.peak or active.buildTime,pending.elapsed+.020)
         local cap=S.mobile and .022 or .008
         budget=math.max(.004,math.min(cap,cost*step/(active.window and 12 or 5)))
-    elseif not S.compact then
-        if not pending.distance then
-            pending.lead=math.max(2,math.min(4,limit-dist))
-            pending.room=math.max(pending.lead,limit-dist-.5)
+    elseif not S.compact and pending.x then
+        -- Distance from the old centre can hold steady through a turn.
+        local speed=math.max(math.abs(x-pending.x),math.abs(z-pending.z))
+        -- A camera jump before the first draw is not a sustained speed.
+        if not pending.distance and speed>.5 then speed=0 end
+        local cost=math.max(active.buildTime,pending.elapsed*2,pending.elapsed+.020)
+        if pending.waited then cost=cost+active.buildTime end
+        if limit>margin then
+            budget=mobileBudget(dist,limit,speed,budget,cost)
         else
-            local cost=math.max(active.buildTime,pending.elapsed*2,pending.elapsed+.020)
-            if pending.waited then cost=cost+active.buildTime end
-            if limit>margin then
-                budget=mobileBudget(dist,limit,x,z,budget,cost)
-            else
-                local step=dist-pending.distance
-                budget=math.max(budget,math.min(.006,cost*step/(pending.lead or 4)))
-                -- A dense hillside can take longer than that allows. Spread
-                -- the rest over the whole approach. Otherwise the frame that
-                -- reaches the edge has to finish everything that is left.
-                budget=math.max(budget,math.min(.008,(active.peak or active.buildTime)*step/(pending.room or 4)))
-            end
+            budget=desktopBudget(dist,limit,speed,budget,cost)
         end
     end
     pending.distance,pending.x,pending.z=dist,x,z
@@ -534,7 +604,18 @@ function S.acquire(def,x,z,width,height,force,maps,requestedDepth,frameSpeed)
                 advance(dist,limit,x+dx,z+dz,active.world)
             else
                 if g and (not valid(g,def,rx,rz) or distance(g,x,z)>safe) then cancel() end
-                if not pending then start(def,cx,cz,rx,rz,maps,fast and pad) end
+                if not pending then
+                    -- On departure aim inside the town. A patch centred on
+                    -- the seam would already be due for another replacement.
+                    if active.resident and not active.window and not S.compact and not S.mobile and not fast then
+                        local old=active.layout
+                        if dx==old.width then cx=math.max(cx,3)
+                        elseif dx==-l.width then cx=math.min(cx,l.width-3) end
+                        if dz==old.height then cz=math.max(cz,3)
+                        elseif dz==-l.height then cz=math.min(cz,l.height-3) end
+                    end
+                    start(def,cx,cz,rx,rz,maps,fast and pad)
+                end
                 advance(dist,limit,x,z)
             end
             if active.def~=def then
@@ -550,7 +631,7 @@ function S.acquire(def,x,z,width,height,force,maps,requestedDepth,frameSpeed)
         end
     elseif not active.whole then
         local dist=distance(active,x,z)
-        local stride=pad>0 and 9 or 5
+        local stride=pad>0 and 9 or desktopStride
         local window=active.window
         local nx,nz
         if window then
@@ -566,13 +647,13 @@ function S.acquire(def,x,z,width,height,force,maps,requestedDepth,frameSpeed)
             if not valid(g,def,rx,rz) or distance(g,x,z)>reach
                     or window and pending.window and (nx~=g.cx or nz~=g.cz) then
                 cancel()
-            elseif pad>0 and not pending.window and dist==pending.distance and dist<=stride and not pending.locked then
-                -- With only two draws per tile, a sharp turn can leave no
-                -- time for a second patch. Redirect once if the target is
-                -- already behind us. Allow half a tile for rounding.
+            elseif not S.compact and not pending.window and dist==pending.distance and dist<=stride and not pending.locked then
+                -- A sharp turn can leave no time for a second patch.
+                -- Redirect once if the target is already behind us.
+                -- Allow half a tile for rounding.
                 local dx,dz=x-pending.x,z-pending.z
                 local speed=math.max(math.abs(dx),math.abs(dz))
-                if speed>.25 and dx*(g.cx-x)+dz*(g.cz-z)<=0 then
+                if speed>0 and dx*(g.cx-x)+dz*(g.cz-z)<=0 then
                     local ahead=(dist-.5)/speed
                     cancel()
                     start(def,math.floor(x+dx*ahead+.5),math.floor(z+dz*ahead+.5),rx,rz,maps)
@@ -590,14 +671,18 @@ function S.acquire(def,x,z,width,height,force,maps,requestedDepth,frameSpeed)
             -- it in the inactive buffer and keep the result back at 1x.
             if not pending and window then
                 if nx~=window.cx or nz~=window.cz then start(def,nx,nz,rx,rz,maps,pad) end
-            elseif not pending and fast then
+            elseif not pending and fast and not active.resident then
                 start(def,cx,cz,rx,rz,maps,pad)
             end
             -- Begin just past the midpoint. A reversal keeps the nearer
             -- patch instead of swapping backwards and rebuilding again.
             if not pending and not window and dist>=(active.resident and 6 or stride*.5+.25) then
                 local ahead=math.max(0,stride/dist-1)
-                local dx,dz=x-active.cx,z-active.cz
+                -- Project from the nearest point of the covered area.
+                -- Measuring from its centre overshoots on leaving a town
+                -- exit, and the next frame cancels that distant target.
+                local dx=displacement(x-active.cx,active.extraX)
+                local dz=displacement(z-active.cz,active.extraZ)
                 -- On a long stride, projecting a sideways offset after a
                 -- turn can consume half the next patch's lead immediately.
                 if pad>0 then
@@ -609,6 +694,7 @@ function S.acquire(def,x,z,width,height,force,maps,requestedDepth,frameSpeed)
             if pending then advance(dist,limit,x,z) end
         end
     end
+    active.cameraX,active.cameraZ=x,z
     paint(active,force)
     return active,resource
 end
