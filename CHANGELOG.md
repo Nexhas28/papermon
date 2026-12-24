@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.12.3
+
+- Running and cycling in 3D are smoother at 2× and 4× speed. (@Nexhas28)
+- Switching game speed while moving causes fewer pauses. (@Nexhas28)
+- Routes scroll more smoothly when you zoom out on a computer. (@Nexhas28)
+- On computers, the game is less likely to pause the first time you walk behind a tree. (@Nexhas28)
+
 ## 1.12.2
 
 - The 3D battle scene stays visible when you open the bag on Kanto Gear’s companion screen. (@Nexhas28)
