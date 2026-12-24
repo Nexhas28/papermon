@@ -306,14 +306,30 @@ local function paintTrim(g)
     G.draw(g.trimMesh)
     G.setBlendMode("alpha")
 end
--- Two flips between draws bring back the image painted last and clear its
--- pending slots, so count every flush. Wrap once per host module so a mod
--- reload does not stack wrappers.
+-- Fast-forward can flip the atlas several times between draws, erasing the
+-- previous image's pending slots. Keep one revision per changed slot so
+-- active and staged grids can each catch up from their own last paint.
 if Tiles.flush and not Tiles._papermonFlush then
     local hostFlush=Tiles.flush
     Tiles._papermonFlush=hostFlush
+    local function record(ts,slots,flip)
+        if type(slots)~="table" or not next(slots) then
+            ts._papermonFull=flip
+            return
+        end
+        local changed=ts._papermonChanged
+        if not changed then changed={}; ts._papermonChanged=changed end
+        for slot in pairs(slots) do changed[slot]=flip end
+    end
     Tiles.flush=function(ts,under,over,...)
-        if ts and (under or over) then ts._papermonFlips=(ts._papermonFlips or 0)+1 end
+        if ts and (under or over) then
+            local flip=(ts._papermonFlips or 0)+1
+            ts._papermonFlips=flip
+            -- The host consumes both sets on flush. Repaint both layers
+            -- together whenever either one changes.
+            if under then record(ts,ts._dirtyUnder,flip) end
+            if over then record(ts,ts._dirtyOver,flip) end
+        end
         return hostFlush(ts,under,over,...)
     end
 end
@@ -323,12 +339,11 @@ end
 local function refresh(g)
     local painted=false
     for ts,b in pairs(g.batches) do
-        local flips=ts._papermonFlips or 0
-        -- _pend holds only the latest flip of each image.
-        if flips-(b.lastFlips or 0)>1 then return false end
+        local flips,last=ts._papermonFlips or 0,b.lastFlips or 0
+        local multiple=flips-last>1
         b.lastFlips=flips
-        if ts.image~=b.lastBase or ts.overImage~=b.lastOver then
-            if not ts._pend or not ts.image or not b.positions then return false end
+        if multiple or ts.image~=b.lastBase or ts.overImage~=b.lastOver then
+            if not ts._pend or not ts.image or b.over and not ts.overImage or not b.positions then return false end
             local dirty={}
             local function collect(old,current)
                 if old==current then return true end
@@ -338,6 +353,12 @@ local function refresh(g)
                 return true
             end
             if not collect(b.lastBase,ts.image) or not collect(b.lastOver,ts.overImage) then return false end
+            if multiple then
+                if not ts._papermonChanged or (ts._papermonFull or 0)>last then return false end
+                for slot,flip in pairs(ts._papermonChanged) do
+                    if flip>last then dirty[slot]=b.positions[slot] end
+                end
+            end
             if next(dirty) then
                 if not painted then
                     G.setCanvas(g.texture)
@@ -366,8 +387,8 @@ local function refresh(g)
                 G.setBlendMode("alpha")
                 if b.over then draw(ts.overImage,Tiles.overQuad) end
             end
-            b.under:setTexture(ts.image)
-            if b.over then b.over:setTexture(ts.overImage) end
+            if ts.image~=b.lastBase then b.under:setTexture(ts.image) end
+            if b.over and ts.overImage~=b.lastOver then b.over:setTexture(ts.overImage) end
             b.lastBase,b.lastOver=ts.image,ts.overImage
         end
     end
