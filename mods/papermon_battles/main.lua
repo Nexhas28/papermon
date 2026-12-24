@@ -13,7 +13,10 @@ local function module(name)
 end
 local Pipelines=require("src.render.Pipelines")
 
-mod.options:define({{key="battle_scenes",label="BATTLE SCENES",type="toggle",default=true}})
+mod.options:define({
+    {key="battle_scenes",label="BATTLE SCENES",type="toggle",default=true},
+    {key="pokedex_sizes",label="POKÉDEX SIZES",type="toggle",default=true},
+})
 
 -- F7 Off in Papermon brings back the original battles too.
 local function wanted()

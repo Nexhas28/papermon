@@ -11,7 +11,8 @@ end})
 local g=setmetatable({getRendererInfo=function() return "OpenGL" end,getCanvasFormats=function() return {rgba16f=true} end},{__index=function() return noop end})
 local env=setmetatable({love={graphics=g,timer={getTime=function() return 0 end},math={newTransform=noop}},
     require=function(name) return host[name:match("[^.]+$")] end},{__index=_G})
-local mod={hooks={}}
+local options={}
+local mod={hooks={},options={get=function(_,key) return options[key] end}}
 local function module(name)
     if not loaded[name] then
         loaded[name]=setfenv(assert(loadfile("mods/papermon_battles/"..name..".lua")),env)(mod,module)
@@ -281,7 +282,12 @@ do
     entry.load=function(source,name) return setfenv(assert(load(source,name)),{LEFT=function() left=left+1 end}) end
     setfenv(assert(loadfile("mods/papermon_battles/main.lua")),entry)({
         read=function(_,name) return parts[name] end,
-        options={define=noop,get=function() return option end},
+        options={define=function(_,rows)
+            for _,row in ipairs(rows) do
+                if row.type=="toggle" then options[row.key]=row.default end
+            end
+            assert(options.pokedex_sizes==true)
+        end,get=function() return option end},
         hooks={wrap=function(_,name,callback,priority)
             assert(name=="battle.status_hud_visible" and priority>0,"a mod that loads later would go unheard")
             hud=callback
@@ -410,6 +416,14 @@ do
         assert(math.abs(Size.tall(side,1.7)/Size.tall(side,1.3)-1.7/1.3)<.05,"heights lost their proportions")
         assert(Size.fit(side,88,{w=640,h=50})*640<=side.wide,"wider than the scene has room for")
         assert(not Size.fit(side,0,box) and not Size.fit(side,17),"invented a size")
+        local small=Size.fit(side,2,box)
+        options.pokedex_sizes=false
+        local fixed=Size.fit(side,2,box)
+        assert(near(fixed*box.h,Size.tall(side,1.65)),"wrong fixed sprite height")
+        assert(fixed>small and fixed==Size.fit(side,88,box) and fixed==Size.fit(side,0,box))
+        assert(Size.fit(side,2,{w=640,h=50})*640<=side.wide and not Size.fit(side,2))
+        options.pokedex_sizes=true
+        assert(Size.fit(side,2,box)==small)
     end
     -- A body with one foot toward the viewer rests on all of its lower edge.
     -- An arm high above the ground does not count.
