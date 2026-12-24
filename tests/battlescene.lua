@@ -160,6 +160,7 @@ do
     host.bg.terrainId=function() return 0 end
     host.ui.voiceoverDim=function() return 0 end
     host.ui.sidePic=noop
+    host.ui.bounceOffset=function(_,id) return id==0 and 2 or 1 end
     host.anim.shownBattler=function(_,battler) return battler end
     host.anim.present=function() return {} end
     host.anim.stage=function() return {} end
@@ -203,6 +204,11 @@ do
     assert(hooked==0)
     assert(Battle.prepare({player=fighter}) and opened=="route" and hooked==1)
     assert(host.bg.draw~=keep.bg.draw)
+    -- The host adds the menu bounce before it asks for either kind of sprite.
+    assert(host.ui.bounceOffset("mon",0)==2,"changed the game's offset outside sprite capture")
+    host.anim.beginParticleFrame()
+    assert(host.ui.bounceOffset("mon",0)==0,"the menu moved the player's sprite")
+    assert(host.ui.bounceOffset("mon",1)==1,"changed the opponent's offset")
     -- The host skipped the rest of that frame. The next one starts clean.
     assert(Battle.prepare({player=fighter}) and hooked==1,"hooked the window twice")
     bag=true
@@ -228,6 +234,7 @@ do
     assert(Battle.prepare(host.ui._st) and host.bg.draw())
     Battle.compose({ww=1280,wh=720})
     assert(own==30 and foe==own and scene==1,"the battle used different animation clocks")
+    assert(host.ui.bounceOffset==keep.ui.bounceOffset,"the scene changed the game's menu animation")
     sprites.own.update,sprites.foe.update=originalOwn,originalFoe
     env.love.timer.getTime,Arena.draw,host.ui._st=timer,draw,nil
     -- A frame without a battle goes to the game, and gives the window back.
@@ -237,6 +244,30 @@ do
     host.bg.terrainId=keep.bg.terrainId
     assert(not Battle.prepare({player=fighter}))
     untouched()
+end
+
+-- The cards are drawn after the game's own bounce offsets have been restored.
+do
+    local fighter={mon={gender="M"},species=1}
+    local st={player=fighter,enemy=fighter}
+    local parts={
+        ui={bounceOffset=host.ui.bounceOffset,picArgs=function(mon) return mon.species end},
+        anim={shownBattler=host.anim.shownBattler,present=host.anim.present,
+            displayHpRatio=function() return 1,10,10 end,displayExpRatio=function() return .5 end},
+        pokemon={types=function() return {0} end,icon=noop},
+        healthbox={shownAilment=noop,shouldShowCaughtMarker=noop},
+        state={displayName=function() return "Test" end},LevelDisplay={visible=noop},
+    }
+    local top
+    local graphics=setmetatable({},{__index=g})
+    function graphics.newFont() return {hasGlyphs=function() return true end,getWidth=function() return 20 end} end
+    function graphics.translate(_,y) top=y end
+    local stub=setmetatable({love={graphics=graphics},require=function(name) return parts[name:match("[^.]+$")] end},{__index=_G})
+    local cards=setfenv(assert(loadfile("mods/papermon_battles/battlecards.lua")),stub)(mod)
+    cards.card(st,"player",12,14,0)
+    assert(top==14,"the menu moved the player's HP card")
+    cards.card(st,"enemy",1268,14,0)
+    assert(top==15.5,"changed the opponent's HP card offset")
 end
 
 -- The add-on takes a battle only while Papermon draws the field in 3D, and
