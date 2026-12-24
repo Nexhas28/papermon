@@ -30,11 +30,16 @@ float contact(highp vec2 uv,highp float depth,vec2 screen,float rayY) {
     vec2 grid=mod(floor(screen),2.);
     float base=dot(grid,vec2(.5,.25));
     float a=0.;
+    float angle0=base*2.39996323;
+    vec2 dir=vec2(cos(angle0),sin(angle0));
+    const float ca=-.73736888;
+    const float sa=.67549029;
+    float rad=.033+.285*base/float(contactPairs);
+    const float radStep=.285/float(contactPairs);
     for (int i=0;i<contactPairs;i++) {
-        float j=float(i)+base;
-        float angle=j*2.39996323;
-        float rad=.033+.285*j/float(contactPairs);
-        vec2 delta=floor(vec2(cos(angle),sin(angle))*rad*scale+.5);
+        vec2 delta=floor(dir*rad*scale+.5);
+        dir=vec2(dir.x*ca-dir.y*sa,dir.x*sa+dir.y*ca);
+        rad+=radStep;
         float r=length(delta)/scale;
         highp vec2 t=delta/viewSize;
         vec2 dz=vec2(depthAt(uv-t),depthAt(uv+t))-depth;
@@ -91,20 +96,26 @@ vec4 effect(vec4 tint, Image depthImage, vec2 uv, vec2 screen) {
     p+=march*(.125+dot(phase,vec2(.5,.25)));
     float integral=0.;
     highp float drift=moment*.069;
+    highp vec2 q=p.xz-sunSlope*p.y;
+    highp vec2 dq=march.xz-sunSlope*march.y;
+    highp vec2 coord=.5+(q-shadowCentre)/extent;
+    highp vec2 dCoord=dq/extent;
+    highp vec2 w=q+origin;
     // Project every sample through the same shadow transform used on
     // surfaces. Texture space stays locked across a connected map edge.
     for (int i=0;i<shaftSteps;i++) {
-        highp vec2 q=p.xz-sunSlope*p.y;
-        highp vec2 coord=.5+(q-shadowCentre)/extent;
         float blocker=Texel(sunMap,coord).r*10.+datum;
         float clear=smoothstep(-.046,.117,p.y-blocker);
-        highp vec2 w=q+origin;
-        float plume=sin(w.x*2.35+w.y+drift)
-                   +.61*sin(w.x*3.48-w.y*2.4-drift)
-                   +.28*sin(w.y*7.1+w.x*7.9+drift);
-        float density=.36+.64*smoothstep(-.13,1.61,plume);
-        integral+=clear*density*(1.-smoothstep(2.28,3.8,p.y-eyeLevel));
+        if (clear>0.) {
+            float plume=sin(w.x*2.35+w.y+drift)
+                       +.61*sin(w.x*3.48-w.y*2.4-drift)
+                       +.28*sin(w.y*7.1+w.x*7.9+drift);
+            float density=.36+.64*smoothstep(-.13,1.61,plume);
+            integral+=clear*density*(1.-smoothstep(2.28,3.8,p.y-eyeLevel));
+        }
         p+=march;
+        coord+=dCoord;
+        w+=dq;
     }
     float distanceFactor=1.-smoothstep(-6.,4.7,t)*.73;
     float amount=integral*span*((.36/float(shaftSteps))*distanceFactor);

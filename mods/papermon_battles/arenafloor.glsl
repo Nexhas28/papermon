@@ -22,7 +22,6 @@ float noise(highp vec2 p) {
     f=f*f*(3.-2.*f);
     return mix(mix(hash(i),hash(i+vec2(1.,0.)),f.x),mix(hash(i+vec2(0.,1.)),hash(i+vec2(1.,1.)),f.x),f.y);
 }
-float bump(float at,float centre,float reach) { return clamp(1.-abs(at-centre)/reach,0.,1.); }
 // Positive inside the worn path. trail: near half width, far half width,
 // where the wide part ends, and the half width of the track beyond it.
 float worn(highp vec2 p) {
@@ -71,7 +70,7 @@ vec4 effect(vec4 color,Image unused,vec2 coord,vec2 screen) {
         if (inside>0.) {
             float patchy=noise(floor(cell/3.)*.31)*.6+noise(floor(cell/2.)*.83+5.)*.4;
             c=mix(path,pathDeep,smoothstep(.52,.60,patchy)*.55);
-            c=mix(c,pathBright,smoothstep(.40,.34,patchy)*.60);
+            c=mix(c,pathBright,(1.-smoothstep(.34,.40,patchy))*.60);
             float grit=hash(cell+77.);
             c*=.965+.07*hash(floor(cell/2.)+31.);
             if (grit>.990) c=pathBright*1.10;
@@ -113,9 +112,9 @@ vec4 effect(vec4 color,Image unused,vec2 coord,vec2 screen) {
         if (grit<.004) c=deep*.8;
     } else if (style<3.5) {
         // Boards run away from the camera, with staggered ends.
-        float row=floor(p.x/.52);
-        float along=p.y+hash(vec2(row,2.))*3.1;
-        float board=floor(along/3.1);
+        highp float row=floor(p.x/.52);
+        highp float along=p.y+hash(vec2(row,2.))*3.1;
+        highp float board=floor(along/3.1);
         vec2 at=vec2(p.x/.52-row,along/3.1-board);
         float grain=noise(vec2(p.x*34.,p.y*1.6)+hash(vec2(row,board))*50.);
         c=mix(deep,base,.45+.55*hash(vec2(row,board)));

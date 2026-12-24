@@ -56,12 +56,18 @@ vec4 effect(vec4 color,Image layer,vec2 uv,vec2 screen) {
     if (q.x>0. && q.x<1. && q.y>0. && q.y<1. && spot.y<ground) c=Texel(layer,q);
     if (ink.a>0.) return vec4(ink.rgb,1.)*ink.a*c.a;
     if (flood>0.) {
-        vec4 wash=min(min(corner(layer,.5,.5),corner(layer,239.5,.5)),min(corner(layer,.5,111.5),corner(layer,239.5,111.5)));
         float rows=flood;
-        if (min(corner(layer,.5,159.5).a,corner(layer,239.5,159.5).a)>=wash.a-.01) rows=160.;
-        // Half a pixel inside the edge, where smoothing would mix in nothing.
         vec2 e=abs(spot-vec2(120.,rows*.5))-vec2(119.5,rows*.5-.5);
-        if (max(e.x,e.y)>0.) c=max(e.x,e.y)<1. ? wash : c+wash*(1.-c.a);
+        if (max(e.x,e.y)>0.) {
+            vec4 wash=min(min(corner(layer,.5,.5),corner(layer,239.5,.5)),min(corner(layer,.5,111.5),corner(layer,239.5,111.5)));
+            if (wash.a>.001) {
+                if (rows<160. && min(corner(layer,.5,159.5).a,corner(layer,239.5,159.5).a)>=wash.a-.01) {
+                    rows=160.;
+                    e=abs(spot-vec2(120.,rows*.5))-vec2(119.5,rows*.5-.5);
+                }
+                if (max(e.x,e.y)>0.) c=max(e.x,e.y)<1. ? wash : c+wash*(1.-c.a);
+            }
+        }
     }
     return c*color;
 }

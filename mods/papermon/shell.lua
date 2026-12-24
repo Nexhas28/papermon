@@ -179,10 +179,11 @@ function Shell.venue(m,g,plan)
             m:floor(i,z,1,1,0,u,v)
             g:contact(i+.5,z+.02,1.28,.88,.41)
         end
-        local function finish(p)
-            m:solid(pos(p,H),pos(p,H,1),pos(p,0,1),pos(p,0),edge)
+        local function finish(p,flip)
+            if flip then m:solid(pos(p,H,1),pos(p,H),pos(p,0),pos(p,0,1),edge)
+            else m:solid(pos(p,H),pos(p,H,1),pos(p,0,1),pos(p,0),edge) end
         end
-        if not section.openLeft then finish(pts[1]) end
+        if not section.openLeft then finish(pts[1],true) end
         if not section.joinZ then finish(pts[#pts]) end
     end
     for z=plan.z0,plan.z1 do
@@ -338,8 +339,13 @@ function Shell.court(m,g,paint,recover)
             m:box({ol,0,front},{orr,railTop,h-1},edge)
             m:box({ol,railTop,front},{orr,sill,h-1},hue)
             local u=side<0 and L+.58 or R-.83
-            m:tri({inner,y,front},{inner,sill,front+1},{inner,sill,front},
-                u,start+1,u+.26,start+1,u,start+1.88-sill*.88/y)
+            if side<0 then
+                m:tri({inner,y,front},{inner,sill,front},{inner,sill,front+1},
+                    u,start+1,u,start+1.88-sill*.88/y,u+.26,start+1)
+            else
+                m:tri({inner,y,front},{inner,sill,front+1},{inner,sill,front},
+                    u,start+1,u+.26,start+1,u,start+1.88-sill*.88/y)
+            end
         end
     end
     for j=first,h-1 do

@@ -274,12 +274,14 @@ end
 -- The add-on takes a battle only while Papermon draws the field in 3D, and
 -- leaves it to a mod that hides the names and HP bars to show it its own way.
 do
-    local level,option,hud=1,true,nil
-    local asked,left=0,0
-    local parts={["battle.lua"]="return {prepare=function(st) return st() end,leave=function() LEFT() end}"}
+    local level,option,hud,quit=1,true,nil,nil
+    local asked,left,disposed=0,0,0
+    local parts={["battle.lua"]="return {prepare=function(st) return st() end,leave=function() LEFT() end,dispose=function() DISPOSE() end}"}
     local entry=setmetatable({love={graphics={isActive=function() return true end,getCanvasFormats=function() return {depth24=true} end}},
         require=function() return {level=function(id) assert(id=="papermon:hd") return level end} end},{__index=_G})
-    entry.load=function(source,name) return setfenv(assert(load(source,name)),{LEFT=function() left=left+1 end}) end
+    entry.load=function(source,name)
+        return setfenv(assert(load(source,name)),{LEFT=function() left=left+1 end,DISPOSE=function() disposed=disposed+1 end})
+    end
     setfenv(assert(loadfile("mods/papermon_battles/main.lua")),entry)({
         read=function(_,name) return parts[name] end,
         options={define=function(_,rows)
@@ -289,8 +291,14 @@ do
             assert(options.pokedex_sizes==true)
         end,get=function() return option end},
         hooks={wrap=function(_,name,callback,priority)
-            assert(name=="battle.status_hud_visible" and priority>0,"a mod that loads later would go unheard")
-            hud=callback
+            if name=="battle.status_hud_visible" then
+                assert(priority>0,"a mod that loads later would go unheard")
+                hud=callback
+            elseif name=="core.quit_to_launcher" then
+                quit=callback
+            else
+                error("unexpected hook: "..tostring(name))
+            end
         end}})
     local function ask() asked=asked+1 return true end
     local function shown() return true end
@@ -303,6 +311,9 @@ do
     option=true
     entry.print=noop
     assert(hud(shown,error) and hud(shown,ask) and asked==1,"kept trying after an error")
+    local beforeLeft,beforeDisposed=left,disposed
+    assert(quit and quit(function() return "done" end)=="done","did not delegate quit_to_launcher")
+    assert(left==beforeLeft+1 and disposed==beforeDisposed+1,"did not leave and dispose battle on quit_to_launcher")
 end
 
 -- The light follows the hour that Papermon draws, and stays full without one.
@@ -315,6 +326,8 @@ do
         hour=at
         assert(near(daylight()[1],1-light),"wrong light at "..at)
     end
+    hour=nil
+    assert(not daylight(),"crashed or returned shade for nil hour")
     papermon=nil
     assert(not daylight())
 end
@@ -568,4 +581,52 @@ do
     assert(solves>5 and created==tween.capacity,"kept growing the motion cache or reused another sprite")
 end
 assert(near(module("arena").project(0,1.9,9),640))
+
+-- Distinctly tinted/varied hall props use unique cache keys, and palm coconuts face outward.
+do
+    local keys={}
+    local props={
+        form=function(name) keys[name]=true; return name end,
+        rnd=function() return 0 end,
+        shrub=noop,
+        tuft=noop,
+    }
+    local halls=assert(loadfile("mods/papermon_battles/arenahalls.lua"))({},function(name)
+        if name=="arenarooms" then return setmetatable({},{__index=function() return noop end}) end
+        if name=="arenaprops" then return props end
+        if name=="arenagyms" then return noop end
+    end)
+    for _,hallName in ipairs({"indoors","office","works"}) do halls[hallName].place(noop) end
+    assert(keys.terracotta_pot and keys.white_pot,"hall pots must not share a cache key")
+    assert(keys.machine0_0 and keys.machine0_1,"works machines must distinguish parity variants")
+
+    local forms=module("arenaforms")
+    local palm=forms.palm(1)
+    local bend=.16+.10*forms.hash(1,1)
+    local centres={}
+    for i=1,3 do
+        local a=i*2.1
+        centres[i]={bend+math.sin(a)*.03,.7675,math.cos(a)*.03}
+    end
+    local count=0
+    for i=1,#palm.indices,3 do
+        local a,b,c=palm.vertices[palm.indices[i]],palm.vertices[palm.indices[i+1]],palm.vertices[palm.indices[i+2]]
+        if a[7]==0 and b[7]==0 and c[7]==0 and a[2]>=.73 and a[2]<=.81 then
+            local mx,my,mz=(a[1]+b[1]+c[1])/3,(a[2]+b[2]+c[2])/3,(a[3]+b[3]+c[3])/3
+            local best,bestd=nil,1e9
+            for _,ct in ipairs(centres) do
+                local d=(mx-ct[1])^2+(my-ct[2])^2+(mz-ct[3])^2
+                if d<bestd then best,bestd=ct,d end
+            end
+            local ux,uy,uz=b[1]-a[1],b[2]-a[2],b[3]-a[3]
+            local vx,vy,vz=c[1]-a[1],c[2]-a[2],c[3]-a[3]
+            local nx,ny,nz=uy*vz-uz*vy,uz*vx-ux*vz,ux*vy-uy*vx
+            assert(nx*(mx-best[1])+ny*(my-best[2])+nz*(mz-best[3])>0,"palm coconut face inverted")
+            assert(a[4]*(mx-best[1])+a[5]*(my-best[2])+a[6]*(mz-best[3])>0,"palm coconut smooth normal inverted")
+            count=count+1
+        end
+    end
+    assert(count>0,"missing palm coconut triangles")
+end
+
 print("battle scenes passed")

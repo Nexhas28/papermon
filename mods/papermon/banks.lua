@@ -2821,7 +2821,7 @@ function B.draw(m,g,x,z,c)
     elseif c.bankDoor then Strata.arch(m,g,x,z,c)
     else closeEdges(m,g,x,z,c,edges,first) end
     if c.wallRows then
-        RidgeWall.front(m,c,x,z+1,c.wallTop-RidgeWall.drop,c.wallFoot)
+        RidgeWall.front(m,g,c,x,z+1,c.wallTop-RidgeWall.drop,c.wallFoot)
     end
     if c.portal then Outcrops.gate(m,g,x,z,c) end
     return true

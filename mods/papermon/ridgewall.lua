@@ -11,10 +11,12 @@ function Wall.cap(m,g,x,z,top)
         return n and n.wallTop==top
     end
     local cell=g:at(x,z)
-    local tileU,tileV=x,cell.wallLip or z
+    local lip=cell.wallLip
+    local tileU,tileV=x,(lip and lip>=g.z0) and lip or z
     local fill=cell.wallFill
+    if not fill and lip and lip<g.z0 then fill=g.geology.top end
     -- A divider's painted side stops where the wider roof meets it.
-    if not (fill or cell.wallLip) and connected(-1,0) and connected(1,0) and connected(0,-1) and connected(0,1) then
+    if not (fill or lip) and connected(-1,0) and connected(1,0) and connected(0,-1) and connected(0,1) then
         fill=g.geology.top
     end
     if fill then tileU,tileV=g:sampleOr(fill,x,z,cell.pair) end
@@ -72,9 +74,9 @@ function Wall.course(m,x,z,art,top,foot,depth)
     rock(6,16,11,7)
 end
 
-function Wall.front(m,c,x,z,top,foot)
+function Wall.front(m,g,c,x,z,top,foot)
     local joint=c.wallRows==1 and foot or (top+foot)/2
-    Wall.course(m,x,z,c.wallLip+1,top,joint,0)
-    if c.wallRows==2 then Wall.course(m,x,z,c.wallLip+2,joint,foot,0) end
+    Wall.course(m,x,z,math.max(g.z0,c.wallLip+1),top,joint,0)
+    if c.wallRows==2 then Wall.course(m,x,z,math.max(g.z0,c.wallLip+2),joint,foot,0) end
 end
 return Wall

@@ -2509,3 +2509,68 @@ do
     Inst.upload(g)
     assert(builds==builtAfterStage,"Instances.upload rebuilt staged model")
 end
+
+-- Steps apron and riser cheeks face outward (-X west, +X east), and
+-- fieldflora/reefart safely skip Art when g.sources is absent and cache when present.
+do
+    local Mesh=dofile("mods/papermon/mesh.lua")
+    local Steps=assert(loadfile("mods/papermon/steps.lua"))({},function(name) return name=="mesh" and Mesh or {} end)
+    local tex={getDimensions=function() return 16,16 end}
+    local m=Mesh.new(tex)
+    local sg={steps=true,at=function() return nil end}
+    assert(Steps.tile(m,sg,2,3,{apron=.5}))
+    local apronWest,apronEast=false,false
+    for i=1,#m.indices,3 do
+        local a=m.vertices[m.indices[i]]
+        local b=m.vertices[m.indices[i+1]]
+        local c=m.vertices[m.indices[i+2]]
+        if a[9]<0 and a[1]==b[1] and a[1]==c[1] then
+            if a[1]==2 then assert(a[6]<-.9,"apron west cheek inverted"); apronWest=true
+            elseif a[1]==3 then assert(a[6]>.9,"apron east cheek inverted"); apronEast=true end
+        end
+    end
+    assert(apronWest and apronEast,"missing apron cheeks")
+
+    local s2=Mesh.new(tex)
+    local run={profile={start=0,count=2,stride=8,light=0,dark=4},low=0,high=.5,rise=.25}
+    assert(Steps.tile(s2,sg,2,3,{steps=run}))
+    local stepWest,stepEast=false,false
+    for i=1,#s2.indices,3 do
+        local a=s2.vertices[s2.indices[i]]
+        local b=s2.vertices[s2.indices[i+1]]
+        local c=s2.vertices[s2.indices[i+2]]
+        if a[9]<0 and a[1]==b[1] and a[1]==c[1] then
+            if a[1]==2 then assert(a[6]<-.9,"step west cheek inverted"); stepWest=true
+            elseif a[1]==3 then assert(a[6]>.9,"step east cheek inverted"); stepEast=true end
+        end
+    end
+    assert(stepWest and stepEast,"missing step cheeks")
+
+    local artCalls=0
+    local tileData={}
+    local mockArt={
+        tile=function(_,id)
+            artCalls=artCalls+1
+            tileData[id]=tileData[id] or {}
+            return tileData[id]
+        end,
+        pixel=function(_,tile,x,y)
+            return tile==tileData[0x280] and 0x802020 or ((x+y)%2==0 and 0x802020 or 0x904040)
+        end,
+    }
+    local function fakeMod(name)
+        assert(name=="art","unexpected module: "..tostring(name))
+        return mockArt
+    end
+    local Flora=assert(loadfile("mods/papermon/fieldflora.lua"))({},fakeMod)
+    local Reef=assert(loadfile("mods/papermon/reefart.lua"))({},fakeMod)
+    local noSrc={pixel=function() return nil end}
+    assert(Flora.shrub(noSrc,{pair="p",mid=0x280,coll=7})==false)
+    assert(not Reef.part(noSrc,{pair="p",mid=0x280,coll=7,beh=0x11}))
+    assert(artCalls==0,"loaded Art when g.sources was absent")
+    local withSrc={sources={p={}},pixel=function() return 0x802020 end}
+    assert(Flora.shrub(withSrc,{pair="p",mid=0x280,coll=7})==false and tileData[0x280].isShrub==false)
+    local cachedCalls=artCalls
+    assert(Flora.shrub(withSrc,{pair="p",mid=0x280,coll=7})==false and artCalls==cachedCalls+1)
+    assert(Reef.part(withSrc,{pair="p",mid=0x280,coll=7,beh=0x11})==false and tileData[0x280].reefPart==false)
+end

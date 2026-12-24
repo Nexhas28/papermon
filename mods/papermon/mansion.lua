@@ -175,7 +175,9 @@ function M.plan(m,g,paint,plain)
                 local obj=c.object
                 if obj and obj.owner=="mansion.lua" and obj.x==x and obj.z==z then
                     M.draw(m,g,obj)
-                    for j=obj.top,z do cover(x,j) end
+                    for i=obj.left,obj.left+obj.w-1 do
+                        for j=obj.top,z do cover(i,j) end
+                    end
                 end
                 -- Restore the unshaded floor for both exposed tiles and
                 -- samples recovered beneath the furniture.

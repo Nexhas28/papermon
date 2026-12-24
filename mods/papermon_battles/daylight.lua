@@ -9,7 +9,7 @@ local shade={0,0,0}
 -- What the hour takes from each channel, or nothing without a clock.
 return function()
     local papermon=mod.find and mod.find("papermon")
-    local clock=papermon and papermon.exports.timeOfDay
+    local clock=papermon and papermon.exports and papermon.exports.timeOfDay
     local hour=clock and clock.api==1 and clock.hours()
     if not hour then return end
     if hour<6 then hour=hour+24 end

@@ -164,8 +164,11 @@ function draw.playpen(p,obj,fill)
     local side=left and x or x+obj.w-1
     g.panel[g.key(side,z)]=0x2bb
     fill(side,z+1,1,2,0x287)
-    local u,v=g:sample(0x2ee)
     local first=left and x+1 or x
+    local u,v
+    if g.sampleOr then u,v=g:sampleOr(0x2ee,first+1,z+1)
+    else u,v=g:sample(0x2ee) end
+    if not u or not v then u,v=first+1,z+1 end
     fill(first,z+1,obj.w-1,1,{u,v})
     fill(first,z+2,obj.w-1,1,0x303)
     for i=first,first+obj.w-2 do

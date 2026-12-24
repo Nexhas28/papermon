@@ -499,7 +499,7 @@ end
 function Grid.prefetch(id,def)
     Grid.arrived()
     local native=Tiles._stream
-    local pair=def and (def.pair or def.midLayout and def.midLayout.pair)
+    local pair=def and (def.midLayout and def.midLayout.pair or def.pair)
     if type(pair)~="string" or not native or not native.pending or not native.publish then return end
     if Stream.workerFailed or Tiles._pairs[pair] or native.pending[pair] then return end
     incoming={id=id,pair=pair,native=native,request=requestSheet(native,pair)}
@@ -651,8 +651,10 @@ function Grid.new(def,cx,cz,rx,rz,checkpoint,compact,fringe,trim,maps,parent,mar
     end
     g.hostPrimary=hostPrimary
     if parent then return populate(g,tiles) end
-    if checkpoint then return populate(g,tiles,fringe,trim) end
-    local ok,result=pcall(populate,g,tiles,fringe,trim)
+    local ok,result=pcall(function()
+        if checkpoint then checkpoint(g) end
+        return populate(g,tiles,fringe,trim)
+    end)
     if not ok then g:release();error(result,0) end
     return result
 end
@@ -674,7 +676,7 @@ populate=function(g,tiles,fringe,trim)
             g.offsets[layout]=index(other.ox,other.oy)
         end
     end
-    g.world=World.world
+    g.world=World.world or {}
     -- Include real cells just past the second connection, where the host
     -- would otherwise supply decorative border until the next crossing.
     local s=g.survey or g
@@ -904,25 +906,31 @@ end
 function Grid:release()
     if self.pendingMesh then self.pendingMesh:release() end
     if self.loading then self.loading:cancel() end
-    for _,batch in pairs(self.batches) do
-        for _,cells in pairs(batch.positions or {}) do
-            if cells[Tiles.quad] then cells[Tiles.quad]:release() end
-            if cells[Tiles.overQuad] then cells[Tiles.overQuad]:release() end
+    if not self.atlasRow then
+        for _,batch in pairs(self.batches) do
+            for _,cells in pairs(batch.positions or {}) do
+                if cells[Tiles.quad] then cells[Tiles.quad]:release() end
+                if cells[Tiles.overQuad] then cells[Tiles.overQuad]:release() end
+            end
+            batch.under:release()
+            if batch.over then batch.over:release() end
         end
-        batch.under:release()
-        if batch.over then batch.over:release() end
     end
-    if self.water and self.water.distance then self.water.distance:release() end
+    if self.water then
+        if self.water.src then self.water.src:release(); self.water.src=nil end
+        if self.water.distance then self.water.distance:release() end
+    end
     if self.contactBatch then self.contactBatch:release() end
     if self.upperBatch then self.upperBatch:release() end
     if self.lights then self.lights:release() end
     if self.trimMesh then self.trimMesh:release() end
     if self.mask then self.mask:release() end
     if self.glowMap then self.glowMap:release() end
-    self.texture:release()
+    if not self.atlasRow then self.texture:release() end
 end
 function Grid.disposeField(release)
     Grid.arrived()
     release(stamp)
+    stamp,upperReady=nil,false
 end
 return Grid

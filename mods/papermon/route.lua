@@ -265,15 +265,17 @@ function R.build(image,map)
                 local p=Parts.at(m,nil,x,z)
                 local key=z+1
                 if id==30 then
-                    local tall=tile(x,z+1)==46
+                    local tall=z+1<h and tile(x,z+1)==46
                     recover(x,z,16,tall and 32 or 16,.87)
                     if tall then key=z+2; covered[(z+1)*w+x]=true end
-                    add(key,p,tree,tall)
+                    add(math.min(h,key),p,tree,tall)
                 elseif id==26 then
                     recover(x,z,64,32,.72)
-                    add(z+2,p,gate)
+                    add(math.min(h,z+2),p,gate)
                     for j=0,1 do
-                        for i=0,3 do covered[(z+j)*w+x+i]=true end
+                        for i=0,3 do
+                            if x+i<w and z+j<h then covered[(z+j)*w+x+i]=true end
+                        end
                     end
                 elseif id==19 then
                     recover(x,z,16,16)

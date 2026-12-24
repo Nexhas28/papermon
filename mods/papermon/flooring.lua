@@ -524,32 +524,62 @@ function F.new(g,plain,counts,paint)
     -- relight those texels in the patch copy and keep the marks. Marks
     -- use the shaded floor's own inks, so furniture art stays painted,
     -- and they must not follow the shade ramp, so a partial shadow stays.
-    local function relight(x,z,c)
-        if c.extent.n~=256 then return end
-        local src=Art.tile(ts,c.mid)
-        if not src then return end
+    local relightRefs,relightCache,lipCache
+    local function getRelightRefs()
+        if relightRefs then return relightRefs end
+        relightRefs={}
         for _,id in ipairs(refs) do
-            local clean=id~=c.mid and clear(id)
+            local clean=clear(id)
             local shaded=clean and Art.tile(ts,id)
             local colors=shaded and ground(ts,id)
             local donor=colors and Art.tile(ts,g:mid(clean[1],clean[2]))
-            local shade,covered={},0
             if donor and donor~=shaded then
+                local shade,covered={},0
                 for j=0,15 do for i=0,15 do
                     local a,b=Art.pixel(ts,donor,i,j),Art.pixel(ts,shaded,i,j)
                     if a~=b then shade[a],covered=b,covered+1 end
                 end end
+                if covered>=240 then
+                    relightRefs[#relightRefs+1]={id=id,shaded=shaded,donor=donor,colors=colors,shade=shade}
+                end
             end
-            if covered>=240 then
+        end
+        return relightRefs
+    end
+    local function relight(x,z,c)
+        if c.extent.n~=256 then return end
+        local src=Art.tile(ts,c.mid)
+        if not src then return end
+        relightCache=relightCache or {}
+        local hit=relightCache[c.mid]
+        if hit==false then return end
+        if hit then
+            local shaded,donor=hit.shaded,hit.donor
+            local px,pz=(x-g.x0)*16,(z-g.z0)*16
+            for j=0,15 do for i=0,15 do
+                local ink,bright=Art.pixel(ts,src,i,j),Art.pixel(ts,donor,i,j)
+                if ink==Art.pixel(ts,shaded,i,j) and ink~=bright then Art.extend(g,px+i,pz+j,bright) end
+            end end
+            return true
+        end
+        for _,ref in ipairs(getRelightRefs()) do
+            if ref.id~=c.mid then
+                local shaded,colors,shade=ref.shaded,ref.colors,ref.shade
                 local marks,ramped=0,0
-                for j=0,15 do for i=0,15 do
-                    local u,v=Art.pixel(ts,shaded,i,j),Art.pixel(ts,src,i,j)
-                    if u~=v then
-                        marks=marks+(colors[v] and 1 or 257)
-                        if shade[u]==v or shade[v]==u then ramped=ramped+1 end
+                for j=0,15 do
+                    for i=0,15 do
+                        local u,v=Art.pixel(ts,shaded,i,j),Art.pixel(ts,src,i,j)
+                        if u~=v then
+                            marks=marks+(colors[v] and 1 or 257)
+                            if marks>96 then break end
+                            if shade[u]==v or shade[v]==u then ramped=ramped+1 end
+                        end
                     end
-                end end
+                    if marks>96 then break end
+                end
                 if marks>0 and marks<=96 and ramped*4<=marks then
+                    relightCache[c.mid]=ref
+                    local donor=ref.donor
                     local px,pz=(x-g.x0)*16,(z-g.z0)*16
                     for j=0,15 do for i=0,15 do
                         local ink,bright=Art.pixel(ts,src,i,j),Art.pixel(ts,donor,i,j)
@@ -559,7 +589,9 @@ function F.new(g,plain,counts,paint)
                 end
             end
         end
+        relightCache[c.mid]=false
     end
+    lipCache={}
     return function(x,z,c,base,inner,left)
         if base==nil and c.extent.n<256 and inner then base=continue(c) end
         if base==false or c.beh~=0 or c.threshold or base and base[3] then return base end
@@ -571,10 +603,18 @@ function F.new(g,plain,counts,paint)
                 -- Keep the painted outline and relight the floor below it,
                 -- but only where the same shaded strip continues past the
                 -- step. A shadow along the foot of a wall stays painted.
-                local rows,below=lip(id),g:at(x,z+1)
-                sample=rows and below and clear(id,{rows,rows})
-                if sample and clear(below.mid)~=sample then sample=nil end
-                if sample then c.wallCut,c.wallDonor={rows,rows},{x,z} end
+                local cached=lipCache[id]
+                if cached==nil then
+                    local rows=lip(id)
+                    local s=rows and clear(id,{rows,rows})
+                    cached=s and {rows=rows,sample=s} or false
+                    lipCache[id]=cached
+                end
+                local below=cached and g:at(x,z+1)
+                if cached and below and clear(below.mid)==cached.sample then
+                    sample=cached.sample
+                    c.wallCut,c.wallDonor={cached.rows,cached.rows},{x,z}
+                end
             end
             if not sample and not base and not c.wallCut and c.extent.n==256 and occluder(x,z-1) then
                 local counter=g:at(x,z+1)

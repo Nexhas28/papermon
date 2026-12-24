@@ -54,7 +54,8 @@ function R.deck(p,b,h,depth)
         strip(x+2,x+3,y+1.5,y)
         strip(x+3,x+8,y,y)
         for _,d in ipairs({1,depth}) do
-            p.skin(v(x+1,y+1.5,d),v(x+2,y+1.5,d),v(x+3,y,d),v(x,y,d),x,fold,3,2)
+            if d==1 then p.skin(v(x+1,y+1.5,d),v(x+2,y+1.5,d),v(x+3,y,d),v(x,y,d),x,fold,3,2)
+            else p.skin(v(x+2,y+1.5,d),v(x+1,y+1.5,d),v(x,y,d),v(x+3,y,d),x,fold,3,2) end
         end
     end
     strip(w-16,w,y,y)
@@ -82,9 +83,9 @@ function R.scan(g,b)
     local equipment={}
     for i=1,b.w-1 do
         local u=i*16
-        if first==0x2e0 and i>=2 and course(i,1)==0x2e2 and course(i+1,1)==0x2e3 then
+        if first==0x2e0 and i>=2 and i+1<b.w and course(i,1)==0x2e2 and course(i+1,1)==0x2e3 then
             equipment[#equipment+1]={type="vent",u=u}
-        elseif first==0x288 and i>=2 and course(i,0)==0x285 and course(i+1,0)==0x286
+        elseif first==0x288 and i>=2 and i+1<b.w and course(i,0)==0x285 and course(i+1,0)==0x286
             and course(i,1)==0x28d and course(i+1,1)==0x28e then
             equipment[#equipment+1]={type="fan",u=u}
         elseif first==0x32c and course(i,0)==0x325 and course(i,1)==0x32d

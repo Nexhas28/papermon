@@ -73,18 +73,24 @@ local boxes=setmetatable({},{__mode="k"})
 function S.measure(image)
     if boxes[image]==nil then
         local canvas=G.newCanvas(image:getWidth(),image:getHeight(),{dpiscale=1})
+        local data
         G.push("all")
-        G.setCanvas(canvas)
-        G.origin()
-        G.setScissor()
-        G.setShader()
-        G.setBlendMode("alpha")
-        G.setColor(1,1,1,1)
-        G.clear(0,0,0,0)
-        G.draw(image)
+        local ok,err=pcall(function()
+            G.setCanvas(canvas)
+            G.origin()
+            G.setScissor()
+            G.setShader()
+            G.setBlendMode("alpha")
+            G.setColor(1,1,1,1)
+            G.clear(0,0,0,0)
+            G.draw(image)
+            data=canvas:newImageData()
+            boxes[image]=S.box(data) or false
+        end)
         G.pop()
-        boxes[image]=S.box(canvas:newImageData()) or false
+        if data and data.release then data:release() end
         canvas:release()
+        if not ok then error(err,0) end
     end
     return boxes[image] or nil
 end

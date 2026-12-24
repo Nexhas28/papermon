@@ -135,6 +135,7 @@ local function sideRoller(p,deep,u,v)
             local a,b=j*16,(j+1)*16
             if j==0 then a=1.74 end
             if j==deep-1 then b=d-1.74 end
+            if side>0 then a,b=b,a end
             local delta,endX=(h-2)/6,x+side*.48
             for i=0,5 do
                 local y=h-i*delta

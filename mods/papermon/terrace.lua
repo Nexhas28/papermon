@@ -43,6 +43,10 @@ function T.plan(g)
         if isStep(rows[math.floor(j/4)] or 0,j%4) then count=count+1 end
         heights[j]=count
     end
+    if count==0 then
+        for _,q in ipairs(run) do q[3].flight=nil end
+        return
+    end
     -- A map drawn on its own holds only part of the flight. Its landing
     -- still meets a whole course of rock.
     local level=math.max(1,math.floor(count*courses/risers+.5))*g.bankHeight
@@ -163,8 +167,13 @@ function T.finish(m,g)
                     local other=g:at(x+side,z)
                     if not (other and other.flight) then
                         local edge=x+(side+1)*.5
-                        m:tri({edge,H,a},{edge,H,b},{edge,h,b},
-                            u,v+.375,u+1,v+.375,u+1,v+.5,1.01)
+                        if side<0 then
+                            m:tri({edge,H,a},{edge,H,b},{edge,h,b},
+                                u,v+.375,u+1,v+.375,u+1,v+.5,1.01)
+                        else
+                            m:tri({edge,H,b},{edge,H,a},{edge,h,b},
+                                u+1,v+.375,u,v+.375,u+1,v+.5,1.01)
+                        end
                     end
                 end
             elseif (c.mid==0x2db or c.mid==0x2dc) and i>=2 then

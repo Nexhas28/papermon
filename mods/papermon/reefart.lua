@@ -1,9 +1,15 @@
 -- Each offshore rock straddles the inner corners of four water cells.
 -- Keep its isolated sprite independent of the surrounding shore and foam.
+local _,module=...
+local Art
+local function art()
+    if Art==nil then Art=module and module("art") or false end
+    return Art
+end
 local R={}
 local roles,order={},{}
-local function pattern(top,key,label,art)
-    local rule={key=key,label=label,owner="water.lua",art=art,underlay={}}
+local function pattern(top,key,label,artData)
+    local rule={key=key,label=label,owner="water.lua",art=artData,underlay={}}
     for j=0,1 do
         for i=0,1 do
             local mid=top+i+8*j
@@ -22,16 +28,18 @@ pattern(0x1cb,"reef_crag","Offshore crag",{8,8,16,16,{
 
 -- Bank, roof and deep-water composites retain the stone pixels in
 -- the inner 8 by 8. Ignore water when comparing with the clean tile.
-local function fragment(g,c,role)
+local function fragment(g,c,role,A,ts,src)
+    local ref=A and ts and A.tile(ts,role.mid)
     local x,z=8-8*role.x,8-8*role.z
     local count=0
     for v=z,z+7 do
         for u=x,x+7 do
-            local a=g:pixel(c.pair,role.mid,u,v)
+            local a=ref and A.pixel(ts,ref,u,v) or g:pixel(c.pair,role.mid,u,v)
             if not a then return false end
             local red=math.floor(a/65536)%256
             if a>=0 and red>=80 and a%256-red<50 then
-                if g:pixel(c.pair,c.mid,u,v)~=a then return false end
+                local b=src and A.pixel(ts,src,u,v) or g:pixel(c.pair,c.mid,u,v)
+                if b~=a then return false end
                 count=count+1
             end
         end
@@ -43,14 +51,20 @@ function R.part(g,c)
     if not c or c.void or c.coll~=7 or c.beh~=0x11 and c.beh~=0x15 then return end
     if roles[c.mid] then return roles[c.mid] end
     if not g.pixel then return end
+    local ts=g.sources and g.sources[c.pair]
+    local A=ts and art() or nil
+    local src=A and A.tile(ts,c.mid)
+    if src and src.reefPart~=nil then return src.reefPart end
     g.reefParts=g.reefParts or {}
     local cache=g.reefParts[c.pair] or {}
     g.reefParts[c.pair]=cache
     if cache[c.mid]==nil then
-        cache[c.mid]=false
+        local found=false
         for _,role in ipairs(order) do
-            if fragment(g,c,role) then cache[c.mid]=role;break end
+            if fragment(g,c,role,A,ts,src) then found=role;break end
         end
+        cache[c.mid]=found
+        if src then src.reefPart=found end
     end
     return cache[c.mid]
 end

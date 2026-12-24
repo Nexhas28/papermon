@@ -34,7 +34,7 @@ def verify(root, mod_id="papermon"):
                 raise ValueError(f"Stale packaged file {name}")
         if json.loads(archive.read(".modkit/pack.json"))["version"] != version:
             raise ValueError("The modkit package version differs from the manifest")
-    if package.name not in (root / guide).read_text():
+    if package.name not in (root / guide).read_text(encoding="utf-8"):
         raise ValueError("Update the installation steps in the guide before packaging")
     print(package.name, sha256(package.read_bytes()).hexdigest())
 

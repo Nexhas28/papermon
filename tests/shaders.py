@@ -7,11 +7,13 @@ import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 
+ROOT = Path(__file__).resolve().parents[1]
+
 
 def check_lighting_targets():
     # On Adreno 840 discarded R16F shadows flicker and discarded RGBA16F
     # air samples spread NaNs across the field in the lens pass.
-    source = Path("mods/papermon/renderer.lua").read_text()
+    source = (ROOT / "mods/papermon/renderer.lua").read_text(encoding="utf-8")
     setup = source.partition("local function beginLighting(target)")[2].partition("\nend")[0]
     assert "G.setCanvas(target)" in setup and "if mobile then G.clear(0,0,0,1) end" in setup
     for target in ("shadow", "volume"):
@@ -21,7 +23,7 @@ def check_lighting_targets():
 def check_air_contact():
     # Opposite taps must pick equally distant texels, even when a pixel
     # in the quarter-size lighting pass falls between two depth samples.
-    source = Path("mods/papermon/air.glsl").read_text()
+    source = (ROOT / "mods/papermon/air.glsl").read_text(encoding="utf-8")
     body = "".join(source.partition("vec4 effect(")[2].split())
     assert "highpvec2sampleUV=(floor(uv*viewSize)+.5)/viewSize;" in body
     assert "plane=(sampleUV-" in body and "Texel(geometry,sampleUV)" in body
@@ -248,12 +250,12 @@ int main() { edges::run(); }
 def check_datum(folder):
     # Every pass has to store and read shadow heights from the same level.
     # Otherwise rock below zero is clipped, or shaded by nothing at all.
-    light = (folder / "light.glsl").read_text()
+    light = (folder / "light.glsl").read_text(encoding="utf-8")
     if "clamp((p.y-datum)*.1,0.,1.)" not in light or "result.z=.85-(p.y-datum)*.16;" not in light:
         raise SystemExit("Store sun map heights from the datum")
     reads = 0
     for name in ("light", "coverage", "air", "casters"):
-        for line in (folder / (name + ".glsl")).read_text().splitlines():
+        for line in (folder / (name + ".glsl")).read_text(encoding="utf-8").splitlines():
             if re.search(r"(?:\.r|height|mask\.g)\*10\.", line):
                 reads += 1
                 if "*10.+datum" not in line:
@@ -277,18 +279,34 @@ def check_lens(source):
     with TemporaryDirectory() as folder:
         run = Path(folder)
         program = run / "lens.cpp"
-        program.write_text(LENS_HOST + block + LENS_TESTS)
+        program.write_text(LENS_HOST + block + LENS_TESTS, encoding="utf-8")
         subprocess.run([compiler, "-std=c++17", "-O1", "-w", program, "-o", run / "lens"], check=True)
         result = subprocess.run([run / "lens"], text=True, stdout=subprocess.PIPE)
     if result.returncode:
         raise SystemExit(result.stdout or "Lens filter test crashed")
 
 
+def check_arenalens_disk(source):
+    match = re.search(r"const\s+highp\s+vec3\s+disk\[22\]\s*=\s*vec3\[22\]\((.*?)\);", source, re.S)
+    assert match, "Keep precomputed vec3 disk[22] table in arenalens.glsl"
+    entries = re.findall(r"vec3\(\s*([+-]?\d*\.?\d+)\s*,\s*([+-]?\d*\.?\d+)\s*,\s*([+-]?\d*\.?\d+)\s*\)", match.group(1))
+    assert len(entries) == 22, f"Expected 22 Vogel disk entries, found {len(entries)}"
+    ca, sa = -0.73737, 0.67549
+    tx, ty = 1.0, 0.0
+    for i, (sx, sy, sr) in enumerate(entries, start=1):
+        tx, ty = tx * ca - ty * sa, tx * sa + ty * ca
+        r = (i / 22.0) ** 0.5
+        dx, dy, dr = float(sx), float(sy), float(sr)
+        assert abs(dx - tx * r) < 1e-5 and abs(dy - ty * r) < 1e-5 and abs(dr - r) < 1e-5, (i, dx, dy, dr, tx * r, ty * r, r)
+
+
 check_lighting_targets()
 check_air_contact()
-check_lens(Path("mods/papermon/lens.glsl").read_text())
-check_water_lighting(Path("mods/papermon/light.glsl").read_text())
-check_datum(Path("mods/papermon"))
+check_lens((ROOT / "mods/papermon/lens.glsl").read_text(encoding="utf-8"))
+check_water_lighting((ROOT / "mods/papermon/light.glsl").read_text(encoding="utf-8"))
+check_datum(ROOT / "mods/papermon")
+check_arenalens_disk((ROOT / "mods/papermon_battles/arenalens.glsl").read_text(encoding="utf-8"))
+assert "smoothstep(.40,.34," not in "".join((ROOT / "mods/papermon_battles/arenafloor.glsl").read_text(encoding="utf-8").split())
 compiler = shutil.which("glslangValidator")
 if not compiler:
     print("Skipping OpenGL ES shader checks (glslangValidator unavailable)")
@@ -316,25 +334,29 @@ vec4 effect(vec4, Image, vec2, vec2);
 
 
 def check(folder, shader, variant=""):
-    source = variant + shader.read_text()
+    source = variant + shader.read_text(encoding="utf-8")
     frag = folder / (shader.stem + ".frag")
-    frag.write_text(header + pixel + source + "\nvoid main() {}\n")
+    frag.write_text(header + pixel + source + "\nvoid main() {}\n", encoding="utf-8")
     args = [compiler, "-i", "-l", frag]
     if "#ifdef VERTEX" in source:
         vert = folder / (shader.stem + ".vert")
-        vert.write_text(header + vertex + source + "\nvoid main() {}\n")
+        vert.write_text(header + vertex + source + "\nvoid main() {}\n", encoding="utf-8")
         args.append(vert)
     result = subprocess.run(args, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     if result.returncode:
         raise SystemExit(variant + result.stdout)
 
+    # Identical scene and atmosphere inputs should stay still between frames.
+    if shader.stem == "lens" and "'moment' ( uniform" in result.stdout:
+        raise SystemExit("Keep animated lighting in the scene passes, out of the lens overlay")
+    linked = result.stdout.partition("Linker Objects")[0]
+    if shader.stem == "light" and "MIRROR_PASS" not in variant and not re.search(r"'datum' \( uniform", linked):
+        raise SystemExit(f"{variant!r} never reads the datum that the renderer sends")
+
     # Linking alone accepts silent demotions to mediump between the world
     # varying and the shadow taps or wave phase. Check inferred ES types.
     if variant and variant not in ("#define COMPACT\n", "#define NO_SPRAY\n"):
         return
-    # Identical scene and atmosphere inputs should stay still between frames.
-    if shader.stem == "lens" and "'moment' ( uniform" in result.stdout:
-        raise SystemExit("Keep animated lighting in the scene passes, out of the lens overlay")
     coordinates = {
         "light": {"waterPixel": ("p", "uv", "edge"), "currentColor": ("q", "t", "u"),
                   "fallingWater": ("q", "x", "t", "flight", "travel", "u"),
@@ -343,11 +365,8 @@ def check(folder, shader, variant=""):
         "coverage": {"effect": ("at",)},
         "casters": {"effect": ("at",)},
         "air": {"effect": ("sampleUV", "depth", "p", "coord")},
-        "lens": {"distanceAt": ("z",)},
+        "lens": {"distanceAt": ("uv", "z"), "lightingAt": ("uv", "depth", "cell", "start", "x", "y")},
     }
-    body = result.stdout.partition("Linker Objects")[0]
-    if shader.stem == "light" and "MIRROR_PASS" not in variant and not re.search(r"'datum' \( uniform", body):
-        raise SystemExit(f"{variant!r} never reads the datum that the renderer sends")
     if shader.stem == "light" and variant == "#define COMPACT\n":
         coordinates["light"]["waterMark"] = ("at", "edge", "q", "foam")
     if shader.stem == "light" and "COMPACT" not in variant:
@@ -372,7 +391,7 @@ def check(folder, shader, variant=""):
 
 with TemporaryDirectory() as folder:
     run = Path(folder)
-    for path in sorted(Path("mods").glob("*/*.glsl")):
+    for path in sorted((ROOT / "mods").glob("*/*.glsl")):
         check(run, path)
         if path.name == "light.glsl":
             check(run, path, "#define NO_SPRAY\n")

@@ -511,4 +511,53 @@ do
     _G.love = savedLove
 end
 
+-- Grid.new releases its canvas if checkpoint errors, Grid:release preserves
+-- parent-owned texture/batches when atlasRow is set, and sampleOr falls back.
+do
+    local savedLove = _G.love
+    local released = {}
+    local function track(name)
+        return {
+            setFilter = function() end,
+            release = function() released[name] = (released[name] or 0) + 1 end,
+        }
+    end
+    local host = {
+        ["src.core.game3.map"] = {current = "TEST_MAP"},
+        ["src.core.game3.world"] = {world = {}},
+        ["src.core.game3.tileset_native"] = {
+            get = function() return {image = {}} end,
+            slotFor = function() return nil end,
+        },
+        ["src.core.game3.asset_stream"] = {},
+        ["src.core.game3.scripting.interaction_scripts"] = {behaviors = {}},
+    }
+    _G.love = {graphics = {newCanvas = function() return track("canvas") end}}
+    local loader = assert(loadfile("mods/papermon/grid.lua"))
+    setfenv(loader, setmetatable({
+        require = function(name) return assert(host[name], "missing " .. name) end
+    }, {__index = _G}))
+    local Grid = loader({}, function(name)
+        if name == "catalogue" then return {spans = function() return {} end} end
+        return {}
+    end)
+    local def = {mapType = 1, pair = "p", midLayout = {width = 4, height = 4, pair = "p", _revision = 1}}
+    local ok, err = pcall(Grid.new, def, 2, 2, 2, 2, function() error("checkpoint boom") end)
+    assert(not ok and tostring(err):find("checkpoint boom", 1, true), "expected checkpoint error to propagate")
+    assert(released.canvas == 1, "Grid.new did not release canvas when checkpoint errored")
+    local shared = setmetatable({
+        atlasRow = 4,
+        texture = track("parentTex"),
+        batches = {one = {under = track("parentBatch")}},
+        water = {src = track("waterSrc"), distance = track("waterDist")},
+    }, Grid)
+    shared:release()
+    assert(not released.parentTex and not released.parentBatch, "child grid released parent-owned atlas")
+    assert(released.waterSrc == 1 and released.waterDist == 1 and not shared.water.src, "water resources not released")
+    local sampleGrid = setmetatable({sources = {}, samples = {}, sampleCount = 0, primary = "p", z1 = 10}, Grid)
+    local u, v = sampleGrid:sampleOr(0x2ee, 3, 5)
+    assert(u == 3 and v == 5, "sampleOr did not fall back to supplied coordinates")
+    _G.love = savedLove
+end
+
 print("Verified watertight mesh tolerances, chunk culling, 3-tier plateaus and atlas/occlusion caching")

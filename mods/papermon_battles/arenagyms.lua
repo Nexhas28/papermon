@@ -76,7 +76,7 @@ gym("gym.water",{.27,.57,.82},{water={.20,.56,.74},floor={style=4,base={.8,.86,.
         for _,x in ipairs({-7.2,-4.0,7.4,10.6}) do put(form("lane",Q.lane,9.4),x,4.4,1,still) end
         pair(put,form("white",R.column,{.88,.92,.95}),8.6,14.8,1,{y=.3})
         for i,x in ipairs({-3.4,-.9,2.1,4.6}) do
-            put(form("pot",R.pot,{.90,.92,.94}),x,16.2,.9,{y=.3});shrub(put,x,16.2,.62,i,nil,.72)
+            put(form("white_pot",R.pot,{.90,.92,.94}),x,16.2,.9,{y=.3});shrub(put,x,16.2,.62,i,nil,.72)
         end
     end})
 
@@ -282,7 +282,7 @@ gym("league.champion",{.84,.66,.30},{wall={.86,.81,.72},low={.62,.52,.40},trim={
         put(form("bluethrone",Q.throne,{.32,.27,.60},{.88,.72,.38}),1.4,16.0,1,{contact=nil})
         flank(put)
         for i,q in ipairs({{-3.9,16.0,1.3},{5.9,16.0,1.3}}) do
-            put(form("pot",R.pot,{.90,.91,.93}),q[1],q[2],q[3],{contact=.42*q[3]});shrub(put,q[1],q[2],q[3]*.62,i,nil,q[3]*.46)
+            put(form("white_pot",R.pot,{.90,.91,.93}),q[1],q[2],q[3],{contact=.42*q[3]});shrub(put,q[1],q[2],q[3]*.62,i,nil,q[3]*.46)
         end
     end})
 end

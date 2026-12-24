@@ -327,6 +327,9 @@ function O.plan(g,cells,rise,shapes,wet)
         end
         head=head+1
     end
+    for _,k in ipairs(list) do
+        if not level[k] then level[k]=rise end
+    end
     -- Where the edge of the map is already a sheer wall, the slope turning
     -- off its end has to be as steep.
     local function step(k,p,f)

@@ -66,8 +66,8 @@ V.forest={floor=meadow,light=daylight.light,sun=daylight.sun,sky=daylight.sky,bo
 V.route={floor=meadow,light=daylight.light,sun=daylight.sun,sky=daylight.sky,bounce=daylight.bounce,
     hazeColor={.66,.80,.90},haze={.72,14,.032,.02},zenith={.23,.47,.84},cloud={1,1,1},
     place=function(put)
-        hills(put,"hills1",52,1.2,110,7.6,{.33,.47,.34},{.40,.55,.40})
-        hills(put,"hills2",42,4.1,92,4.4,{.33,.49,.27},{.45,.60,.32})
+        hills(put,"route_hills1",52,1.2,110,7.6,{.33,.47,.34},{.40,.55,.40})
+        hills(put,"route_hills2",42,4.1,92,4.4,{.33,.49,.27},{.45,.60,.32})
         hills(put,"hills3",33,2.2,76,2.2,{.36,.52,.25},{.48,.62,.30})
         for i,q in ipairs({{-6.4,13.8,4.6},{7.6,15.4,5.0},{-10.2,15.8,5.2},{11.6,14.2,5.2},{-3.6,23.5,4.6},{4.4,25,4.8},
             {-8.8,8.6,4.7},{12.5,20,5.2},{-13,21,5}}) do
@@ -104,8 +104,8 @@ local pasture={style=0,base={.300,.445,.215},deep={.215,.350,.180},bright={.420,
 V.tallgrass={floor=pasture,light=daylight.light,sun=daylight.sun,sky=daylight.sky,bounce=daylight.bounce,
     hazeColor={.66,.80,.90},haze={.72,14,.036,.03},zenith={.23,.47,.84},cloud={1,1,1},
     place=function(put)
-        hills(put,"hills1",50,3.4,110,8.4,{.31,.45,.36},{.38,.53,.42})
-        hills(put,"hills2",36,6.3,84,3.6,{.30,.46,.27},{.42,.58,.32})
+        hills(put,"grass_hills1",50,3.4,110,8.4,{.31,.45,.36},{.38,.53,.42})
+        hills(put,"grass_hills2",36,6.3,84,3.6,{.30,.46,.27},{.42,.58,.32})
         for i,q in ipairs({{-9.6,14.6,5.6},{9.8,13.2,5.4},{13.4,17.6,6.0},{-14.2,18.4,6.0},{4.6,22.5,4.6}}) do
             oak(put,q[1],q[2],q[3],i+1)
         end

@@ -41,3 +41,15 @@ mod.hooks:wrap("battle.status_hud_visible",function(nextHud,st)
     print("[papermon_battles] Back to the original battles: "..tostring(claimed))
     return visible
 end,1000)
+
+mod.hooks:wrap("core.quit_to_launcher",function(nextQuit)
+    if imports.battle then
+        imports.battle.leave()
+        imports.battle.dispose()
+    else
+        for _,name in ipairs({"arena","animated","tween","battlecards","arenaprops"}) do
+            if imports[name] and imports[name].dispose then imports[name].dispose() end
+        end
+    end
+    return nextQuit()
+end)

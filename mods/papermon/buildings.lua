@@ -273,12 +273,12 @@ local function builder(m,b,source)
     p.solid=function(a,c,e,f,rgb,l,closed) m:solid(a,c,e,f,rgb,l,closed) end
     function p.solidTri(v1,v2,v3,rgb) m:triangle(v1,v2,v3,rgb) end
     function p.tri(a,c,e,u,v,U,V,s,t,l)
-        local ox,oz=b.x,b.z-(b.clip or 0)/16
+        local ox,oz=source.x,source.z-(source.clip or 0)/16
         m:tri(a,c,e,ox+u/16,oz+v/16,ox+U/16,oz+V/16,ox+s/16,oz+t/16,l,nil,10)
     end
     function p.bounds(l,r,front,rear,h)
         b.envelope={left=b.x+l/16,right=b.x+r/16,front=b.z+b.d-front/16,
-            rear=b.z+b.d-rear/16,height=base+h/16}
+            rear=b.z+b.d-rear/16,height=base+h/16,base=base}
     end
     function p.front(x,y,d,X,Y,u,t,w,h,l,kind)
         p.skin(p.v(x,Y,d),p.v(X,Y,d),p.v(X,y,d),p.v(x,y,d),u,t,w,h,l,kind)
@@ -548,7 +548,7 @@ local function drawCottage(p,b)
     else
         for _,range in ipairs({{0,16},{32,79}}) do
             local x,X=unpack(range)
-            p.box(x+.2,0,-6,X,7,3,0xba7931)
+            p.box(x+.2,0,-6,X,8.95,3,0xba7931)
             p.front(x,0,-6.1,X,9,x,63,X-x,9)
             p.roof(x,X,-6,3,9,9,x,56,X-x,7)
         end
@@ -997,8 +997,11 @@ local function drawBlock(m,p,b)
             p.roof(l,r,2.41,front+.14,h+.02,h+.02,l,low-h,r-l,2)
             for _,s in ipairs({l,r}) do
                 local x=s==l and s-.03 or s+.03
-                p.skin(p.v(x,h,front+.04),p.v(x,h,2.43),p.v(x,0,2.43),p.v(x,0,front+.04),
-                    s==l and l+1 or r-3,low-h,2,h,.98)
+                if s==l then
+                    p.skin(p.v(x,h,front+.04),p.v(x,h,2.43),p.v(x,0,2.43),p.v(x,0,front+.04),l+1,low-h,2,h,.98)
+                else
+                    p.skin(p.v(x,h,2.43),p.v(x,h,front+.04),p.v(x,0,front+.04),p.v(x,0,2.43),r-3,low-h,2,h,.98)
+                end
             end
         end
     end
@@ -1030,7 +1033,7 @@ local function drawBlock(m,p,b)
         end
     end
     if b.drawGate then b.drawGate(p,b) end
-    if b.drawSides then b.drawSides(p,b) end
+    if b.drawSides then b.drawSides(p,b,m) end
     if b.shopfronts then
         for _,x in ipairs({32,96}) do
             p.roof(x,x+16,-3.5,3,20,23,x,137,16,5)
@@ -1132,15 +1135,16 @@ function B.join(m,list,g)
                     local z=math.max(l.rear,r.rear)
                     local f=math.min(l.front,r.front)
                     local h=math.min(l.height,r.height)
-                    if f>z+.05 and h>.3 then
+                    local base=math.min(l.base or 0,r.base or 0)
+                    if f>z+.05 and h-base>.3 then
                         local x=b.x
                         local left,right=l.right-.018,r.left+.018
-                        m:box({left,0,z},{right,h-.029,f-.015},0x646e81)
-                        m:box({left-.035,0,z},{right+.035,.174,f+.093},0x51596b)
-                        m:box({x-.077,.117,z},{x+.077,h-.067,f+.045},0x94a2af)
-                        m:box({x-.05,.174,f+.045},{x+.05,h-.09,f+.069},0xb7c4c6)
+                        m:box({left,base,z},{right,h-.029,f-.015},0x646e81)
+                        m:box({left-.035,base,z},{right+.035,base+.174,f+.093},0x51596b)
+                        m:box({x-.077,base+.117,z},{x+.077,h-.067,f+.045},0x94a2af)
+                        m:box({x-.05,base+.174,f+.045},{x+.05,h-.09,f+.069},0xb7c4c6)
                         m:box({left,h-.084,z},{right,h+.04,f+.067},0x465269)
-                        m:box({left-.03,.001,f+.069},{right+.03,.045,f+.19},0x777e89)
+                        m:box({left-.03,base+.001,f+.069},{right+.03,base+.045,f+.19},0x777e89)
                     end
                 end
             end

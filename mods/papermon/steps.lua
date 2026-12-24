@@ -117,8 +117,8 @@ function S.tile(m,g,x,z,c)
     if c.apron then
         local h=c.apron
         m:quad({l,0,z},{r,0,z},{r,h,z+1},{l,h,z+1},x,z,1,1,1,nil,5)
-        if free(l-1) then m:triangle({l,h,z+1},{l,0,z},{l,0,z+1},cheek) end
-        if free(r) then m:triangle({r,0,z},{r,h,z+1},{r,0,z+1},cheek) end
+        if free(l-1) then m:triangle({l,h,z+1},{l,0,z+1},{l,0,z},cheek) end
+        if free(r) then m:triangle({r,0,z},{r,0,z+1},{r,h,z+1},cheek) end
         return true
     end
     local run=c.steps
@@ -153,8 +153,8 @@ function S.tile(m,g,x,z,c)
         if east then m:joint(r,a) end
         m:quad({l,h,a},{r,h,a},{r,h,b},{l,h,b},x,u,1,v,1.04)
         if h<=0 then return end
-        if west then side(l,b,a,h,lower,not run.reversed) end
-        if east then side(r,a,b,h,lower,run.reversed) end
+        if west then side(l,a,b,h,lower,run.reversed) end
+        if east then side(r,b,a,h,lower,not run.reversed) end
     end
     if q.start>0 then section(z,z+q.start/pixels,run.reversed and run.low or run.high,z,q.start/pixels) end
     -- Repeat the painted stripes within a steep flight. Only the depth

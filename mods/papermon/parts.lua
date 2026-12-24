@@ -38,9 +38,11 @@ function P:pt(x,y,z)
     if self.depthUnit then z=self.depthOffset+z*self.depthUnit end
     return {self.x+x/16,self.height+y/16,self.z+z/16}
 end
+local Geometry
 -- Bind a reusable pixel-space shape to this placement and its art origin.
 function P:shape(shape,paint,pose)
-    return module("geometry").emit(self,shape,paint,pose)
+    Geometry=Geometry or module("geometry")
+    return Geometry.emit(self,shape,paint,pose)
 end
 function P:box(x,y,z,X,Y,Z,c,l)
     if X<=x or Y<=y or Z<=z then return end
@@ -73,8 +75,9 @@ function P:statueFigure(art,rows,y,z)
     for _,cut in ipairs(art[5]) do
         if cut[1]>=rows then break end
         if first<cut[1] then strip(first,cut[1],0,art[3]) end
-        strip(unpack(cut))
-        first=cut[2]
+        local b=math.min(cut[2],rows)
+        strip(cut[1],b,cut[3],cut[4])
+        first=math.max(first,b)
     end
     if first<rows then strip(first,rows,0,art[3]) end
 end
@@ -221,10 +224,10 @@ function P:beam(x,z,X,Z,y,Y,width,body,cap)
     end
     for i=1,4 do
         local j=i%4+1
-        self.m:solid(high[j],high[i],low[i],low[j],body)
+        self.m:solid(high[j],high[i],low[i],low[j],body,nil,true)
     end
-    self.m:solid(high[1],high[2],high[3],high[4],cap or body)
-    self.m:solid(low[4],low[3],low[2],low[1],body)
+    self.m:solid(high[1],high[2],high[3],high[4],cap or body,nil,true)
+    self.m:solid(low[4],low[3],low[2],low[1],body,nil,true)
 end
 
 -- Furniture and frames can publish attachment surfaces for live effects.

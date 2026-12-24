@@ -25,7 +25,7 @@ def check_mod(root=ROOT, mod_id="papermon"):
             path.name not in {"manifest.json", *LEGAL} and path.suffix not in {".lua", ".glsl"}
         ):
             raise SystemExit(f"Unexpected package file: {path}")
-    manifest = json.loads((mod / "manifest.json").read_text())
+    manifest = json.loads((mod / "manifest.json").read_text(encoding="utf-8"))
     if manifest.get("id") != mod_id or manifest.get("entry") != "main.lua" or not (mod / "main.lua").is_file():
         raise SystemExit(f"Expected the manifest and main.lua of {mod_id} at the mod root")
 
@@ -41,7 +41,7 @@ def check_mod(root=ROOT, mod_id="papermon"):
         if not (mod / name).is_file():
             raise SystemExit(f"Missing file of {mod_id}: {name}")
         if name.endswith(".lua"):
-            source = (mod / name).read_text()
+            source = (mod / name).read_text(encoding="utf-8")
             for match in LUA_IMPORTS.finditer(source):
                 if match["shader"]:
                     pending.add(match["shader"])

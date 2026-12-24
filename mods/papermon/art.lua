@@ -198,7 +198,7 @@ end
 -- on a window or an enclosed part of a mint roof is never flood-filled.
 function Art.background(ts)
     local bank=samples[ts]
-    if bank.matte then return bank.matte end
+    if bank and bank.matte then return bank.matte end
     local colours={}
     for _,id in ipairs({1,8,0x10,0xc3}) do
         local tile=Art.tile(ts,id)
@@ -208,7 +208,7 @@ function Art.background(ts)
             end end
         end
     end
-    bank.matte=colours
+    if samples[ts] then samples[ts].matte=colours end
     return colours
 end
 
