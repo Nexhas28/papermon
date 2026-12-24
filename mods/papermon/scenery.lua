@@ -60,6 +60,7 @@ local function valid(g,def,rx,rz,world)
     if not g.whole and (g.rx~=rx or g.rz~=rz) then return false end
     world=world or World.world
     if g.world~=world then
+        if not g.connections or not g.offsets then return false end
         local count=0
         for _,entry in ipairs(world or {}) do
             local l=entry.def and entry.def.midLayout

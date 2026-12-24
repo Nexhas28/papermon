@@ -529,7 +529,7 @@ local function connectedTiles(g,pair)
     return Tiles.get(pair)
 end
 
-local populate
+local prepareGrid,fillGrid,populate
 -- Link each roof to the street entrance and stop at its parapet.
 -- Rows beyond it depict the facade in the original flat map.
 local overlooks={
@@ -627,7 +627,7 @@ function Grid.new(def,cx,cz,rx,rz,checkpoint,compact,fringe,trim,maps,parent,mar
         cells={},def=def,layout=l,revision=l._revision,batches={},primary=primary,checkpoint=checkpoint,
         marine=marine,whole=mapType==8 and not marine and rx>=math.ceil(l.width/2)+1 and rz>=math.ceil(l.height/2)+1,
         outdoor=marine or mapType<=3 or mapType==5 or mapType==6, cave=mapType==4,
-        building={},contacts={},sources={},rx=rx,rz=rz,samples={},sampleCount=0},Grid)
+        building={},contacts={},connections={},offsets={},sources={},rx=rx,rz=rz,samples={},sampleCount=0},Grid)
     if fringe then includeGates(g,fringe) end
     if g.outdoor and not parent then
         includeSpans(g,l,0,0)
@@ -651,15 +651,17 @@ function Grid.new(def,cx,cz,rx,rz,checkpoint,compact,fringe,trim,maps,parent,mar
     end
     g.hostPrimary=hostPrimary
     if parent then return populate(g,tiles) end
-    local ok,result=pcall(function()
-        if checkpoint then checkpoint(g) end
-        return populate(g,tiles,fringe,trim)
-    end)
+    if checkpoint then
+        local ok,lake,inland=pcall(prepareGrid,g,tiles,fringe)
+        if not ok then g:release();error(lake,0) end
+        return fillGrid(g,tiles,trim,lake,inland)
+    end
+    local ok,result=pcall(populate,g,tiles,fringe,trim)
     if not ok then g:release();error(result,0) end
     return result
 end
-populate=function(g,tiles,fringe,trim)
-    local def,primary,compact,checkpoint=g.def,g.primary,g.compact,g.checkpoint
+prepareGrid=function(g,tiles,fringe)
+    local primary,compact=g.primary,g.compact
     local filter=compact and "nearest" or "linear"
     g.texture:setFilter(filter,filter)
     local sources={[primary]=tiles}
@@ -703,6 +705,11 @@ populate=function(g,tiles,fringe,trim)
     end
     local lake,inland
     if g.outdoor and fringe then lake,inland,g.coast=Lakes.plan(g,fringe) end
+    return lake,inland
+end
+fillGrid=function(g,tiles,trim,lake,inland)
+    local def,compact,checkpoint,sources,hostPrimary=g.def,g.compact,g.checkpoint,g.sources,g.hostPrimary
+    local s=g.survey or g
     for z=s.z0,s.z1 do
         if checkpoint then checkpoint(g) end
         for x=s.x0,s.x1 do
@@ -797,6 +804,10 @@ populate=function(g,tiles,fringe,trim)
         end
     end
     return g
+end
+populate=function(g,tiles,fringe,trim)
+    local lake,inland=prepareGrid(g,tiles,fringe)
+    return fillGrid(g,tiles,trim,lake,inland)
 end
 -- The contact and glow stamps live in map space. Build the batches once
 -- per patch so the same placements survive display changes.
@@ -904,6 +915,8 @@ function Grid:occlusion(force)
     self.occlusionPainted=true
 end
 function Grid:release()
+    if self.released then return end
+    self.released=true
     if self.pendingMesh then self.pendingMesh:release() end
     if self.loading then self.loading:cancel() end
     if not self.atlasRow then

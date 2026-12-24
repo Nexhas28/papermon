@@ -511,14 +511,18 @@ do
     _G.love = savedLove
 end
 
--- Grid.new releases its canvas if checkpoint errors, Grid:release preserves
--- parent-owned texture/batches when atlasRow is set, and sampleOr falls back.
+-- Grid.new releases its canvas on prepareGrid/populate errors without yielding
+-- an uninitialized grid, Grid:release is idempotent and preserves parent-owned
+-- texture/batches when atlasRow is set, and sampleOr falls back cleanly.
 do
     local savedLove = _G.love
     local released = {}
+    local failFilter, checkpointCalled = false, false
     local function track(name)
         return {
-            setFilter = function() end,
+            setFilter = function()
+                if failFilter then error("filter boom") end
+            end,
             release = function() released[name] = (released[name] or 0) + 1 end,
         }
     end
@@ -542,9 +546,15 @@ do
         return {}
     end)
     local def = {mapType = 1, pair = "p", midLayout = {width = 4, height = 4, pair = "p", _revision = 1}}
-    local ok, err = pcall(Grid.new, def, 2, 2, 2, 2, function() error("checkpoint boom") end)
-    assert(not ok and tostring(err):find("checkpoint boom", 1, true), "expected checkpoint error to propagate")
-    assert(released.canvas == 1, "Grid.new did not release canvas when checkpoint errored")
+    failFilter = true
+    local ok, err = pcall(Grid.new, def, 2, 2, 2, 2, function() checkpointCalled = true end)
+    assert(not ok and tostring(err):find("filter boom", 1, true), "expected streaming prepareGrid error")
+    assert(not checkpointCalled, "checkpoint fired before prepareGrid initialized grid")
+    assert(released.canvas == 1, "Grid.new did not release canvas when streaming prepareGrid errored")
+    local ok2, err2 = pcall(Grid.new, def, 2, 2, 2, 2)
+    assert(not ok2 and tostring(err2):find("filter boom", 1, true), "expected sync populate error")
+    assert(released.canvas == 2, "Grid.new did not release canvas when sync populate errored")
+    failFilter = false
     local shared = setmetatable({
         atlasRow = 4,
         texture = track("parentTex"),
@@ -552,8 +562,9 @@ do
         water = {src = track("waterSrc"), distance = track("waterDist")},
     }, Grid)
     shared:release()
+    shared:release()
     assert(not released.parentTex and not released.parentBatch, "child grid released parent-owned atlas")
-    assert(released.waterSrc == 1 and released.waterDist == 1 and not shared.water.src, "water resources not released")
+    assert(released.waterSrc == 1 and released.waterDist == 1 and not shared.water.src, "water resources not released once")
     local sampleGrid = setmetatable({sources = {}, samples = {}, sampleCount = 0, primary = "p", z1 = 10}, Grid)
     local u, v = sampleGrid:sampleOr(0x2ee, 3, 5)
     assert(u == 3 and v == 5, "sampleOr did not fall back to supplied coordinates")

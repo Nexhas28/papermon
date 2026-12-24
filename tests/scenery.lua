@@ -2574,3 +2574,72 @@ do
     assert(Flora.shrub(withSrc,{pair="p",mid=0x280,coll=7})==false and artCalls==cachedCalls+1)
     assert(Reef.part(withSrc,{pair="p",mid=0x280,coll=7,beh=0x11})==false and tileData[0x280].reefPart==false)
 end
+
+-- At 4x speed a larger travel window must never yield before prepareGrid
+-- initializes connections/offsets/world/sources, and must finish cleanly.
+do
+    local savedLove=_G.love
+    local time=0
+    local host={
+        ["src.core.game3.map"]={current="TOWN_1",world={}},
+        ["src.core.game3.tileset_native"]={
+            _pairs={},
+            get=function() return {image={}} end,
+            slotFor=function() return nil end,
+        },
+        ["src.core.game3.asset_stream"]={},
+        ["src.core.game3.scripting.interaction_scripts"]={behaviors={}},
+    }
+    _G.love={
+        timer={getTime=function() return time end},
+        graphics={
+            newCanvas=function()
+                time=time+.010
+                return {setFilter=noop,release=noop,getDimensions=function() return 64,64 end}
+            end,
+            setCanvas=noop,clear=noop,setBlendMode=noop,
+            getCanvasFormats=function() return {} end,
+        },
+    }
+    local function makeLayout(w,h)
+        return {width=w,height=h,pair="p",_revision=1,
+            midAt=function() return 0 end,collAt=function() return 0 end,elevAt=function() return 0 end}
+    end
+    local def1={mapType=1,pair="p",midLayout=makeLayout(40,40)}
+    local def2={mapType=1,pair="p",midLayout=makeLayout(40,40)}
+    host["src.core.game3.map"].world={{def=def2,ox=40,oy=0}}
+    local mods={}
+    local function loadMod(name)
+        if mods[name] then return mods[name] end
+        if name=="grid" or name=="scenery" then
+            local fn=assert(loadfile("mods/papermon/"..name..".lua"))
+            setfenv(fn,setmetatable({require=function(n) return assert(host[n],n) end},{__index=_G}))
+            mods[name]=fn({},loadMod)
+            return mods[name]
+        end
+        local stub=setmetatable({
+            new=function()
+                return {indices={},vertices={},recycle=noop,
+                    upload=function() return {setTexture=noop,release=noop} end}
+            end,
+            view=function() return 20,8 end,
+            spans=function() return {} end,
+            room=function() return false end,
+        },{__index=function() return noop end})
+        mods[name]=stub
+        return stub
+    end
+    local Scenery=loadMod("scenery")
+    local g1=assert(Scenery.acquire(def1,5,5,16,12,false,nil,nil,1))
+    assert(not g1.window)
+    local sawWindow=false
+    for i=1,80 do
+        local x=8+math.min(i,10)*.2
+        time=time+.001
+        local g,mesh=Scenery.acquire(def1,x,5,16,12,false,nil,nil,4)
+        assert(g and mesh,"4x-speed acquire lost the field on frame "..i)
+        if g.window then sawWindow=true; break end
+    end
+    assert(sawWindow,"4x-speed streamed travel window never committed")
+    _G.love=savedLove
+end
