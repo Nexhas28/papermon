@@ -1,7 +1,7 @@
 -- Fight single battles inside a 3D scene. The host runs the battle and still
 -- draws every sprite and effect itself. For one frame at a time its drawing
 -- is sorted into see-through layers, which compose() then stands in a scene.
--- Doubles, the Safari Zone, ghosts, tutorials and link battles stay native.
+-- Doubles, the Safari Zone, ghosts, Old Man and Poké Dude tutorials and link battles stay native.
 local mod,module=...
 local G=love.graphics
 local Ui=require("src.core.game3.battle.ui")
@@ -11,6 +11,7 @@ local Bg=require("src.core.game3.battle.bg")
 local BallOpen=require("src.core.game3.battle.ball_open")
 local Streaks=require("src.core.game3.battle.level_up_streaks")
 local Chrome=require("src.ui.game3.battle_chrome")
+local Message=require("src.ui.game3.message")
 local Stack=require("src.ui.game3.stack")
 local World=require("src.core.game3.map")
 local SafeArea=require("src.core.SafeArea")
@@ -413,7 +414,7 @@ function Battle.prepare(st)
     if target then release() end
     pending,target=nil,nil
     if Battle.failed or not st or st.double or st.safari or st.facility or st.ghostBattle or st.oldManTutorial or st.pokedude
-        or st.link or st.multi or Ui.voiceoverDim()>0 or covered() then return end
+        or st.link or st.multi or covered() then return end
     local name=Battle.venue(World.current,Bg.terrainId())
     if not name then return end
     setup()
@@ -788,13 +789,14 @@ function Battle.compose(ctx)
             G.scale(hud)
             if target.panel=="menu" then Cards.commands(cr,cb) else Cards.moves(st,cr,cb) end
             G.pop()
-        elseif target.panel=="none" and spoken(st,stage) then
+        elseif target.panel=="none" and spoken(st,stage) and not (Message.isOpen() and Message.frameKind()=="voiceover") then
             G.push()
             G.scale(hud)
             Cards.message(cr,cb,240*textScale,48*textScale)
             G.pop()
         end
-        -- Everything else the game shows is text: its box, questions and fades.
+        -- Oak's dialogue comes with its own frame. The UI layer extends its
+        -- dimming across the scene just like other full-screen fades.
         local box={u=240,v=160,x=cr*hud,y=cb*hud,k=textScale*hud}
         G.setColor(1,1,1,1)
         G.setShader(layerShader)
