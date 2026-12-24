@@ -26,7 +26,7 @@ Gen1Recomp still runs the battle and draws every move, so the rules and the timi
 
 Import Pokémon Black or White under **Extra Importers** in the Gen1Recomp launcher to see both Pokémon with their animations, and your own from head to toe. On computers, the add-on fills in the poses between the original frames. The Pokémon and moving scenery animate at up to 30 frames per second. This leaves the game’s controls, menus and move effects at their usual speed. Phones show the original poses against a still background.
 
-Without the import, the game uses its own sprites. Both games crop back sprites at the waist, so they stand at the lower edge of the screen.
+Without the import, the game uses its own sprites. Both games crop back sprites at the waist, so they stand at the lower edge of the screen. A mod that replaces the game’s sprites works too: tall Pokémon keep their full height, and animated ones keep a steady size.
 
 ## Turn it off
 

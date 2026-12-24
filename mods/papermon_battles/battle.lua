@@ -24,9 +24,11 @@ local Battle={}
 local min,max,floor=math.min,math.max,math.floor
 
 -- Layers hold the 240x160 picture and a margin, because sprites wait and
--- slide in from beyond its sides.
-local mx,my=160,40
-local lw,lh=240+2*mx,160+2*my
+-- slide in from beyond its sides. A mod that replaces the game's sprites may
+-- draw a tall Pokémon up to 96 pixels above its 64 pixel box, and the game
+-- lifts a floating one 16 more, so there is more room above than below.
+local mx,my,below=160,112,40
+local lw,lh=240+2*mx,160+my+below
 local bare={240,160,0,0}
 -- Where the feet of each side stand: row and column of the native picture,
 -- then the place and scale in the 1280x720 scene. The scales suit a trainer
@@ -245,6 +247,17 @@ local function drawParticles(original)
     end
 end
 
+-- The first picture of a Pokémon sets its size. A mod that replaces the
+-- game's sprites may animate them, and a wing or a tail that rises and falls
+-- would make the Pokémon grow and shrink. Measuring once also saves reading
+-- every new picture back from the graphics card.
+local sized={}
+local function measure(image,sp,form)
+    local key=tostring(sp).."/"..tostring(form)
+    if sized.key~=key or not sized.box then sized.key,sized.box=key,Size.measure(image) end
+    return sized.box
+end
+
 -- The host asks for a sprite just before it draws it. Give it a sharper one,
 -- and make room for its full height above the feet.
 local function sidePic(original)
@@ -260,7 +273,7 @@ local function sidePic(original)
         local sprite=back and target.own or not back and target.foe
         if not sprite then
             local entry=original(back,ignore,sp,form,shiny,pid,mon)
-            if not back and target.open and entry and entry.image then target.front=Size.measure(entry.image) end
+            if not back and target.open and entry and entry.image then target.front=measure(entry.image,sp,form) end
             return entry
         end
         if not drawing then return sprite.copy() end

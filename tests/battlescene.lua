@@ -320,6 +320,25 @@ do
     assert(Battle.lean(240,78)==0)
 end
 
+-- A mod may animate the game's own sprites. The first picture of a Pokémon
+-- sets its size, so it does not grow and shrink with every frame.
+do
+    local Battle,Size=module("battle"),module("battlesize")
+    local measure,measured,frame,ground=Size.measure,0,0,host.bg.terrainId
+    host.bg.terrainId=function() return 0 end
+    Size.measure=function(image) measured=measured+1 return {w=40,h=image,foot=0,rests={},sink=0} end
+    host.ui.sidePic=function() frame=frame+1 return {image=40+frame} end
+    for _,species in ipairs({25,25,25,6,6,25}) do
+        local fighter={mon={},species=species}
+        assert(Battle.prepare({player=fighter,enemy=fighter}))
+        host.anim.beginParticleFrame()
+        host.ui.sidePic(false,nil,species,0)
+    end
+    assert(measured==3,"measured every frame of an animated sprite")
+    Size.measure,host.ui.sidePic,host.bg.terrainId=measure,noop,ground
+    Battle.leave()
+end
+
 -- Pokédex heights decide the sizes: true near a person's height, always in the
 -- right order, and never too small to see or too large for the scene.
 do
