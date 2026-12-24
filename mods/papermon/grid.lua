@@ -471,6 +471,9 @@ local function requestSheet(native,pair)
     local request=Stream.new(native.kind,native.cache,native.root,native.upload,function(id,ts)
         if Tiles._stream==native and not Tiles._pairs[id] and not native.pending[id] then
             native.publish(id,ts)
+            -- Pin only after publication. An earlier pin would also enqueue a
+            -- second, low-priority native request outside the warm rectangle.
+            if World.pinnedPairs then World.pinnedPairs[id]=love.timer.getTime() end
         end
     end)
     request:prefetch(pair,0)
