@@ -40,7 +40,7 @@ Papermon needs an up-to-date Gen1Recomp build and your own game import. No ROM o
 | --- | --- |
 | ![Charizard facing Pikachu in a forest clearing](docs/images/battle-forest.png) | ![Pikachu facing Snorlax on the sand beside the sea](docs/images/battle-beach.png) |
 | **Cave** | **Lance's room** |
-| ![Pikachu facing Onix among glowing crystals](docs/images/battle-cave.png) | ![Venusaur facing Lance's Gyarados on the red carpet](docs/images/battle-lance.png) |
+| ![Pikachu facing Onix among the rocks of a cave](docs/images/battle-cave.png) | ![Venusaur facing Lance's Gyarados on the red carpet](docs/images/battle-lance.png) |
 
 These screenshots show animated sprites from an optional Pokémon Black or White import. Without it, battles use your game's original sprites.
 
