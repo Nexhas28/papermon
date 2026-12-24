@@ -277,10 +277,6 @@ local function cave(water)
                 {-3.7,13.6,1.2},{3.4,14.0,1.2}}) do
                 boulder(put,q[1],q[2],q[3],i,brown)
             end
-            for i,q in ipairs({{-4.75,11.9,1.25},{5.5,12.4,1.5},{-6.1,7.7,.9},{6.9,8.5,.95},{.9,14.9,1.1},{-7.9,14.4,2.0},
-                {8.6,14.8,2.1}}) do
-                put(form("crystals"..i%2,F.crystals,i%2+1,i%2==0 and {.42,.70,.95} or {.66,.52,.95}),q[1],q[2],q[3],{turn=i,contact=.4})
-            end
             if water then return stones(put) end
             P.pebbles(put,30,brown)
         end}

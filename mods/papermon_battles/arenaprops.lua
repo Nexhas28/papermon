@@ -25,6 +25,14 @@ function P.boulder(put,x,z,size,i,tint)
     local flat=({.74,.60,.86})[i%3+1]
     put(form("boulder"..i%3,F.boulder,i%3+1,3,flat),x,z,size,{turn=i*1.37,contact=size*.52,tint=tint})
 end
+-- The same blue ice grows in the caves and Lorelei's room.
+P.frost={1.18,1.56,1.94}
+function P.icePillar(put,x,z,size,i)
+    put(form("ice"..i%2,F.boulder,i%2+1,2,1.85),x,z,size,{turn=i,contact=.52*size,tint={1.40,1.85,2.14}})
+end
+function P.icicle(put,x,z,size,i)
+    put(form("spire"..i%3,F.spire,i%3+1),x,z,size,{y=7.5,tall=-1.2,turn=i,cast=false,tint={1.95,2.80,3.00}})
+end
 -- Small stones all over the ground, except under the feet of both sides.
 function P.pebbles(put,count,tint)
     for i=1,count do

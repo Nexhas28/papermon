@@ -155,12 +155,20 @@ do
     phone.draw(1280,720,1,0,0,3,shade)
     assert(draws==1,"missed changed daylight or redrew all the models")
 
-    -- In the ice room, some copies of a model cast a shadow and others
-    -- don't. Batching may change the draw count but not the placements.
+    -- Keep a case where only some copies of the same model cast shadows,
+    -- even when the real venues use separate models for roof and floor.
+    local spire=module("arenaforms").spire(1)
+    Venues.mixed=setmetatable({place=function(put)
+        for _,x in ipairs({-7,-5,5,7}) do
+            put(spire,x,12,2)
+            put(spire,x,12,2,{y=7,tall=-1,cast=false})
+        end
+    end},{__index=Venues["league.ice"]})
     local fast=arena("OpenGL",true)
-    for _,name in ipairs({"league.ice","tallgrass","forest"}) do
+    for _,name in ipairs({"mixed","league.ice","tallgrass","forest"}) do
         local count,shadows=1,0 -- the floor has no shadow
-        Venues[name].place(function(_,_,_,_,options)
+        local venue=assert(Venues[name],"missing venue "..name)
+        venue.place(function(_,_,_,_,options)
             count=count+1
             if not options or options.cast~=false then shadows=shadows+1 end
         end)
@@ -170,6 +178,7 @@ do
         fast.draw(1280,720,1,0,0,1)
         assert(instances==count and draws<count,"missed or unbatched models in "..name)
     end
+    Venues.mixed=nil
 end
 
 -- The place decides the scene, then the ground. Water wins over both.

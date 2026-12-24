@@ -609,30 +609,6 @@ function W.spire(seed)
     end
     return s:smooth()
 end
--- Clusters of six-sided crystal.
-function W.crystals(seed,tint)
-    local s=new()
-    for i=1,6 do
-        local a=i*1.9+seed
-        local lean=(i==1 and .05 or .22+.16*hash(i,seed))
-        local h=(i==1 and 1 or .42+.38*hash(i,seed+1))
-        local w=.085+.05*hash(i,seed+2)
-        local bx,bz=sin(a)*(i==1 and 0 or .14),cos(a)*(i==1 and 0 or .14)
-        local prev
-        for _,q in ipairs({{0,1},{.74,.86},{1,.02}}) do
-            local loop={}
-            for j=0,5 do
-                local b=j*pi/3+i
-                local d=(.55+.75*q[1])*(.80+.40*hash(j,i+seed))
-                loop[j]=s:vertex(bx+sin(a)*lean*q[1]*h+sin(b)*w*q[2],h*q[1],bz+cos(a)*lean*q[1]*h+cos(b)*w*q[2],
-                    8,tint[1]*d,tint[2]*d,tint[3]*d)
-            end
-            if prev then for j=0,5 do s:quad(prev[j],prev[(j+1)%6],loop[(j+1)%6],loop[j]) end end
-            prev=loop
-        end
-    end
-    return s:smooth()
-end
 
 function W.palm(seed)
     local s=new()
