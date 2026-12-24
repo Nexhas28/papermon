@@ -511,7 +511,16 @@ local function connectedTiles(g,pair)
     for _=1,16 do
         if Tiles._pairs[pair] or Tiles._stream~=native or Stream.workerFailed then break end
         local job=native.pending[pair]
-        if not job then
+        if World.pinnedPairs and Tiles.prefetch then
+            -- The host keeps pinned requests in its queue and protects the
+            -- newly published sheet from trimming before this build resumes.
+            World.pinnedPairs[pair]=love.timer.getTime()
+            if not job then
+                Tiles.prefetch(pair,0)
+                Stream.poll()
+                job=native.pending[pair]
+            end
+        elseif not job then
             g.loading=g.loading or requestSheet(native,pair)
             job=g.loading.pending[pair]
         elseif g.loading then

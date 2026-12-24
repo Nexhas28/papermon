@@ -36,6 +36,20 @@ local function distance(g,x,z)
     return math.max(math.abs(displacement(x-g.cx,g.extraX)),math.abs(displacement(z-g.cz,g.extraZ)))
 end
 
+-- A zoomed-out town can use more sheets than the host normally keeps.
+-- Reloading an evicted sheet for the next patch invalidates the visible
+-- one, forcing a synchronous rebuild. Let the host expire pins once a
+-- sheet leaves both patches. Never request an already evicted source.
+local function pinSources(g)
+    local pins=World.pinnedPairs
+    if not pins then return end
+    local stamp=now()
+    for pair,ts in pairs(g.sources) do
+        local host=g.hostPairs and g.hostPairs[pair] or pair
+        if Tiles._pairs[host]==ts then pins[host]=stamp end
+    end
+end
+
 local function intact(g)
     if g.layout~=g.def.midLayout or g.revision~=g.layout._revision then return false end
     for l,rev in pairs(g.connections) do
@@ -381,6 +395,7 @@ local function start(def,x,z,rx,rz,maps,pad)
                 job.locked=true
                 if not g.sampled then job.waited=true end
             end
+            pinSources(g)
             coroutine.yield()
         end
         return job.untilTime~=math.huge
@@ -440,6 +455,7 @@ end
 local function paint(g,force)
     g:paint(force or g.stale)
     g.stale=nil
+    pinSources(g)
 end
 local function mobileBudget(dist,limit,speed,budget,cost)
     -- Four ticks per tile on a bike can become two draws per tile under
@@ -614,7 +630,7 @@ function S.acquire(def,x,z,width,height,force,maps,requestedDepth,frameSpeed)
             releaseRoom()
             room,roomMesh=g,mesh
         end
-        room:paint(force or entering)
+        paint(room,force or entering)
         return room,roomMesh
     end
     if force and pending and pending.grid then pending.grid.stale=true end

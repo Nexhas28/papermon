@@ -1113,14 +1113,60 @@ do
     g.sources[pair]={image=true}
     g.hostPairs={[pair]="building__office"}
     Tiles._pairs.building__office=g.sources[pair]
+    World.pinnedPairs={}
+    assert(frame(b,63,30)==g)
+    assert(World.pinnedPairs.building__office==clock and not World.pinnedPairs[pair],"pinned the wrong host name")
     assert(Scenery.canReuse(b))
     Tiles._pairs.building__office=nil
     g.sources[pair].image=nil
+    World.pinnedPairs={}
+    assert(frame(b,63,30)==g and not World.pinnedPairs.building__office,"requested an evicted sheet")
+    World.pinnedPairs=nil
     assert(Scenery.canReuse(b),"eviction needlessly retired a painted patch")
     Tiles._pairs.building__office={image=true}
     assert(not Scenery.canReuse(b),"missed replacement under a symbolic tileset name")
     assert(frame(b,63,30,true)~=g and g.released)
     Tiles._pairs.building__office=nil
+end
+
+-- Vermilion at survey zoom needs more than the host's four sheets.
+-- The stationary expansion must keep both sets live across frame boundaries.
+do
+    local town={mapType=2,midLayout={width=48,height=40,_revision=1}}
+    local pins={}
+    World.pinnedPairs,survey=pins,25
+    local function sheet(g,key)
+        local ts=Tiles._pairs[key] or {image=true}
+        Tiles._pairs[key],g.sources[key]=ts,ts
+    end
+    function modules.terrain.draw(m,g)
+        for _,key in ipairs({"north","south","west"}) do sheet(g,key) end
+        sheet(g,g.checkpoint and "far" or "near")
+        draw(m,g)
+    end
+    local function visit()
+        local g,mesh=Scenery.acquire(town,24,20,60,33.75,false,maps,nil,1)
+        visibleMesh=mesh
+        return g
+    end
+    local first=visit()
+    local count=builds
+    for _=1,40 do
+        clock=clock+.1
+        -- Model trim between slices, including expiry of unused pins.
+        for key,ts in pairs(Tiles._pairs) do
+            if not pins[key] or clock-pins[key]>.5 then
+                Tiles._pairs[key],ts.image=nil,nil
+            end
+        end
+        visit()
+        if not first.released then assert(Tiles._pairs.near,"lost the visible town during expansion") end
+    end
+    assert(first.released and builds==count+1 and Scenery.canReuse(town),"stationary town kept rebuilding")
+    assert(Tiles._pairs.far and not Tiles._pairs.near,"retained the wrong town sheets")
+    for _,key in ipairs({"north","south","west","far"}) do Tiles._pairs[key]=nil end
+    World.pinnedPairs,survey=nil,8
+    modules.terrain.draw=draw
 end
 
 -- A mode change between staging and commit clears the pending atlas and
@@ -1741,7 +1787,8 @@ host["src.core.game3.asset_stream"]=Stream
 host["src.core.game3.scripting.interaction_scripts"]={behaviors={}}
 local realGrid=assert(loadfile("mods/papermon/grid.lua"))
 local graphics={newCanvas=function() return {setFilter=noop,release=noop} end}
-setfenv(realGrid,setmetatable({love={graphics=graphics},require=function(name) return assert(host[name]) end},{__index=_G}))
+local timer={getTime=function() return clock end}
+setfenv(realGrid,setmetatable({love={graphics=graphics,timer=timer},require=function(name) return assert(host[name]) end},{__index=_G}))
 local lakeSource=assert(loadfile("mods/papermon/lakes.lua"))
 setfenv(lakeSource,getfenv(realGrid))
 local outskirts=assert(loadfile("mods/papermon/outskirts.lua"))({},function() return dofile("mods/papermon/tiers.lua") end)
@@ -2041,6 +2088,30 @@ local abandoned=resume(build())
 abandoned:release()
 assert(requested.cancelled,"cancelled patch left a decoder job behind")
 requested=nil
+-- Hosts with pins can use the native queue even outside the camera's
+-- warm rectangle. Keep the request alive until the new sheet is published.
+do
+    World.pinnedPairs={}
+    local calls=0
+    function Tiles.prefetch(key,priority)
+        assert(key=="road" and priority==0)
+        calls=calls+1
+        native.pending[key]={spec=true}
+    end
+    local job=build()
+    resume(job)
+    for _=1,4 do
+        assert(World.pinnedPairs.road==clock and calls==1 and not requested,"lost or duplicated a pending sheet")
+        clock=clock+.2
+        resume(job)
+    end
+    native.pending.road=nil
+    Tiles._pairs.road={image=true}
+    local g=resume(job)
+    assert(g.sampled and g.sources.road==Tiles._pairs.road and not g.loading)
+    g:release()
+    Tiles._pairs.road,Tiles.prefetch,World.pinnedPairs=nil,nil,nil
+end
 native.pending.road={spec=true}
 local co=build()
 resume(co)
