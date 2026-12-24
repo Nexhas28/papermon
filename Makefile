@@ -7,7 +7,7 @@ MOD := mods/papermon
 ADDON := mods/papermon_battles
 version = $(shell python3 -c 'import json; print(json.load(open("$(1)/manifest.json"))["version"])')
 
-LUA_TESTS := battle battlescene camera catalogue cliffedges clinic_models entrances folds furniture_models \
+LUA_TESTS := attachments battle battlescene camera catalogue cliffedges clinic_models entrances facade_panes folds furniture_models \
              johto machine_models outdoor_models outskirts pipeline scenery shapes terrain timeofday walls
 PY_TESTS := shaders workspace_test
 
