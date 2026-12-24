@@ -170,6 +170,13 @@ local function geometry(g,interior)
     g.still=Idle.room(g,m)
     return m
 end
+-- Switch at the midpoint on long routes and short edge shifts. When a
+-- town needs about one stride, stay near its centre a little longer.
+-- Leave ten cells for the next build plus the normal guard band.
+local function threshold(stride,lo,hi)
+    if hi-lo<=stride and hi-lo>stride*.5 then return math.max(stride*.5,stride-10) end
+    return stride*.5
+end
 -- Fast-forward can leave just one draw per bike tile. Keep a bounded
 -- stretch of the route ready, including the first few tiles across a seam
 -- so the new origin has time to take over. A narrow street can spend its
@@ -199,7 +206,7 @@ local function travel(def,x,z,pad)
         lo,hi=math.min(mid,lo+stride),math.max(mid,hi-stride)
         -- When expanding the first field, favour the middle of town if
         -- the camera is already close. Never redirect a sliding window.
-        if not (active.def==def and active.window) and math.abs(at-mid)<stride*.5 then at=mid end
+        if not (active.def==def and active.window) and math.abs(at-mid)<=threshold(stride,lo,hi) then at=mid end
         return math.max(lo,math.min(hi,at)),lo,hi
     end
     local cx,x0,x1=axis(x,left,right,sx)
@@ -209,8 +216,9 @@ end
 -- Wait for half a full stride even when the last window on a route
 -- only shifts a couple of cells. Otherwise a single step can swap it back.
 local function nextCentre(at,centre,stride,lo,hi)
-    if at-centre>stride*.5 then return math.min(centre+stride,hi) end
-    if centre-at>stride*.5 then return math.max(centre-stride,lo) end
+    local offset=threshold(stride,lo,hi)
+    if at-centre>offset then return math.min(centre+stride,hi) end
+    if centre-at>offset then return math.max(centre-stride,lo) end
     return centre
 end
 -- A route can take several times as long to build as a town patch. At
@@ -233,6 +241,17 @@ local function exitReach(layout,x,z)
     end
     return 0,0
 end
+-- Use the same padded size to choose a crossing and to build the field.
+-- Leave four tiles beyond a desktop route for the return crossing.
+local function residentSize(layout,rx,rz,desktop)
+    local cx,cz=math.floor(layout.width/2),math.floor(layout.height/2)
+    local edge=desktop and 3 or 5
+    local padX,padZ=math.max(0,cx-edge),math.max(0,cz-edge)
+    local w,h=2*(rx+padX)+1,2*(rz+padZ)+1
+    local fits=w*h<=8000
+    if desktop then fits=w*h<=routeCells and math.max(w,h)<=routeSpan end
+    return fits,cx,cz,padX,padZ
+end
 local function construct(def,x,z,rx,rz,checkpoint,interior,maps,window)
     -- A paced build must not mix two views.
     local far,ring=sight,survey
@@ -251,16 +270,9 @@ local function construct(def,x,z,rx,rz,checkpoint,interior,maps,window)
         resident=window.x0==window.x1 and window.z0==window.z1
     elseif (desktop and mapType==3) or (S.compact and outdoor) then
         local layout=def.midLayout
-        local cx,cz=math.floor(layout.width/2),math.floor(layout.height/2)
-        -- Leave four tiles of travel beyond the route for the return
-        -- crossing, even if a town needs a fresh tileset.
-        local edge=desktop and 3 or 5
-        local padX,padZ=math.max(0,cx-edge),math.max(0,cz-edge)
-        local w,h=2*(rx+padX)+1,2*(rz+padZ)+1
-        local fits=w*h<=8000
+        local fits,cx,cz,padX,padZ=residentSize(layout,rx,rz,desktop)
         local inside=math.abs(x-cx)<=cx and math.abs(z-cz)<=cz
         if desktop then
-            fits=w*h<=routeCells and math.max(w,h)<=routeSpan
             -- A seamless step changes maps before the player lands.
             -- The rounded camera can still be one tile past the edge.
             inside=x>=-1 and x<=layout.width+1 and z>=-1 and z<=layout.height+1
@@ -473,6 +485,30 @@ local function desktopBudget(dist,limit,speed,budget,cost)
     end
     return math.max(budget,math.min(.006,cost*speed/4),math.min(.022,slice))
 end
+local function windowBudget(x,z)
+    -- distance() stays zero through the overlap. Pace these builds
+    -- by actual travel per draw, including on low-refresh phones.
+    local step=pending.x and math.max(math.abs(x-pending.x),math.abs(z-pending.z)) or 0
+    local cost=active.peak or active.buildTime
+    local cap=S.mobile and .022 or .008
+    local budget
+    local w,target=active.window,pending.window
+    if w and pending.grid and active.def==pending.grid.def then
+        -- Budget only the unfinished work over the actual overlap on
+        -- each sliding axis. Time waiting on a sheet consumes overlap,
+        -- but a single long frame should not double the next slice.
+        local overlap=math.huge
+        if w.cx~=target.cx then overlap=w.sx-math.abs(x-w.cx) end
+        if w.cz~=target.cz then overlap=math.min(overlap,w.sz-math.abs(z-w.cz)) end
+        pending.rate=pending.rate and (pending.rate*3+step)*.25 or step
+        local remaining=math.max(.020,cost+.012-pending.elapsed)
+        budget=math.max(.002,math.min(cap,remaining*pending.rate/math.max(1,overlap)))
+    else
+        local lead=w and 12 or 5
+        budget=math.max(.0032,math.min(cap,math.max(cost,pending.elapsed+.020)*step/lead))
+    end
+    return S.mobile and math.max(.004,budget) or budget
+end
 local function advance(dist,limit,x,z,world)
     -- Keep the normal budget near the centre. Spend a little more on
     -- each approach frame instead of deferring the backlog to the edge.
@@ -480,12 +516,7 @@ local function advance(dist,limit,x,z,world)
     -- Pace the build at the camera's speed. Reserve at least 20 ms for
     -- stitching and upload, plus time lost waiting for a connected sheet.
     if pending.window then
-        -- distance() stays zero through the overlap. Pace these builds
-        -- by actual travel per draw, including on low-refresh phones.
-        local step=pending.x and math.max(math.abs(x-pending.x),math.abs(z-pending.z)) or 0
-        local cost=math.max(active.peak or active.buildTime,pending.elapsed+.020)
-        local cap=S.mobile and .022 or .008
-        budget=math.max(.004,math.min(cap,cost*step/(active.window and 12 or 5)))
+        budget=windowBudget(x,z)
     elseif not S.compact and pending.x then
         -- Distance from the old centre can hold steady through a turn.
         local speed=math.max(math.abs(x-pending.x),math.abs(z-pending.z))
@@ -563,8 +594,9 @@ function S.acquire(def,x,z,width,height,force,maps,requestedDepth,frameSpeed)
     local l=def.midLayout
     -- Grow only streamed fields. The first draw after a warp, layout
     -- edit or resize keeps the normal synchronous work and memory bound.
-    local fast=(frameSpeed or 1)>1 and not S.compact and (tonumber(def.mapType) or 1)<=6
+    local stream=frameSpeed and not S.compact and (tonumber(def.mapType) or 1)<=6
         and x>=0 and x<=l.width and z>=0 and z<=l.height and (l.width>10 or l.height>10)
+    local fast=stream and frameSpeed>1
     -- Keep the outdoor patch and its instance streams untouched during
     -- a visit indoors. Bound the second slot to a single small room.
     if tonumber(def.mapType)==8 and l.width<2*rx and l.height<2*rz and not Grid.coastal(def)
@@ -614,7 +646,11 @@ function S.acquire(def,x,z,width,height,force,maps,requestedDepth,frameSpeed)
                         if dz==old.height then cz=math.max(cz,3)
                         elseif dz==-l.height then cz=math.min(cz,l.height-3) end
                     end
-                    start(def,cx,cz,rx,rz,maps,fast and pad)
+                    -- A wide approach can extend well across the seam. A
+                    -- small destination patch may expire before it is ready.
+                    local wide=fast or stream and active.window and dist<limit
+                        and not (not S.mobile and tonumber(def.mapType)==3 and residentSize(l,rx,rz,true))
+                    start(def,cx,cz,rx,rz,maps,wide and pad)
                 end
                 advance(dist,limit,x,z)
             end
@@ -632,6 +668,7 @@ function S.acquire(def,x,z,width,height,force,maps,requestedDepth,frameSpeed)
     elseif not active.whole then
         local dist=distance(active,x,z)
         local stride=pad>0 and 9 or desktopStride
+        local trigger=active.resident and 6 or stride*.5+.25
         local window=active.window
         local nx,nz
         if window then
@@ -644,7 +681,10 @@ function S.acquire(def,x,z,width,height,force,maps,requestedDepth,frameSpeed)
             -- still covering the player all the way to its last row. Once
             -- expanded, redirect a slide if the player turns or reverses.
             local reach=pending.window and safe or math.min(dist,safe)
-            if not valid(g,def,rx,rz) or distance(g,x,z)>reach
+            -- A short stop at 1x need not commit us to a larger build.
+            -- Give the regular patch its full lead if travel resumes.
+            if pending.warming and not fast and dist>=trigger
+                    or not valid(g,def,rx,rz) or distance(g,x,z)>reach
                     or window and pending.window and (nx~=g.cx or nz~=g.cz) then
                 cancel()
             elseif not S.compact and not pending.window and dist==pending.distance and dist<=stride and not pending.locked then
@@ -667,16 +707,21 @@ function S.acquire(def,x,z,width,height,force,maps,requestedDepth,frameSpeed)
             local replacement=fast and travel(def,cx,cz,pad)
             if not commit(construct(def,cx,cz,rx,rz,nil,false,maps,replacement)) then return end
         else
-            -- A speed change never invalidates the displayed field. Grow
-            -- it in the inactive buffer and keep the result back at 1x.
             if not pending and window then
                 if nx~=window.cx or nz~=window.cz then start(def,nx,nz,rx,rz,maps,pad) end
-            elseif not pending and fast and not active.resident then
-                start(def,cx,cz,rx,rz,maps,pad)
+            elseif not pending and stream and not active.resident then
+                -- Use stationary draws at 1x to prepare for fast travel.
+                -- A high-refresh display can repeat a single logic tick.
+                local still=active.cameraX==x and active.cameraZ==z
+                active.rest=still and (active.rest or 0)+1 or 0
+                if fast or dist<trigger and active.rest>=3 then
+                    start(def,cx,cz,rx,rz,maps,pad)
+                    pending.warming=not fast
+                end
             end
             -- Begin just past the midpoint. A reversal keeps the nearer
             -- patch instead of swapping backwards and rebuilding again.
-            if not pending and not window and dist>=(active.resident and 6 or stride*.5+.25) then
+            if not pending and not window and dist>=trigger then
                 local ahead=math.max(0,stride/dist-1)
                 -- Project from the nearest point of the covered area.
                 -- Measuring from its centre overshoots on leaving a town

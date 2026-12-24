@@ -1402,6 +1402,64 @@ do
     assert(builds==count+1,"rebuilt a covered town")
     town.midLayout._revision=2
     assert(visit(town,2,2,4,true).revision==2 and city.released,"fast field ignored a map edit")
+    -- A 150 ms town and two connected exits. After waiting at 1x, start
+    -- running and switch to 4x. The whole out-and-back fits the centre.
+    local street=layout(60,40)
+    street.mapType=2
+    World.world={{def=layout(24,40),ox=-24,oy=0},{def=layout(24,40),ox=60,oy=0}}
+    buildSteps,sheetWait=600,6
+    local first=visit(street,10.5,25.5,1,true)
+    count=builds
+    local middle
+    for _=1,90 do middle=visit(street,10.5,25.5,1) end
+    assert(first.released and builds==count+1 and Scenery.canReuse(street),"missed stationary preparation")
+    for i=1,148 do
+        local x=10.5+math.min(i,148-i)/2
+        assert(visit(street,x,25.5,i<=2 and 1 or 4)==middle,"needless shift inside town")
+    end
+    assert(builds==count+1,"rebuilt on a round trip through town")
+    -- On a phone the switch can come partway through preparation. Keep
+    -- the work already done and finish before reaching the old edge.
+    Scenery.mobile=true
+    first=visit(street,10.5,25.5,1,true)
+    count=builds
+    for _=1,24 do assert(visit(street,10.5,25.5,1)==first) end
+    assert(builds==count+1 and not Scenery.canReuse(street))
+    for i=1,30 do visit(street,10.5+i,25.5,4) end
+    assert(first.released and builds==count+1 and Scenery.canReuse(street),"restarted on mobile speed change")
+    Scenery.mobile=false
+    -- A bike on a long route at high refresh has more than twelve
+    -- cells of overlap. Spread the next build across that distance.
+    World.world={}
+    buildSteps,sheetWait=340,0
+    local road=layout(24,160)
+    visit(road,3.5,4.5,1,true)
+    for _=1,65 do visit(road,3.5,4.5,1) end
+    count=builds
+    local slices=0
+    for i=1,200 do
+        local before=clock
+        visit(road,3.5,4.5+i/2,i<=4 and 1 or 4)
+        if builds>count and slices<10 then
+            assert(clock-before<.0035,"spent the overlap too early")
+            slices=slices+1
+        end
+    end
+    assert(builds==count+2,"missed a route window")
+    -- Repeated draws of a single tick are not a stop. If we do stop
+    -- briefly, normal movement must still have its full loading lead.
+    local path=layout(160,40)
+    buildSteps=260
+    first=visit(path,10,20,1,true)
+    count=builds
+    for i=1,8 do
+        for _=1,2 do visit(path,10+i/4,20,1) end
+    end
+    assert(builds==count,"started a large build while moving at 1x")
+    for _=1,6 do assert(visit(path,12,20,1)==first) end
+    assert(builds==count+1,"did not start preparing during the stop")
+    for i=1,50 do assert(not visit(path,12+i/4,20,1).window,"forced a large build on resume") end
+    assert(first.released,"ordinary streaming did not resume")
     for _,mobile in ipairs({false,true}) do
         Scenery.mobile=mobile
         buildSteps=mobile and 800 or 400
@@ -1501,6 +1559,16 @@ do
     for x=0,83 do assert(visit(east,x,10)==g) end
     assert(g.resident and builds==count and Scenery.canReuse(east),"route did not cover its full width")
     assert(visit(east,2,10,14)~=g and g.released,"zoom change kept the wrong field")
+    -- Waiting in the town at 1x must not disable whole-route coverage
+    -- on the far side of the crossing.
+    World.world={{def=road,ox=12,oy=-80}}
+    for _=1,60 do approach=visit(town,21,0,28,1) end
+    assert(approach.window,"town did not expand before the crossing")
+    World.world={{def=town,ox=-12,oy=80}}
+    count=builds
+    for i=0,88 do g=visit(road,9.5,80-i/8,28,1) end
+    assert(g.def==road and g.resident and builds==count+1,"lost resident route after warming up")
+    for z=69,0,-1 do assert(visit(road,9.5,z,28,z>40 and 1 or 4)==g) end
     World.world={}
     assert(not visit(road,9,69,40).resident,"extreme zoom exceeded the route budget")
     local large={mapType=3,midLayout={width=80,height=80,_revision=1}}
