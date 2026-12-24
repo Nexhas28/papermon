@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.12.6
+
+- The 3D view stays on when you cross between maps, even at 4× speed. (@Nexhas28)
+- Entering towns with the camera zoomed out is smoother, especially on the way into Vermilion City. (@Nexhas28)
+- Battles stay in 3D when an opponent uses an original Pokémon sprite. (@Nexhas28)
+- Cliffs no longer stretch into long triangles on some mobile devices. (@Nexhas28)
+- Battle arenas now show the right lighting and scenery when you move between locations. (@Nexhas28)
+
 ## 1.12.5
 
 - The first rival battle stays in 3D while Professor Oak gives you advice. (@Nexhas28)
