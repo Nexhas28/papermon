@@ -1,5 +1,6 @@
 -- How large a Pokémon stands in a battle scene: its height in the Pokédex,
 -- measured on the visible part of its sprite.
+local mod=...
 local G=love.graphics
 local Dex=require("src.core.game3.pokedex_data")
 local S={}
@@ -27,7 +28,9 @@ end
 
 -- Pixels of the scene for one pixel of a sprite of this size.
 function S.fit(side,species,box)
-    local metres=box and S.height(species)
+    if not box then return end
+    -- With Pokédex sizes off, give every species the stature of a 1.65 m Pokémon.
+    local metres=mod.options:get("pokedex_sizes")==false and 1.65 or S.height(species)
     if not metres then return end
     return min(S.tall(side,metres)/box.h,side.wide/box.w)
 end

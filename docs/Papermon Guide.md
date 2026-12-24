@@ -31,7 +31,7 @@ Use the host’s normal controls. Defaults include arrows or WASD to walk, Z to 
 
 Turning on **Options → Extras → Tilt** saves Papermon as **Off**. Turning Tilt back off or reinstalling the mod leaves that setting in place.
 
-Return to the main **Options** list, scroll down to **PAPERMON** and press Right once from **Off** to select **3D**. This turns Tilt off automatically. With a keyboard, you can also close the menu and press **F7** while you can walk.
+Open **Options → PAPERMON → DISPLAY MODE** and press Right once from **Off** to select **3D**. This turns Tilt off automatically. With a keyboard, you can also close the menu and press **F7** while you can walk.
 
 ## What changes
 

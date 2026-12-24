@@ -113,28 +113,88 @@ mod.content.render_pipelines:register("papermon:hd", {
     invalidate = invalidate
 })
 
-if not gen2 then
-    -- FireRed only adds menu rows for pipelines with a present pass.
-    -- Tilt can switch our world pass off even on devices without F7.
-    mod.hooks:wrap("ui.options.rows",function(nextRows)
-        local rows=nextRows()
-        local id="pipeline:papermon:hd"
-        for _,row in ipairs(rows) do
-            if row.id==id then return rows end
+local viewId="pipeline:papermon:hd"
+local groupId="group.papermon"
+
+-- Crystal supplies the pipeline row itself and opens submenus on its screen stack.
+local function crystalOptions(rows)
+    for i,view in ipairs(rows) do
+        if view.id==viewId then
+            view.label="DISPLAY MODE"
+            rows[i]={id=groupId,label="PAPERMON",group=true,activate=function(game)
+                local menu=require("src.ui.gen2.OptionsMenu")
+                local back={id="cancel",label="BACK",cancel=true}
+                game.stack:push(setmetatable({
+                    game=game,options=game.stack:top().options,rows={view},view={view,back},
+                    index=1,scroll=0,sub=true,
+                },menu))
+            end}
+            break
         end
-        rows[#rows+1]={
-            id=id, label="PAPERMON",
+    end
+    return rows
+end
+
+-- Let the native Options screen own navigation, the option count and Back.
+local function registerGroup(Rows)
+    for _,group in ipairs(Rows.GROUPS) do
+        if group.id==groupId then return group end
+    end
+    local group={id=groupId,label="PAPERMON"}
+    Rows.GROUPS[#Rows.GROUPS+1]=group
+    Rows.ORDER[#Rows.ORDER+1]=groupId
+    return group
+end
+
+mod.hooks:wrap("ui.options.rows",function(nextRows,game)
+    local rows=nextRows()
+    if gen2 then return crystalOptions(rows) end
+    local Rows=require("src.ui.game3.option_rows")
+    local group=registerGroup(Rows)
+    group.members={viewId}
+    local view
+    for _,row in ipairs(rows) do
+        if row.id==viewId then view=row end
+    end
+    if not view then
+        view={
+            id=viewId,
             value=function() return Pipelines.levelLabel("papermon:hd") end,
-            step=function(game,dir)
+            step=function(g,dir)
                 Pipelines.cycle("papermon:hd",dir)
-                Pipelines.syncOptions(game.options)
-                require("src.render.Tilt").setLevel(game.options.tilt or 0)
+                Pipelines.syncOptions(g.options)
+                require("src.render.Tilt").setLevel(g.options.tilt or 0)
                 return true
             end,
         }
-        return rows
-    end)
+        rows[#rows+1]=view
+    end
+    view.label="DISPLAY MODE"
 
+    -- Use the same schema and setter as the in-game mod manager. The Options
+    -- screen writes game.options after a successful step.
+    local addon="papermon_battles"
+    local schemas=game and game.mods and game.mods.optionSchemas
+    if schemas and schemas[addon] and mod.find and mod.find(addon) then
+        local manager=require("src.mods.ManagerState").new({mods=game.mods,save={options=game.options}})
+        for _,option in ipairs(schemas[addon]) do
+            if option.type=="toggle" then
+                local id=addon..":"..option.key
+                group.members[#group.members+1]=id
+                rows[#rows+1]={
+                    id=id,label=option.label,
+                    value=function() return manager:optionValue(addon,option) and "ON" or "OFF" end,
+                    step=function()
+                        return manager:setOption(addon,option.key,not manager:optionValue(addon,option))~=false
+                    end,
+                }
+            end
+        end
+    end
+    return rows
+end)
+
+if not gen2 then
     -- frameZones runs after the UI pass and before the host blits both layers.
     mod.hooks:wrap("render.zones",function(nextZones)
         if imports.fieldfx then imports.fieldfx.finishUI() end

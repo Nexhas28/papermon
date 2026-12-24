@@ -16,7 +16,9 @@ If you have Battle Scenes 1.1.0 or earlier, install the new ZIP manually once. F
 
 The place decides the scene: Viridian Forest, open routes, long grass, lakes, the sea, beaches, mountains, Mt. Ember, caves, houses, the offices of Silph Co., hideouts, the Pokémon Tower and the dojo each have their own, and so do all eight gyms, the Elite Four and the Champion. Outdoors the scene follows the time of day that Papermon shows when another mod keeps a clock.
 
-Each Pokémon’s size follows its height in the Pokédex. Heights near a person’s keep their true proportions. The smallest and largest Pokémon are brought closer together, so that a Diglett stays visible and an Onix still fits.
+By default, each Pokémon’s size follows its height in the Pokédex. Heights near a person’s keep their true proportions. The smallest and largest Pokémon are brought closer together, so that a Diglett stays visible and an Onix still fits.
+
+To make small Pokémon bigger, open **Options → PAPERMON** and turn **POKÉDEX SIZES** off. Both sides then use the size of a 1.65 m Pokémon, so very tall Pokémon also appear smaller. Wide sprites still shrink to fit the scene.
 
 On high-resolution displays, the 3D background scales up from a 1080p view to save graphics memory. The Pokémon, move effects and text keep their usual resolution.
 
@@ -30,4 +32,4 @@ Without the import, the game uses its own sprites. Both games crop back sprites 
 
 ## Turn it off
 
-Open the options of **Papermon • Battle Scenes** in the mod list and turn **BATTLE SCENES** off. Setting Papermon to **Off** with F7 also restores the original battles.
+Open **Options → PAPERMON** and turn **BATTLE SCENES** off. Both battle settings are also available in the mod list under **Papermon • Battle Scenes**. Setting Papermon to **Off** with F7 also restores the original battles.
