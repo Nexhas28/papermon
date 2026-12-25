@@ -570,10 +570,10 @@ end
 do
     local level,option,hud,quit=1,true,nil,nil
     local asked,left,disposed,failed=0,0,0,0
-    local parts={["battle.lua"]="return {prepare=function(st) return st() end,leave=function() LEFT() end,fail=function() FAILED() end,dispose=function() DISPOSE() end}"}
+    local parts={["blackwhite.lua"]="return {blocks=function() return false end,close=function() end}",["battle.lua"]="return {prepare=function(st) return st() end,leave=function() LEFT() end,fail=function() FAILED() end,dispose=function() DISPOSE() end}"}
     local entry=setmetatable({love={graphics={isActive=function() return true end,getCanvasFormats=function() return {depth24=true} end}},
         require=function(name)
-            if name=="src.core.Platform" then return {detect=function() return {os="Linux"} end} end
+            assert(name=="src.render.Pipelines")
             return {level=function(id) assert(id=="papermon:hd") return level end}
         end},{__index=_G})
     entry.load=function(source,name)
@@ -581,7 +581,6 @@ do
     end
     setfenv(assert(loadfile("mods/papermon_battles/main.lua")),entry)({
         read=function(_,name) return parts[name] end,
-        packs={info=function() return {version="1.0.0"} end},
         options={define=function(_,rows)
             for _,row in ipairs(rows) do
                 if row.type=="toggle" then options[row.key]=row.default end
@@ -594,7 +593,7 @@ do
                 hud=callback
             elseif name=="core.quit_to_launcher" then
                 quit=callback
-            elseif name~="render.hud" then
+            elseif name~="render.hud" and name~="input.pointer" and name~="ui.options.rows" then
                 error("unexpected hook: "..tostring(name))
             end
         end}})
@@ -618,66 +617,143 @@ end
 -- Where the launcher can import Black or White, battles stay in 2D without it
 -- and the first one says what to import. Elsewhere the game's sprites do.
 do
-    local function run(os,installed,option,level)
-        local now,drawn,fonts,looked=100,{},0,0
-        local font={getWrap=function(_,text) return 200,{text} end,getHeight=function() return 12 end,release=function() fonts=fonts-1 end}
+    local function start(os,installed,set)
+        set=set or {}
+        local h={now=100,drawn=0,fonts=0,looked=0,taken=0,passed=0,installed=installed,select=false}
+        local font={getWrap=function(_,text) return 200,{text,text} end,getHeight=function() return 12 end,
+            release=function() h.fonts=h.fonts-1 end}
         local graphics={isActive=function() return true end,getCanvasFormats=function() return {depth24=true} end,
-            newFont=function() fonts=fonts+1 return font end,printf=function(text) drawn[#drawn+1]=text end}
-        for _,name in ipairs({"push","origin","setScissor","setShader","setBlendMode","setColor","rectangle","setFont","pop"}) do graphics[name]=noop end
-        local taken=0
-        local entry=setmetatable({love={graphics=graphics,timer={getTime=function() return now end}},
-            require=function(name)
-                if name=="src.core.Platform" then return {detect=function() return {os=os} end} end
-                return {level=function() return level or 1 end}
-            end},{__index=_G})
-        entry.load=function() return function() return {prepare=function() taken=taken+1 return true end,leave=noop} end end
+            newFont=function() h.fonts=h.fonts+1 return font end,
+            printf=function(text) h.drawn=h.drawn+1 h.text=text end}
+        for _,name in ipairs({"push","origin","setScissor","setShader","setBlendMode","setColor","rectangle","setFont","pop"}) do
+            graphics[name]=noop
+        end
+        local entry=setmetatable({love={graphics=graphics,timer={getTime=function() return h.now end}}},{__index=_G})
+        entry.require=function(name)
+            if name=="src.core.Platform" then return {detect=function() return {os=os} end} end
+            assert(name=="src.render.Pipelines")
+            return {level=function() return set.level or 1 end}
+        end
+        entry.load=function(source,name)
+            if name:find("battle.lua",1,true) then
+                return function() return {prepare=function() h.taken=h.taken+1 return true end,leave=noop,dispose=noop} end
+            end
+            return setfenv(assert(load(source,name)),entry)
+        end
         local hooks={}
         setfenv(assert(loadfile("mods/papermon_battles/main.lua")),entry)({
-            read=function() return "" end,
+            read=function(_,name)
+                local file=assert(io.open("mods/papermon_battles/"..name,"rb"))
+                local source=file:read("*a")
+                file:close()
+                return source
+            end,
+            -- The host answers nil for a version outside the manifest's range.
             packs={info=function(_,importer,pack)
                 assert(importer=="gen5_bw" and pack=="battle_sprites")
-                looked=looked+1
-                if installed then return {version="1.0.0"} end
-                return nil,"missing"
+                h.looked=h.looked+1
+                if h.installed then return {version="1.0.0"} end
+                return nil,"missing or out of range"
             end},
-            options={define=noop,get=function() return option~=false end},
+            options={define=noop,get=function() return set.option~=false end},
             hooks={wrap=function(_,name,callback) hooks[name]=callback end}})
-        local passed=0
-        local function hud(width,height)
-            local before=#drawn
-            hooks["render.hud"](function() passed=passed+1 end,nil,{width=width or 1280,height=height or 720})
-            return drawn[before+1]
+        function h.battle(st) return hooks["battle.status_hud_visible"](function() return true end,st or {}) end
+        function h.hud(width,height)
+            local before=h.drawn
+            hooks["render.hud"](function() h.passed=h.passed+1 end,
+                {input={isDown=function(_,button) return button=="select" and h.select end}},
+                {width=width or 1280,height=height or 720})
+            return h.drawn>before
         end
-        local function battle() return hooks["battle.status_hud_visible"](function() return true end,{}) end
-        assert(not hud(),"spoke before a battle")
-        local visible=battle()
-        battle()
-        local text=hud()
-        assert(not text or hud(480,360)==text and fonts==1,"leaked a font on a resize")
-        now=109.9
-        assert((hud()~=nil)==(text~=nil))
-        now=110.1
-        assert(not hud() and fonts==0,"the message stays")
-        battle()
-        assert(not hud() and looked<=1,"nags or looks again in every battle")
-        assert(passed==(text and 6 or 5),"swallowed another mod's HUD")
-        return visible,text,taken
+        function h.tap(x,y,phase)
+            return hooks["input.pointer"](function() return "passed" end,nil,{phase=phase or "pressed",x=0,y=0,gameX=x,gameY=y})
+        end
+        function h.option(value)
+            local rows=hooks["ui.options.rows"](function() return {{id="other",value=function() return "ON" end},
+                {id="papermon_battles:battle_scenes",value=function() return value end}} end)
+            assert(rows[1].value()=="ON")
+            return rows[2].value()
+        end
+        h.quit=function() return hooks["core.quit_to_launcher"](noop) end
+        return h
     end
-    for _,os in ipairs({"Windows","Linux","OS X","Android","UWP"}) do
-        local visible,text,taken=run(os,false)
-        assert(visible==true and taken==0,"took a battle without the import on "..os)
-        assert(text and text:find("Black or White",1,true) and text:find("Extra Importers",1,true),"no message on "..os)
-        visible,text,taken=run(os,true)
-        assert(visible==false and taken>0 and not text,"ignored the import on "..os)
+
+    local canImport=setfenv(assert(loadfile("mods/papermon_battles/blackwhite.lua")),_G)({}).canImport
+    for _,os in ipairs({"Windows","OS X","Linux","Android","UWP"}) do
+        assert(canImport(os),os.." can import")
+        local h=start(os,false)
+        assert(not h.hud(),"spoke before a battle")
+        assert(h.battle()==true and h.taken==0,"took a battle without the import on "..os)
+        assert(h.hud() and h.text:find("Black or White",1,true) and h.text:find("Extra Importers",1,true)
+            and h.text:find("untrimmed NDS dump",1,true),"no message on "..os)
+        assert(h.option("ON")=="NEEDS IMPORT" and h.option("OFF")=="OFF")
+        h=start(os,true)
+        assert(h.battle()==false and h.taken==1 and not h.hud(),"ignored the import on "..os)
+        assert(h.option("ON")=="ON")
     end
-    for _,os in ipairs({"iOS","NX","PS4","Unknown"}) do
-        local visible,text,taken=run(os,false)
-        assert(visible==false and taken>0 and not text,"requires an import that can't be made on "..os)
+    for _,os in ipairs({"iOS","NX","PS4","Unknown","Something new"}) do
+        assert(not canImport(os),os.." can't import")
+        for _,installed in ipairs({false,true}) do
+            local h=start(os,installed)
+            assert(h.battle()==false and h.taken==1 and not h.hud(),"locked out "..os)
+            assert(h.option("ON")=="ON")
+        end
     end
-    local visible,text=run("Linux",false,false)
-    assert(visible==true and not text,"spoke with battle scenes off")
-    visible,text=run("Linux",false,true,0)
-    assert(visible==true and not text,"spoke with Papermon off")
+    assert(not canImport(nil),"an unnamed platform can import")
+
+    -- The message goes away by itself, frees its font and never comes back.
+    local h=start("Linux",false)
+    local st={}
+    h.battle(st)
+    h.battle(st)
+    assert(h.looked==1,"looks for the import in every frame")
+    assert(h.hud() and h.hud(480,320) and h.fonts==1,"leaked a font on a resize")
+    h.now=114.9
+    assert(h.hud())
+    h.now=115.1
+    assert(not h.hud() and h.fonts==0,"the message stays")
+    assert(h.battle()==true and not h.hud(),"nags in every battle")
+    assert(h.passed==5,"swallowed another mod's HUD")
+
+    -- SELECT closes it, unless it was already held. So does a tap on it.
+    h=start("Linux",false)
+    h.battle()
+    h.select=true
+    assert(h.hud() and h.hud(),"a held button closed the message unread")
+    h.select=false
+    assert(h.hud())
+    h.select=true
+    assert(not h.hud() and h.fonts==0,"SELECT did not close the message")
+    h.battle()
+    assert(not h.hud())
+    h=start("Android",false)
+    assert(h.tap(640,40)=="passed")
+    h.battle()
+    h.hud()
+    assert(h.tap(5,700)=="passed" and h.tap(640,40,"moved")=="passed" and h.hud(),"took a tap elsewhere")
+    assert(h.tap(640,40)==true and not h.hud() and h.fonts==0,"a tap did not close the message")
+    assert(h.tap(640,40)=="passed","kept taking taps")
+    h=start("Linux",false)
+    h.battle()
+    h.hud()
+    h.quit()
+    assert(h.fonts==0,"kept the font after quitting")
+
+    -- An import that turns up later brings the scenes back, from the next battle.
+    h=start("Linux",false)
+    st={}
+    h.battle(st)
+    h.installed=true
+    assert(h.battle(st)==true and h.hud(),"changed the picture in the middle of a battle")
+    assert(h.battle()==false and h.taken==1 and not h.hud(),"ignored a later import")
+    h.battle()
+    assert(h.looked==2,"keeps looking for an import it has")
+
+    -- With the scenes or Papermon off, there is nothing to say.
+    h=start("Linux",false,{option=false})
+    assert(h.battle()==true and not h.hud() and h.looked==0)
+    h=start("Linux",false,{level=0})
+    assert(h.battle()==true and not h.hud() and h.looked==0)
 end
 
 -- The light follows the hour that Papermon draws, and stays full without one.

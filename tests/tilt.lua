@@ -49,8 +49,25 @@ local function submenu(count)
     return members
 end
 local schema
+local function read(_,name)
+    local file=assert(io.open("mods/papermon_battles/"..name,"rb"))
+    local source=file:read("*a")
+    file:close()
+    return source
+end
+-- The engine's own pack reader, with the version range from the manifest.
+local importer,pack,range=read(nil,"manifest.json"):match(
+    '"optional_assets": %[{ "importer": "([^"]+)", "pack": "([^"]+)", "version": "([^"]+)" }%]')
+local installed="1.0.0"
+local files={read=function(path)
+    assert(path=="asset_packs/gen5_bw/battle_sprites/pack.lua",path)
+    return installed and require("src.import.LuaWriter").encode({format=1,importer=importer,pack=pack,kind="sprite",
+        version=installed,source={name="test",md5=("a"):rep(32),size=1},entries={}})
+end}
+require("src.core.Platform").detect().os="Linux"
 assert(loadfile("mods/papermon_battles/main.lua"))({
-    hooks=Runtime.hooks,options={define=function(_,rows) schema=rows end},
+    hooks=Runtime.hooks,options={define=function(_,rows) schema=rows end},read=read,
+    packs=require("src.mods.AssetPacks").new({optional_assets={{importer=importer,pack=pack,version=range,required=false}}},files),
 })
 ctx.game.mods={modOptions={},optionSchemas={papermon_battles=schema}}
 submenu(1)
@@ -63,6 +80,16 @@ assert(options.modOptions.papermon_battles.pokedex_sizes==false)
 assert(find(submenu(3),"papermon_battles:pokedex_sizes").value(ctx)=="OFF")
 assert(scenes.value(ctx)=="ON" and scenes.step(ctx,-1) and scenes.value(ctx)=="OFF")
 assert(sizes.step(ctx,1) and sizes.value(ctx)=="ON" and scenes.value(ctx)=="OFF")
+assert(scenes.step(ctx,1) and scenes.value(ctx)=="ON")
+for _,version in ipairs({false,"0.9.0"}) do
+    installed=version
+    local blocked=find(submenu(3),"papermon_battles:battle_scenes")
+    assert(blocked.value(ctx)=="NEEDS IMPORT" and blocked.step(ctx,1) and blocked.value(ctx)=="OFF")
+    assert(blocked.step(ctx,1))
+end
+installed="1.1.0"
+assert(find(submenu(3),"papermon_battles:battle_scenes").value(ctx)=="ON")
+assert(scenes.step(ctx,1))
 local view=find(members,"pipeline:papermon:hd")
 assert(view.value(ctx)=="3D")
 assert(find(extras,"tilt").step(ctx,1))

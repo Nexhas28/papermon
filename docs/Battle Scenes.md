@@ -13,7 +13,7 @@ On Windows, macOS, Linux, Android and Xbox, you also need your own Pokémon Blac
 3. Enable **Papermon • Battle Scenes** for the same game. It does not load without Papermon.
 4. In the launcher’s settings, open **Extra Importers**, choose Pokémon Black or White and select your dump. Then start the game.
 
-Without the import in step 4, battles stay in 2D and the first battle after you start the game shows a message that says what to import.
+Without the import in step 4, battles stay in 2D. The first battle each time you start the game shows a message that says what to import. It closes after 15 seconds, or when you press SELECT or tap it. **Options → PAPERMON** shows **NEEDS IMPORT** beside **BATTLE SCENES** until the import is there. You can import at any time and don’t need to reinstall the add-on. If your import is from an older version, import again.
 
 If you have Battle Scenes 1.1.0 or earlier, install the new ZIP manually once. From 1.12.1 onward, choose **Check for updates** in **Mods** to check both mods. They share a version number and release page but install separately.
 
