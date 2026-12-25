@@ -98,6 +98,16 @@ local function invalidate()
     dispose(discarded)
 end
 
+local function johto(ctx) return module("johto").render(ctx) end
+-- An error that reaches the host retires the pipeline for the session.
+-- Leave a failed frame to the original view and try again on the next.
+local function crystal(ctx)
+    local ok,result=pcall(johto,ctx)
+    if ok then return result end
+    local line="[papermon] Original view for a frame: "..tostring(result)
+    if not failed[line] then failed[line]=true;print(line) end
+end
+
 -- Some hosts exit or return to the launcher without invalidating pipelines.
 mod.hooks:wrap("core.quit_to_launcher",function(nextQuit)
     invalidate()
@@ -112,7 +122,7 @@ mod.content.render_pipelines:register("papermon:hd", {
     -- every encounter. Only claim ownership on capable hardware.
     ownsField = ownsField, available = available,
     drawWorld = function(ctx)
-        if gen2 then return module("johto").render(ctx) end
+        if gen2 then return crystal(ctx) end
         if ctx.generation ~= 3 then return end
         -- An error that reaches the host retires the pipeline for the session,
         -- which leaves an owned field black. Skip the frame and try the next.
