@@ -3,16 +3,11 @@
 local Idle={}
 -- Another character in the middle of a step needs every frame too, or a
 -- scripted walk past a waiting player is only drawn at the idle rate.
-local Objects
 local walked=-1
-function Idle.walking(now)
-    Objects=Objects or require("src.core.game3.objects")
-    for _,id in ipairs(Objects._order or {}) do
-        local o=Objects._byId[id]
-        if o and o.moving and o.visible and not o.hidden and not o.invisible then
-            walked=now
-            return true
-        end
+function Idle.walking(now,moving)
+    if moving then
+        walked=now
+        return true
     end
     -- Cover the single still tick between two steps, and the resting pose.
     return now>=walked and now-walked<.1

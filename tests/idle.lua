@@ -29,27 +29,23 @@ for _,key in ipairs({"moving","jumping"}) do
 end
 -- A character walking past a still player is presented at once as well,
 -- including the one still tick between two steps.
-local npc={visible=true}
-package.loaded["src.core.game3.objects"]={_order={1,2},_byId={{visible=true},npc}}
 local function idleDraws(start,gap)
     local last,draws=nil,0
     for i=0,59 do
         local now=start+i/60
-        npc.moving=gap and i%gap~=gap-1
-        local frame=Idle.frame(last,now,ctx,player,not Idle.walking(now) and yes)
+        local moving=gap and i%gap~=gap-1
+        local frame=Idle.frame(last,now,ctx,player,not Idle.walking(now,moving) and yes)
         if frame~=last then draws,last=draws+1,frame end
     end
     return draws
 end
 assert(idleDraws(10)<=15,"still characters kept the field awake")
 assert(idleDraws(20,17)==60,"throttled a walking character")
-for _,key in ipairs({"hidden","invisible"}) do
-    npc[key]=true
-    assert(idleDraws(key=="hidden" and 30 or 40,17)<=15,"woke for a character that is "..key)
-    npc[key]=nil
-end
-npc.moving=nil
-package.loaded["src.core.game3.objects"]=nil
+-- The hold ends a tenth of a second after the last step, and a clock that
+-- jumps back does not bring it back.
+assert(Idle.walking(30,true) and Idle.walking(30.099),"dropped the resting pose")
+assert(not Idle.walking(30.101),"held the field awake after the last step")
+assert(not Idle.walking(29.99),"held the field awake for a later step")
 
 -- Anything that changes the picture wakes the field and drops the old pose.
 for _,case in ipairs({

@@ -201,6 +201,86 @@ host.extras={{x=0,y=0,renderer={draw=function() error("hidden mod actor drawn") 
 local _,_,outline=update()
 assert(#log==0 and not outline,"hidden actors left geometry behind")
 
+-- On phones a still field redraws at 15 Hz. Only a walker the last frame
+-- could show lifts that. Count the finished frames of the real renderer.
+do
+    local function stub(t) return setmetatable(t or {},{__index=function() return noop end}) end
+    local function canvas(w,h)
+        w,h=w or 256,h or 256
+        return stub({getWidth=function() return w end,getHeight=function() return h end,
+            getDimensions=function() return w,h end})
+    end
+    Mesh.indoorRise,Mesh.viewDepth=.66,function() return .75 end
+    local drawn,now=0,0
+    local g=stub({newCanvas=canvas,newShader=function() return stub() end,
+        getRendererInfo=function() return "OpenGL ES","3.2","test","test" end,
+        getSupported=function() return {} end,getCanvasFormats=function() return {} end})
+    local place=setmetatable({compact=false,originX=0,originZ=0,mask={},texture=canvas(),
+        x0=0,z0=0,x1=59,z1=59},{__index=grid})
+    local buffer={view=canvas(),final=canvas(),ping=canvas(),pong=canvas()}
+    local parts={camera=modules.camera,sunmap=dofile("mods/papermon/sunmap.lua"),
+        scenery=stub({canReuse=function() return true end,acquire=function() return place,{} end}),
+        targets=stub({group=function() return buffer end,fit=function(_,w,h) return canvas(w,h) end}),
+        fieldfx=stub({mosaicLevel=function() return 0 end}),
+        focus=stub({project=function() drawn=drawn+1;return {} end}),
+        grid=stub({canonical=function(pair) return pair end}),
+        timeofday=stub({dusk=function() return 0 end})}
+    local layout={width=60,height=60,pair="p"}
+    local maps={here={mapType=2,midLayout=layout},room={mapType=8,midLayout=layout}}
+    local session={map="here"}
+    local services={["src.core.game3.player"]=Player,
+        ["src.core.game3.runtime"]={getSession=function() return session end},
+        ["src.core.game3.field_effects"]={bgFlashAlpha=function() return 0 end},
+        ["src.core.FrameCap"]={current=60},["src.core.RefreshRate"]={},["src.core.FixedStep"]={}}
+    local env=setmetatable({love={graphics=g,timer={getTime=function() return now end}},
+        require=function(name) return services[name] or stub() end},{__index=_G})
+    local field={cam={x=200,y=240},width=960,height=640,vw=240,vh=160,level=1,worldCanvas=canvas(),
+        game={data={maps=maps}}}
+    -- Finished frames in one second at 60 Hz, once the view has settled.
+    local function redraws(cellX,change,map,walks)
+        reset()
+        session.map=map or "here"
+        place.outdoor,place.still=session.map=="here",session.map=="room"
+        Player.px,Player.py=320,320
+        local npc={cellX=cellX,cellY=20,graphicsId=1,visible=true}
+        host.list={npc}
+        -- The host's own list still holds the characters it does not draw.
+        host.objects._order,host.objects._byId={1},{npc}
+        if change then change(npc) end
+        parts.actors,parts.idle=Actors,assert(loadfile("mods/papermon/idle.lua"))()
+        local render=setfenv(assert(loadfile("mods/papermon/renderer.lua")),env)(
+            {read=function() return "" end},function(name) return parts[name] or stub() end).render
+        for i=0,75 do
+            now=100+i/60
+            npc.moving=walks~=false and i%17~=16
+            npc.px=cellX*16+(npc.moving and i%17 or 0)
+            render(field)
+            if i==15 then drawn=0 end
+        end
+        return drawn
+    end
+    local function idle(count) return count>=12 and count<=15 end
+    assert(redraws(22)==60,"drew a visible walker at the idle rate")
+    assert(idle(redraws(48)),"a walker outside the view kept the field awake")
+    assert(idle(redraws(22,function(npc) npc.visible=false;host.list={} end)),"woke for a character the host does not draw")
+    assert(idle(redraws(22,function() View.hideActors=true end)),"woke while every character was hidden")
+    -- Rooms have no bounds, and a scripted offset can reach back into view.
+    -- A room still reuses its picture between steps, and when nobody walks.
+    assert(redraws(48,nil,"room")>50,"drew a walker in a room at the idle rate")
+    assert(redraws(48,nil,"room",false)==0,"redrew a still room")
+    assert(idle(redraws(22,nil,nil,false)),"a standing character kept the field awake")
+    assert(redraws(48,function(npc) npc.raiseX=-400 end)==60,"drew a scripted offset at the idle rate")
+    -- The same rule covers a connected map, at its own offset.
+    local function neighbour(npc)
+        host.list,host.ghosts={},{npc}
+        World.world={{id="here",ox=0,oy=0},{id="east",ox=20,oy=0}}
+    end
+    assert(redraws(2,neighbour)==60,"drew a walker on the next map at the idle rate")
+    assert(idle(redraws(22,neighbour)),"a distant walker on the next map kept the field awake")
+    host.objects._order,host.objects._byId=nil,nil
+    Mesh.indoorRise,Mesh.viewDepth=nil,nil
+end
+
 -- The occlusion outline covers the rider and, when surfing, the mount.
 reset()
 host.list={{cellX=1,cellY=1,graphicsId=1}}

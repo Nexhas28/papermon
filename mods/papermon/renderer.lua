@@ -513,7 +513,8 @@ local function render(ctx)
     -- On fast panels let water, foliage and moving NPCs animate even
     -- while the player stands still. Static rooms can still reuse poses.
     if mobile and eligible then
-        frame,prior=Idle.frame(cached,now,ctx,Player,not movement and not Idle.walking(now) and Scenery.canReuse,def)
+        local live=movement or Idle.walking(now,Actors.walking(U.actorView))
+        frame,prior=Idle.frame(cached,now,ctx,Player,not live and Scenery.canReuse,def)
         if frame and frame==cached then
             return present(ctx,buffers.final,empty,frame)
         end
@@ -543,6 +544,7 @@ local function render(ctx)
     if compact and grid~=previous then grid.projected=nil end
     local dx,dz=relative and relative.dx or 0,relative and relative.dz or 0
     local actorBounds=Camera.actorBounds(grid,x,z,width,height,U.actorBounds)
+    U.actorView=actorBounds
     x,z=x+dx,z+dz
     -- Other renderers draw overlays directly on the field. Only retain
     -- a read-only room and check its actual poses every single frame.
