@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.12.8
+
+- **Battle Scenes now needs your own Pokémon Black or White.** On Windows, macOS, Linux, Android and Xbox, import it under **Extra Importers** in the Gen1Recomp launcher’s settings. Without it, battles stay in 2D and a message in the first battle tells you what to import. iOS, Switch and PS4 are unchanged. (@Nexhas28)
+- **Options → PAPERMON** shows **NEEDS IMPORT** beside **BATTLE SCENES** while the Pokémon Black or White import is missing. (@Nexhas28)
+- Battle Scenes no longer shows stray pixels from the neighbouring animation frame or broken outlines on animated Pokémon such as Squirtle. (@Nexhas28)
+
 ## 1.12.7
 
 - Battles in Seafoam Islands and Icefall Cave now take place in icy caves with snowdrifts, frosted rock, ice pillars and hanging icicles, including icy pools on water. (@Nexhas28)
