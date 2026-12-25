@@ -36,4 +36,4 @@ end)
 - A clock that raises an error is logged once and dropped.
 - `api.unregister(id)` removes yours, and `api.hours()` gives the hour Papermon is drawing, or `nil`.
 
-Indoors and caves keep their own lighting.
+Outdoor Battle Scenes follow the same hour when the add-on is enabled. Indoors and caves keep their own lighting.

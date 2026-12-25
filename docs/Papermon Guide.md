@@ -12,7 +12,7 @@ The same ZIP works on every platform Gen1Recomp supports. It includes the Lua so
 
 ## Controls
 
-Press **F7** during free movement to cycle views. Some Mac keyboards use **Fn + F7**. Gen1Recomp remembers the setting.
+Press **F7** during free movement to cycle views, or change **Options → PAPERMON → DISPLAY MODE**. Some Mac keyboards use **Fn + F7**. Gen1Recomp remembers the setting.
 
 | View | Appearance |
 | --- | --- |
