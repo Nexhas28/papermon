@@ -299,11 +299,14 @@ local function coast(g,maps)
     local known=remembered(maps,island)
     return function(x,z)
         local key=z*8192+x
-        local r,cross=known.owners[key],known.crosses[key]
+        local r=known.owners[key]
+        local cross=r and known.crosses[key]
         if not r then
             r,cross=settle(x,z)
             if known.count>=capacity then known.owners,known.crosses,known.count={},{},0 end
-            known.owners[key],known.crosses[key],known.count=r,cross,known.count+1
+            known.owners[key],known.count=r,known.count+1
+            -- Even an empty entry would take up room.
+            if cross then known.crosses[key]=cross end
         end
         return r.layout,x-r.x,z-r.z,r.pair,cross
     end
