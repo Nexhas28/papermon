@@ -192,6 +192,8 @@ do
         {"FR_SEAFOAM_ISLANDS_1F",7,"icecave"},{"FR_SEAFOAM_ISLANDS_B4F",4,"icecavepool"},{"FR_SEAFOAM_ISLANDS_B3F",5,"icecavepool"},
         {"FR_FOUR_ISLAND_ICEFALL_CAVE_B1F",7,"icecave"},{"FR_FOUR_ISLAND_ICEFALL_CAVE_ENTRANCE",4,"icecavepool"},
         {"FR_FOUR_ISLAND_ICEFALL_CAVE_BACK",5,"icecavepool"},{"FR_CERULEAN_CAVE_1F",5,"cavepool"},
+        -- Only cave and water ground turns icy; the buildings there keep their own scene.
+        {"FR_SEAFOAM_ISLANDS_1F",8,"indoors"},{"FR_FOUR_ISLAND_ICEFALL_CAVE_ENTRANCE",8,"indoors"},
         {"FR_MT_MOON_1F",7,"cave"},{"FR_MT_MOON_1F",4,"cavepool"},{"FR_MT_MOON_1F",5,"cavepool"},
         {"FR_ROCK_TUNNEL_1F",7,"cave"},{"FR_ROCK_TUNNEL_1F",4,"cavepool"},{"FR_ROCK_TUNNEL_1F",5,"cavepool"},
         {"FR_VICTORY_ROAD_1F",7,"cave"},{"FR_VICTORY_ROAD_1F",4,"cavepool"},{"FR_VICTORY_ROAD_1F",5,"cavepool"},
