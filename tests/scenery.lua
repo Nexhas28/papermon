@@ -2429,6 +2429,12 @@ do
     assert(paints==5 and builds==8 and uploaded[1]==x and uploaded[3]==z,"connected pose drifted or repainted")
     cached.update(ctx,grid)
     assert(uploaded[1]+12==x and uploaded[3]+40==z,"pose retained the previous map origin")
+    -- An escalator redraw keeps the same grid and texture. The actor atlas
+    -- must start from the same slot as it would on a fresh room build.
+    grid.revision=1
+    cached.update(ctx,grid)
+    cached.update(ctx,grid)
+    assert(paints==6,"layout edit did not repack the pose exactly once")
     -- Mods add upright actors here even when no field effect is running.
     -- They need a contact shadow indoors, and flat grass covers stay out.
     local extra,size,drawn

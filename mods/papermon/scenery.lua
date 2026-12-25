@@ -50,8 +50,8 @@ local function pinSources(g)
     end
 end
 
-local function intact(g)
-    if g.layout~=g.def.midLayout or g.revision~=g.layout._revision then return false end
+local function intact(g,allowEdit)
+    if g.layout~=g.def.midLayout or not allowEdit and g.revision~=g.layout._revision then return false end
     for l,rev in pairs(g.connections) do
         if (l._revision or 0)~=rev then return false end
     end
@@ -69,7 +69,7 @@ local function intact(g)
     end
     return true
 end
-local function valid(g,def,rx,rz,world)
+local function valid(g,def,rx,rz,world,allowEdit)
     if not g or g.def~=def or g.officeDepth~=officeDepth then return false end
     if not g.whole and (g.rx~=rx or g.rz~=rz) then return false end
     world=world or World.world
@@ -87,7 +87,7 @@ local function valid(g,def,rx,rz,world)
         if count~=0 then return false end
         g.world=world
     end
-    return intact(g)
+    return intact(g,allowEdit)
 end
 
 -- Keep the existing field through the first frame of a route change.
@@ -619,7 +619,13 @@ function S.acquire(def,x,z,width,height,force,maps,requestedDepth,frameSpeed)
     if tonumber(def.mapType)==8 and l.width<2*rx and l.height<2*rz and not Grid.coastal(def)
             and (S.compact or Grid.smallRoom(l)) then
         cancel()
-        if not valid(room,def,rx,rz) then
+        -- Only a draw can consume an edit. canReuse must still wake the
+        -- renderer for every revision, even when the player stands still.
+        local keep=valid(room,def,rx,rz,nil,true)
+        if keep and room.revision~=l._revision then
+            keep=room.primary=="network" and module("escalator")(room)
+        end
+        if not keep then
             local g,m=construct(def,cx,cz,rx,rz,nil,true,maps)
             if not g then return end
             local ok,mesh=pcall(uploadRoom,g,m)

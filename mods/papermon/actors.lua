@@ -122,8 +122,11 @@ local function prepare(front,reset,grid)
     if front then full=full or sheetCanvas(512)
     else poses=poses or sheetCanvas(544) end
     atlas=front and full or poses
-    -- A connected view changes local positions, not the sprite pixels.
-    if reset or not cache or cache.full or cache.grid.texture~=grid.texture then cache={x=1,y=4,h=0} end
+    -- Repack on a layout edit even when the room keeps its texture.
+    -- Different atlas offsets can round a sprite edge to the next texel.
+    if reset or not cache or cache.full or cache.grid.texture~=grid.texture or cache.revision~=grid.revision then
+        cache={x=1,y=4,h=0,revision=grid.revision}
+    end
     if cache.grid~=grid then
         cache.grid=grid
         cache.events=setmetatable({},{__mode="k"})
