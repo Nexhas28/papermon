@@ -268,6 +268,7 @@ local function cave(water)
         place=function(put)
             local brown={.98,.84,.80}
             caveWalls(put,brown)
+            put(form("caveRoof",F.caveRoof),0,16,1,{y=6.6,tint=brown,cast=false})
             for i,q in ipairs({{-6.9,13.0,3.6},{-5.0,14.6,2.6},{7.0,13.4,3.9},{5.3,15.2,2.5},{-8.8,10.4,4.2},{9.4,10.2,4.4},
                 {-2.1,16.2,2.4},{1.9,16.6,2.9},{-10.4,8,5},{11,8,5}}) do
                 put(form("spire"..i%3,F.spire,i%3+1),q[1],q[2],q[3],{turn=i*1.3,contact=q[3]*.24,tint=brown,tall=1.05})
@@ -293,6 +294,7 @@ local function icecave(water)
         hazeColor={.065,.145,.250},haze={.85,10,.080,0},warmth={.98,1,1.02},vignette=.44,
         place=function(put)
             caveWalls(put,P.frost)
+            put(form("caveRoof",F.caveRoof),0,12.7,1,{y=7.5,tint=P.frost,cast=false})
             -- Ice pillars flank the fight. Leave a quiet stretch of wall behind the foe.
             for i,q in ipairs({{-7.8,13.6,3.9},{-5.6,13.2,2.1},{-1.6,15.8,1.8},{-.3,15.2,1.1},{7.7,13.8,2.4},{9.4,13.2,3.7},
                 {-8.8,9.6,2.2},{9.2,9.6,2.4}}) do
