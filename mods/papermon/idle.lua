@@ -1,6 +1,22 @@
 -- A stationary field still animates NPCs, foliage and water. Throttle only
 -- that background work; player and camera changes need the very next frame.
 local Idle={}
+-- Another character in the middle of a step needs every frame too, or a
+-- scripted walk past a waiting player is only drawn at the idle rate.
+local Objects
+local walked=-1
+function Idle.walking(now)
+    Objects=Objects or require("src.core.game3.objects")
+    for _,id in ipairs(Objects._order or {}) do
+        local o=Objects._byId[id]
+        if o and o.moving and o.visible and not o.hidden and not o.invisible then
+            walked=now
+            return true
+        end
+    end
+    -- Cover the single still tick between two steps, and the resting pose.
+    return now>=walked and now-walked<.1
+end
 function Idle.frame(last,now,ctx,player,canReuse,def)
     if ctx.transition or player.moving or player.jumping then return end
     local same=last and last.x==ctx.cam.x and last.y==ctx.cam.y
