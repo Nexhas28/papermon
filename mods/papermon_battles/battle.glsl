@@ -59,7 +59,10 @@ vec4 effect(vec4 color,Image layer,vec2 uv,vec2 screen) {
         float rows=flood;
         vec2 e=abs(spot-vec2(120.,rows*.5))-vec2(119.5,rows*.5-.5);
         if (max(e.x,e.y)>0.) {
-            vec4 wash=min(min(corner(layer,.5,.5),corner(layer,239.5,.5)),min(corner(layer,.5,111.5),corner(layer,239.5,111.5)));
+            // A wash needs all four corners. Most frames have a clear first one.
+            vec4 wash=corner(layer,.5,.5);
+            if (wash.a<=.001) return c*color;
+            wash=min(min(wash,corner(layer,239.5,.5)),min(corner(layer,.5,111.5),corner(layer,239.5,111.5)));
             if (wash.a>.001) {
                 if (rows<160. && min(corner(layer,.5,159.5).a,corner(layer,239.5,159.5).a)>=wash.a-.01) {
                     rows=160.;

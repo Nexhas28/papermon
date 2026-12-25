@@ -50,12 +50,12 @@ Validating and packaging the mods — and running the engine-coupled tests (`tes
 
 ## Branches and pull requests
 
-- Branch from `origin/main`. Use a short prefixed name matching the repository's history: `fix/...`, `perf/...`, `feature/...`, `docs/...`, or `release/X.Y.Z` for releases.
+- Branch from `origin/main`. Use a short prefixed name matching the repository's history: `fix/...`, `perf/...`, `feature/...`, `docs/...`, `test/...`, `ci/...`, `chore/...`, or `release/X.Y.Z` for releases.
 - Keep each pull request focused on a single concern.
 - Write clear, sentence-case PR titles describing what changed (for example, *Stop repeated terrain rebuilds when entering towns at wide zoom*).
-- Run `make check` before opening a PR. GitHub Actions ([`.github/workflows/test.yml`](.github/workflows/test.yml)) runs `make check` (rejecting any skipped tests) and `make pack BASE=fixture` on every PR to `main`.
+- Run `make check` before opening a PR and fill in [`.github/pull_request_template.md`](.github/pull_request_template.md). GitHub Actions ([`.github/workflows/test.yml`](.github/workflows/test.yml)) runs `make check` (rejecting any skipped tests) and `make pack BASE=fixture` on every PR and push to `main`.
 - Do not bump the `version` field in `mods/papermon/manifest.json` or `mods/papermon_battles/manifest.json` in ordinary PRs: merging a higher version in `mods/papermon/manifest.json` to `main` automatically publishes a GitHub release, and bumping `mods/papermon_battles/manifest.json` alone breaks shared versioning across both mods.
-- For bug reports, use the existing issue form in [`.github/ISSUE_TEMPLATE/bug_report.yml`](.github/ISSUE_TEMPLATE/bug_report.yml).
+- Use the issue forms in [`.github/ISSUE_TEMPLATE/bug_report.yml`](.github/ISSUE_TEMPLATE/bug_report.yml) for bug reports and [`.github/ISSUE_TEMPLATE/feature_request.yml`](.github/ISSUE_TEMPLATE/feature_request.yml) for feature requests.
 
 ## Release procedure
 
