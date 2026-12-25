@@ -15,6 +15,7 @@ local Message=require("src.ui.game3.message")
 local Stack=require("src.ui.game3.stack")
 local World=require("src.core.game3.map")
 local SafeArea=require("src.core.SafeArea")
+local FaithfulRes=require("src.core.FaithfulRes")
 local Arena=module("arena")
 local Animated=module("animated")
 local Pics=require("src.core.game3.battle.pic_coords")
@@ -116,7 +117,15 @@ function Battle.dispose()
     local Props=module("arenaprops")
     if Props and Props.dispose then Props.dispose() end
 end
+-- FAITHFUL RATIO sets a new window mode, which empties every canvas. The host
+-- counts these. A venue's floor and shadows are painted only once, so without
+-- this they would stay black in the next battle there.
+local windowMode=FaithfulRes.modeSerial
 local function setup()
+    if windowMode~=FaithfulRes.modeSerial then
+        windowMode=FaithfulRes.modeSerial
+        Battle.dispose()
+    end
     if layers then return end
     local code=assert(mod:read("battle.glsl"))
     local set,data

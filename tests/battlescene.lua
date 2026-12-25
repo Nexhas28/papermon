@@ -277,6 +277,15 @@ do
     assert(host.ui.bounceOffset("mon",1)==1,"changed the opponent's offset")
     -- The host skipped the rest of that frame. The next one starts clean.
     assert(Battle.prepare({player=fighter}) and hooked==1,"hooked the window twice")
+    -- A new window mode empties every canvas, also those painted only once.
+    do
+        local dispose,drops=Arena.dispose,0
+        Arena.dispose=function() drops=drops+1 end
+        host.FaithfulRes.modeSerial,keep.FaithfulRes=1,{modeSerial=1}
+        assert(Battle.prepare({player=fighter}) and drops==1,"kept empty canvases after a new window mode")
+        assert(Battle.prepare({player=fighter}) and drops==1,"rebuilt the scene without a new window mode")
+        Arena.dispose=dispose
+    end
     bag=true
     assert(not Battle.prepare({player=fighter}),"covered the native bag")
     untouched()
