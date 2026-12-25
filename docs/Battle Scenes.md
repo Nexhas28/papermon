@@ -6,9 +6,14 @@ An add-on for Papermon. Single battles in FireRed and LeafGreen take place insid
 
 You need [Papermon](https://github.com/Nexhas28/papermon/releases/latest) 1.10.7 or newer, Gen1Recomp 0.4.20 or newer, and your own FireRed or LeafGreen import. LeafGreen requires Papermon 1.11.1 or newer.
 
+On Windows, macOS, Linux, Android and Xbox, you also need your own Pokémon Black or White: an untrimmed `.nds` dump of the cartridge. No ROM or game data is included. The launcher can’t import it on iOS, Switch or PS4, so the add-on works without it there.
+
 1. Install and enable Papermon for your game first.
 2. Download `papermon_battles-1.12.7.zip` from the [same release as Papermon](https://github.com/Nexhas28/papermon/releases/latest) and drop it onto **Mods** in the Gen1Recomp launcher.
 3. Enable **Papermon • Battle Scenes** for the same game. It does not load without Papermon.
+4. In the launcher’s settings, open **Extra Importers**, choose Pokémon Black or White and select your dump. Then start the game.
+
+Without the import in step 4, battles stay in 2D and the first battle after you start the game shows a message that says what to import.
 
 If you have Battle Scenes 1.1.0 or earlier, install the new ZIP manually once. From 1.12.1 onward, choose **Check for updates** in **Mods** to check both mods. They share a version number and release page but install separately.
 
@@ -26,9 +31,9 @@ Gen1Recomp still runs the battle and draws every move, so the rules and the timi
 
 ## Animated Pokémon
 
-Import Pokémon Black or White under **Extra Importers** in the Gen1Recomp launcher to see both Pokémon with their animations, and your own from head to toe. On computers, the add-on fills in the poses between the original frames. The Pokémon and moving scenery animate at up to 30 frames per second. This leaves the game’s controls, menus and move effects at their usual speed. Phones show the original poses against a still background.
+With the Pokémon Black or White import, you see both Pokémon with their animations, and your own from head to toe. On computers, the add-on fills in the poses between the original frames. The Pokémon and moving scenery animate at up to 30 frames per second. This leaves the game’s controls, menus and move effects at their usual speed. Phones show the original poses against a still background.
 
-Without the import, the game uses its own sprites. Both games crop back sprites at the waist, so they stand at the lower edge of the screen. A mod that replaces the game’s sprites works too: tall Pokémon keep their full height, and animated ones keep a steady size.
+On iOS, Switch and PS4, battles use the game’s own sprites. So do Unown, Spinda, Castform and Deoxys everywhere, because the import has only one look of each. Both games crop back sprites at the waist, so they stand at the lower edge of the screen. A mod that replaces the game’s sprites works too: tall Pokémon keep their full height, and animated ones keep a steady size.
 
 ## Turn it off
 

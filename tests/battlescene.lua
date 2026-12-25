@@ -572,12 +572,16 @@ do
     local asked,left,disposed,failed=0,0,0,0
     local parts={["battle.lua"]="return {prepare=function(st) return st() end,leave=function() LEFT() end,fail=function() FAILED() end,dispose=function() DISPOSE() end}"}
     local entry=setmetatable({love={graphics={isActive=function() return true end,getCanvasFormats=function() return {depth24=true} end}},
-        require=function() return {level=function(id) assert(id=="papermon:hd") return level end} end},{__index=_G})
+        require=function(name)
+            if name=="src.core.Platform" then return {detect=function() return {os="Linux"} end} end
+            return {level=function(id) assert(id=="papermon:hd") return level end}
+        end},{__index=_G})
     entry.load=function(source,name)
         return setfenv(assert(load(source,name)),{LEFT=function() left=left+1 end,FAILED=function() failed=failed+1 end,DISPOSE=function() disposed=disposed+1 end})
     end
     setfenv(assert(loadfile("mods/papermon_battles/main.lua")),entry)({
         read=function(_,name) return parts[name] end,
+        packs={info=function() return {version="1.0.0"} end},
         options={define=function(_,rows)
             for _,row in ipairs(rows) do
                 if row.type=="toggle" then options[row.key]=row.default end
@@ -590,7 +594,7 @@ do
                 hud=callback
             elseif name=="core.quit_to_launcher" then
                 quit=callback
-            else
+            elseif name~="render.hud" then
                 error("unexpected hook: "..tostring(name))
             end
         end}})
@@ -609,6 +613,71 @@ do
     local beforeLeft,beforeDisposed=left,disposed
     assert(quit and quit(function() return "done" end)=="done","did not delegate quit_to_launcher")
     assert(left==beforeLeft+1 and disposed==beforeDisposed+1,"did not leave and dispose battle on quit_to_launcher")
+end
+
+-- Where the launcher can import Black or White, battles stay in 2D without it
+-- and the first one says what to import. Elsewhere the game's sprites do.
+do
+    local function run(os,installed,option,level)
+        local now,drawn,fonts,looked=100,{},0,0
+        local font={getWrap=function(_,text) return 200,{text} end,getHeight=function() return 12 end,release=function() fonts=fonts-1 end}
+        local graphics={isActive=function() return true end,getCanvasFormats=function() return {depth24=true} end,
+            newFont=function() fonts=fonts+1 return font end,printf=function(text) drawn[#drawn+1]=text end}
+        for _,name in ipairs({"push","origin","setScissor","setShader","setBlendMode","setColor","rectangle","setFont","pop"}) do graphics[name]=noop end
+        local taken=0
+        local entry=setmetatable({love={graphics=graphics,timer={getTime=function() return now end}},
+            require=function(name)
+                if name=="src.core.Platform" then return {detect=function() return {os=os} end} end
+                return {level=function() return level or 1 end}
+            end},{__index=_G})
+        entry.load=function() return function() return {prepare=function() taken=taken+1 return true end,leave=noop} end end
+        local hooks={}
+        setfenv(assert(loadfile("mods/papermon_battles/main.lua")),entry)({
+            read=function() return "" end,
+            packs={info=function(_,importer,pack)
+                assert(importer=="gen5_bw" and pack=="battle_sprites")
+                looked=looked+1
+                if installed then return {version="1.0.0"} end
+                return nil,"missing"
+            end},
+            options={define=noop,get=function() return option~=false end},
+            hooks={wrap=function(_,name,callback) hooks[name]=callback end}})
+        local passed=0
+        local function hud(width,height)
+            local before=#drawn
+            hooks["render.hud"](function() passed=passed+1 end,nil,{width=width or 1280,height=height or 720})
+            return drawn[before+1]
+        end
+        local function battle() return hooks["battle.status_hud_visible"](function() return true end,{}) end
+        assert(not hud(),"spoke before a battle")
+        local visible=battle()
+        battle()
+        local text=hud()
+        assert(not text or hud(480,360)==text and fonts==1,"leaked a font on a resize")
+        now=109.9
+        assert((hud()~=nil)==(text~=nil))
+        now=110.1
+        assert(not hud() and fonts==0,"the message stays")
+        battle()
+        assert(not hud() and looked<=1,"nags or looks again in every battle")
+        assert(passed==(text and 6 or 5),"swallowed another mod's HUD")
+        return visible,text,taken
+    end
+    for _,os in ipairs({"Windows","Linux","OS X","Android","UWP"}) do
+        local visible,text,taken=run(os,false)
+        assert(visible==true and taken==0,"took a battle without the import on "..os)
+        assert(text and text:find("Black or White",1,true) and text:find("Extra Importers",1,true),"no message on "..os)
+        visible,text,taken=run(os,true)
+        assert(visible==false and taken>0 and not text,"ignored the import on "..os)
+    end
+    for _,os in ipairs({"iOS","NX","PS4","Unknown"}) do
+        local visible,text,taken=run(os,false)
+        assert(visible==false and taken>0 and not text,"requires an import that can't be made on "..os)
+    end
+    local visible,text=run("Linux",false,false)
+    assert(visible==true and not text,"spoke with battle scenes off")
+    visible,text=run("Linux",false,true,0)
+    assert(visible==true and not text,"spoke with Papermon off")
 end
 
 -- The light follows the hour that Papermon draws, and stays full without one.
