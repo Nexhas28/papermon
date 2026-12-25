@@ -92,6 +92,53 @@ do
     props.dispose()
 end
 
+-- A tall view can see the open ends of the hanging spires. Check the
+-- full rotated models against the rectangular roof.
+do
+    local arena=module("arena")
+    local roof=module("arenaprops").form("caveRoof",module("arenaforms").caveRoof)
+    local function bounds(form,x,z,size,o)
+        local c,s=math.cos(o.turn or 0),math.sin(o.turn or 0)
+        local inf=math.huge
+        local b={left=inf,right=-inf,near=inf,far=-inf,low=inf,high=-inf,bottom=-inf}
+        for _,v in ipairs(form.vertices) do
+            local px=x+size*(v[1]*c+v[3]*s)
+            local pz=z+size*(v[3]*c-v[1]*s)
+            local py=o.y+size*v[2]*(o.tall or 1)
+            b.left,b.right=math.min(b.left,px),math.max(b.right,px)
+            b.near,b.far=math.min(b.near,pz),math.max(b.far,pz)
+            b.low,b.high=math.min(b.low,py),math.max(b.high,py)
+            if pz>0 then
+                local _,row=arena.project(px,py,pz)
+                b.bottom=math.max(b.bottom,row)
+            end
+        end
+        return b
+    end
+    for _,name in ipairs({"icecave","icecavepool","league.ice","cave","cavepool"}) do
+        local ceiling,spires=nil,{}
+        Venues[name].place(function(form,x,z,size,o)
+            if form==roof then
+                assert(o.cast==false,name..": roof blocks the light")
+                ceiling=bounds(form,x,z,size,o)
+            elseif o and (o.tall or 1)<0 then
+                spires[#spires+1]=bounds(form,x,z,size,o)
+            end
+        end)
+        assert(ceiling and #spires>0,name..": missing hanging spires or roof")
+        -- Reach past the top of a full 9:16 view, while staying out of the
+        -- 16:9 safe area (and out of the 4:3 view in the icy caves).
+        local _,nearRow=arena.project(0,ceiling.low,math.max(1,ceiling.near))
+        local top=name:match("^icecave") and (arena.H-arena.W*3/4)/2 or 0
+        assert(nearRow<(arena.H-arena.W*16/9)/2 and ceiling.bottom<top,name..": roof outside its frame")
+        for _,p in ipairs(spires) do
+            assert(ceiling.left<p.left and ceiling.right>p.right and ceiling.far>p.far and ceiling.near<p.near,
+                name..": spire outside the roof")
+            assert(p.high>ceiling.high and p.low<ceiling.low,name..": exposed root or buried tip")
+        end
+    end
+end
+
 -- Reuse a still backdrop until the view changes. Water in a basin moves
 -- even in an indoor venue, and a change of daylight needs only the lens.
 do
@@ -292,8 +339,9 @@ do
     host.anim.present=function() return {} end
     host.anim.stage=function() return {} end
     host.anim.beginParticleFrame,host.anim.drawParticles=noop,noop
-    local bag,bottom=false,true
+    local bag,help,bottom=false,false,true
     host.bag_menu.isOpen=function() return bag end
+    host.help_system.isOpen=function() return help end
     host.ui.bottomUIVisible=function() return bottom end
     local opened
     Arena.open=function(name) opened=name;return true end
@@ -346,6 +394,25 @@ do
     assert(Battle.prepare({player=fighter}),"lost the scene with the bag on the companion screen")
     bag=false
     assert(Battle.prepare({player=fighter}) and hooked==1,"lost the scene after cancelling the bag")
+    -- Gear moves the party, a summary and the berries as well. An evolution
+    -- stays on the game's screen, even while Gear shows its messages.
+    local layers={}
+    host.stack.drawOrder=function() return layers end
+    host.stack.fullscreen=function() return #layers>0 end
+    for _,step in ipairs({{true,"party"},{true,"summary"},{true,"berry_pouch"},{false,"evolution_scene"},{false,"pokedex"},
+            {false,"evolution_scene","party"}}) do
+        layers={}
+        for i=2,#step do layers[i-1]={id=step[i],fullscreen=true} end
+        bottom=false
+        assert(not Battle.prepare({player=fighter})==not step[1],"wrong scene with "..step[2].." and the companion screen")
+        bottom=true
+        assert(not Battle.prepare({player=fighter}),"covered the game's own "..step[2])
+    end
+    layers={}
+    help,bottom=true,false
+    assert(not Battle.prepare({player=fighter}),"covered the help screen")
+    help,host.stack.drawOrder,host.stack.fullscreen=false,nil,nil
+    assert(Battle.prepare({player=fighter}) and hooked==1,"lost the scene after the menus closed")
     bottom=true
     -- Both sides and the backdrop keep the same sample even if loading
     -- the first sprite takes longer than one animation frame.

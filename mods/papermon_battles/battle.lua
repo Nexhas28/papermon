@@ -178,23 +178,35 @@ function Battle.venue(map,terrain)
     return ground
 end
 
--- A menu that fills the screen keeps the game's own layout.
-local screens,bag
+-- A menu that fills the screen keeps the game's own layout, unless Kanto Gear
+-- shows it on its companion display. These go there along with the bottom
+-- panel. Any other screen stays, even while Gear shows its messages.
+local movable={bag=true,berry_pouch=true,party=true,summary=true}
+local screens
 local function covered()
-    if Stack.fullscreen and Stack.fullscreen() then return true end
+    local full=Stack.fullscreen and Stack.fullscreen()
+    local open=full
     if not screens then
         -- The bag never reports itself as full screen during a battle.
         screens={}
-        for _,name in ipairs({"bag_menu","berry_pouch","party_menu","summary_menu","pokedex","help_system"}) do
+        for name,id in pairs({bag_menu="bag",berry_pouch="berry_pouch",party_menu="party",summary_menu="summary",
+            pokedex="pokedex",help_system="help"}) do
             local ok,screen=pcall(require,"src.ui.game3."..name)
-            if ok and type(screen)=="table" and screen.isOpen then
-                if name=="bag_menu" then bag=screen else screens[#screens+1]=screen end
-            end
+            if ok and type(screen)=="table" and screen.isOpen then screens[id]=screen end
         end
     end
-    for _,screen in ipairs(screens) do if screen.isOpen() then return true end end
-    -- Kanto Gear moves the bag along with the bottom panel to its companion display.
-    if bag and bag.isOpen() then return not Ui.bottomUIVisible or Ui.bottomUIVisible()~=false end
+    for id,screen in pairs(screens) do
+        if screen.isOpen() then
+            if not movable[id] then return true end
+            open=true
+        end
+    end
+    if not open then return false end
+    if not Ui.bottomUIVisible or Ui.bottomUIVisible()~=false then return true end
+    for _,layer in ipairs(full and Stack.drawOrder() or {}) do
+        if layer.fullscreen and not movable[layer.id] then return true end
+    end
+    return false
 end
 
 local function aim(to) G.setCanvas(to) end

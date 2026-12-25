@@ -270,7 +270,7 @@ local function sunlight(centre,slope,extent,now,shadowCentre,walker,people,props
         if not dynamic and lastSun.filtered then return shadowCentre end
         -- Reuse the combined map only after comparing the actual packed
         -- vertices and atlas. Water and foliage still draw at display rate.
-        if samePoses and people and lastSun.people==people and not props then return shadowCentre end
+        if samePoses and dynamic and lastSun.people==people and lastSun.props==(props and true) then return shadowCentre end
         if dynamic then
             light:send("moment",now%7200)
             light:send("walkAt",walker)
@@ -278,7 +278,7 @@ local function sunlight(centre,slope,extent,now,shadowCentre,walker,people,props
     else
         lastSun=scenerySun(centre,slope,extent,now,shadowCentre,walker,across)
     end
-    lastSun.filtered,lastSun.people=nil,nil
+    lastSun.filtered,lastSun.people,lastSun.props=nil,nil,nil
     G.setBlendMode("replace","premultiplied")
     if mobile and not dynamic then
         -- With no extra casters, sample the clean scenery directly.
@@ -301,7 +301,7 @@ local function sunlight(centre,slope,extent,now,shadowCentre,walker,people,props
     end
     floorShadows(slope,extent)
     lastSun.filtered=not dynamic
-    if dynamic and not props then lastSun.people=people end
+    if dynamic then lastSun.people,lastSun.props=people,props and true end
     return shadowCentre
 end
 local function resolveSun(centre,slope,extent,t,shadowCentre,walker,people,props)

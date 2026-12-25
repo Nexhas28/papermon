@@ -359,9 +359,10 @@ local function stationary(m,g,obj,gid,px,py,phase,opts,grid,tx,tz)
     append(g,old.marks)
     local props=old.body.props
     -- Prop.upload replaces the shape with its GPU mesh in the live batch.
+    -- The placements stay shared, so a later prop must not join this run.
     for _,p in ipairs(props.draws) do
         local calls=m.props.draws
-        calls[#calls+1]={p[1],p[2],p[3],hideReflection=p.hideReflection}
+        calls[#calls+1]={p[1],p[2],p[3],hideReflection=p.hideReflection,shared=true}
     end
 end
 local npcOpts={}
@@ -602,13 +603,14 @@ function A.update(ctx,grid,bounds,reset,frame,prior,motion)
     local painted=painting
     if painting then lg.pop();painting=false end
     if not ok then error(m) end
-    if frame and not grid.dx and atlas==poses and not m.tags and #m.props.draws==0 then
+    local props=Props.upload(m.props)
+    if frame and not grid.dx and atlas==poses and not m.tags then
         frame.body,frame.marks,frame.outline,frame.painted=m,g,outline,painted
         -- The last upload is still bound. In particular, do not rotate
         -- either stream if the next idle sample has identical vertices.
         frame.matched=not reset and Idle.poses(frame,prior)
         if frame.matched then
-            return #m.vertices>0 and oldActors or nil,#g.vertices>0 and oldGround or nil,outline
+            return #m.vertices>0 and oldActors or nil,#g.vertices>0 and oldGround or nil,outline,props
         end
     end
     if grid.dx then
@@ -633,7 +635,7 @@ function A.update(ctx,grid,bounds,reset,frame,prior,motion)
     if (grid.outdoor or grid.cave) and not grid.dx and not FieldView.hideActors and Sprites.prefetch and Sprites._loaded then
         Props.prepare(grid,World.world,Sprites)
     end
-    return actors,ground,outline,Props.upload(m.props),m.tags
+    return actors,ground,outline,props,m.tags
 end
 
 function A.warmup()

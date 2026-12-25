@@ -4,6 +4,7 @@
 local _,module=...
 local Mesh,P=module("mesh"),module("parts")
 local Ships=module("vessels")
+local Idle=module("idle")
 local cache=setmetatable({},{__mode="k"})
 local unit={getDimensions=function() return 1,1 end}
 local sin,cos,pi=math.sin,math.cos,math.pi
@@ -570,6 +571,7 @@ local function prototype(sheet,spec,checkpoint)
     if spec[3](p)==false then return end
     for _,v in ipairs(shape.vertices) do if v[9]==21 then v[9]=22 end end
     shape.bounds=Mesh.bounds(shape)
+    shape.live=not Idle.fixed(shape.vertices)
     cache[sheet]=shape
     return shape
 end
@@ -644,7 +646,7 @@ function Prop.place(batch,id,sheet,x,y,z,u,v,opts)
     -- Keep event order for two silhouettes that share an edge.
     local list=batch.draws
     local run=list[#list]
-    if run and run[1]==shape and run.hideReflection==opts.hideReflection then
+    if run and not run.shared and run[1]==shape and run.hideReflection==opts.hideReflection then
         run[2]=run[2]+1
         run[3][run[2]]=args
     else
@@ -664,7 +666,7 @@ function Prop.upload(batch)
             shape.gpu:setTexture(batch.texture)
             shape.texture=batch.texture
         end
-        row[1]=shape.gpu
+        row[1],row.live=shape.gpu,shape.live
     end
     return batch
 end
