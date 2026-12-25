@@ -15,6 +15,7 @@ local Message=require("src.ui.game3.message")
 local Stack=require("src.ui.game3.stack")
 local World=require("src.core.game3.map")
 local SafeArea=require("src.core.SafeArea")
+local FaithfulRes=require("src.core.FaithfulRes")
 local Arena=module("arena")
 local Animated=module("animated")
 local Pics=require("src.core.game3.battle.pic_coords")
@@ -116,7 +117,15 @@ function Battle.dispose()
     local Props=module("arenaprops")
     if Props and Props.dispose then Props.dispose() end
 end
+-- FAITHFUL RATIO sets a new window mode, which empties every canvas. The host
+-- counts these. A venue's floor and shadows are painted only once, so without
+-- this they would stay black in the next battle there.
+local windowMode=FaithfulRes.modeSerial
 local function setup()
+    if windowMode~=FaithfulRes.modeSerial then
+        windowMode=FaithfulRes.modeSerial
+        Battle.dispose()
+    end
     if layers then return end
     local code=assert(mod:read("battle.glsl"))
     local set,data
@@ -178,23 +187,35 @@ function Battle.venue(map,terrain)
     return ground
 end
 
--- A menu that fills the screen keeps the game's own layout.
-local screens,bag
+-- A menu that fills the screen keeps the game's own layout, unless Kanto Gear
+-- shows it on its companion display. These go there along with the bottom
+-- panel. Any other screen stays, even while Gear shows its messages.
+local movable={bag=true,berry_pouch=true,party=true,summary=true}
+local screens
 local function covered()
-    if Stack.fullscreen and Stack.fullscreen() then return true end
+    local full=Stack.fullscreen and Stack.fullscreen()
+    local open=full
     if not screens then
         -- The bag never reports itself as full screen during a battle.
         screens={}
-        for _,name in ipairs({"bag_menu","berry_pouch","party_menu","summary_menu","pokedex","help_system"}) do
+        for name,id in pairs({bag_menu="bag",berry_pouch="berry_pouch",party_menu="party",summary_menu="summary",
+            pokedex="pokedex",help_system="help"}) do
             local ok,screen=pcall(require,"src.ui.game3."..name)
-            if ok and type(screen)=="table" and screen.isOpen then
-                if name=="bag_menu" then bag=screen else screens[#screens+1]=screen end
-            end
+            if ok and type(screen)=="table" and screen.isOpen then screens[id]=screen end
         end
     end
-    for _,screen in ipairs(screens) do if screen.isOpen() then return true end end
-    -- Kanto Gear moves the bag along with the bottom panel to its companion display.
-    if bag and bag.isOpen() then return not Ui.bottomUIVisible or Ui.bottomUIVisible()~=false end
+    for id,screen in pairs(screens) do
+        if screen.isOpen() then
+            if not movable[id] then return true end
+            open=true
+        end
+    end
+    if not open then return false end
+    if not Ui.bottomUIVisible or Ui.bottomUIVisible()~=false then return true end
+    for _,layer in ipairs(full and Stack.drawOrder() or {}) do
+        if layer.fullscreen and not movable[layer.id] then return true end
+    end
+    return false
 end
 
 local function aim(to) G.setCanvas(to) end
@@ -290,8 +311,14 @@ local function measure(image,sp,form,shiny,pid,mon)
     if sized and sized.mon==mon and sized.sp==sp and sized.form==form and sized.shiny==shiny and sized.pid==pid then
         return sized.box
     end
-    local box=Size.measure(image)
-    sized=box and {mon=mon,sp=sp,form=form,shiny=shiny,pid=pid,box=box}
+    -- An error here would pass through the host's own drawing, which then gives
+    -- up its layered picture until the game restarts.
+    local ok,box=pcall(Size.measure,image)
+    if not ok then
+        print("[papermon_battles] Sprite size: "..tostring(box))
+        box=false
+    end
+    sized=box~=nil and {mon=mon,sp=sp,form=form,shiny=shiny,pid=pid,box=box}
     return box
 end
 
@@ -403,6 +430,10 @@ end
 
 local unwrap
 local seen={}
+-- An error leaves the rest of its battle to the original picture. The next
+-- battle tries again, unless three in a row have failed.
+local current,lost,worked
+local failures=0
 -- Papermon shares its finished field only while nobody composes the window,
 -- so the hook goes with the first frame that has no battle in it.
 function Battle.leave()
@@ -412,29 +443,36 @@ function Battle.leave()
     if unwrap then unwrap();unwrap=nil end
 end
 
+function Battle.fail(err)
+    lost,worked,failures=true,false,failures+1
+    Battle.leave()
+    Battle.dispose()
+    print("[papermon_battles] Back to the original battles: "..tostring(err))
+end
+
 -- The host asks this once, right before it draws a battle. Returns true when
 -- the scene takes this frame, and with it the names and HP bars.
 function Battle.prepare(st)
     if target then release() end
     pending,target=nil,nil
-    if Battle.failed or not st or st.double or st.safari or st.facility or st.ghostBattle or st.oldManTutorial or st.pokedude
+    if st~=current then
+        if worked then failures=0 end
+        current,lost,worked=st,false,false
+    end
+    if lost or failures>=3 or not st or st.double or st.safari or st.facility or st.ghostBattle or st.oldManTutorial or st.pokedude
         or st.link or st.multi or covered() then return end
     local name=Battle.venue(World.current,Bg.terrainId())
     if not name then return end
     setup()
-    if not Arena.open(name) then return end
+    if not Arena.open(name) then lost=true;return end
     if not unwrap then
         -- Run inside Kanto Gear (-1000) so it still updates its menus and
         -- messages when we finish the frame without calling nextFrame.
         unwrap=mod.hooks:wrap("render.compose",function(nextFrame,renderer,ctx)
             local ok,drawn=pcall(Battle.compose,ctx)
-            if ok and drawn then return true end
-            if not ok then
-                Battle.failed=true
-                print("[papermon_battles] Back to the original battles: "..tostring(drawn))
-            end
+            if ok and drawn then worked=true;return true end
             local result=nextFrame(renderer,ctx)
-            Battle.leave()
+            if ok then Battle.leave() else Battle.fail(drawn) end
             return result
         end,-1001)
     end

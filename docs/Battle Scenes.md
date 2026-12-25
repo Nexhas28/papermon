@@ -14,7 +14,7 @@ If you have Battle Scenes 1.1.0 or earlier, install the new ZIP manually once. F
 
 ## The scenes
 
-The place decides the scene: Viridian Forest, open routes, long grass, lakes, the sea, beaches, mountains, Mt. Ember, caves, houses, the offices of Silph Co., hideouts, the Pokémon Tower and the dojo each have their own, and so do all eight gyms, the Elite Four and the Champion. Outdoors the scene follows the time of day that Papermon shows when another mod keeps a clock.
+The place decides the scene: Viridian Forest, open routes, long grass, lakes, the sea, beaches, mountains, Mt. Ember, caves, the icy caves of Seafoam Islands and Icefall Cave, houses, the offices of Silph Co., hideouts and the Power Plant, the Pokémon Tower and the dojo each have their own, and so do all eight gyms, the Elite Four and the Champion. Outdoors the scene follows the time of day that Papermon shows when another mod keeps a clock.
 
 By default, each Pokémon’s size follows its height in the Pokédex. Heights near a person’s keep their true proportions. The smallest and largest Pokémon are brought closer together, so that a Diglett stays visible and an Onix still fits.
 

@@ -363,3 +363,37 @@ world.mapImage=image()
 assert(render() and focus[1]==4 and focus[2]==3)
 pipeline.invalidate()
 print("Crystal route geometry, scrolling, block edits and map changes passed")
+
+-- The host retires a pipeline for the session when its drawWorld throws.
+-- A refused canvas may cost a frame, but the room must then come back,
+-- including at the size it had before the failed resize.
+do
+    local real,refuse=G.newCanvas,false
+    local target
+    local printed=0
+    G.newCanvas=function()
+        if refuse then error("out of graphics memory",0) end
+        return {release=function(self) self.released=true end}
+    end
+    G.setCanvas=function(set) target=set[1] end
+    env.print=function() printed=printed+1 end
+    local function frame()
+        local ok,result=pcall(render)
+        assert(ok,"one failed frame retired the Crystal pipeline: "..tostring(result))
+        return result
+    end
+    assert(frame()==target)
+    refuse,ctx.width=true,800
+    assert(frame()==nil and frame()==nil,"a failed frame must leave the view to the host")
+    assert(printed==1,"a repeated failure must be reported once")
+    refuse=false
+    assert(frame()==target and not target.released,"the room did not come back")
+    refuse,ctx.width=true,1024
+    assert(frame()==nil)
+    refuse,ctx.width=false,800
+    assert(frame()==target and not target.released,"drew into a released canvas")
+    G.newCanvas,G.setCanvas,env.print=real,noop,nil
+    ctx.width=1024
+    pipeline.invalidate()
+end
+print("Crystal recovery after a refused canvas passed")

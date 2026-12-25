@@ -32,6 +32,8 @@ local function prepare(w,h,width,height,level,dpi,outdoor)
     if project and project.w==w and project.h==h and project.width==width and project.height==height
         and project.outdoor==outdoor and project.level==level and project.dpi==dpi then return project end
     if canvas then canvas:release() end
+    -- If the new canvas is refused, returning to the old size must not reuse this one.
+    canvas,project=nil,nil
     local span=outdoor and height or math.max(height+.6,(width+1.6)*h/w)
     local cam=Camera.new(nil,level==1 and 1 or 3,h/span,span)
     local focus={width/2,height/2}

@@ -70,7 +70,37 @@ do
     room.paintVersion=1
     assert(not reuse(pose()),"edited atlas reused")
     room.paintVersion=nil
-    sun.filtered=false
+
+    -- Rooms with item balls or boulders rest too, until one of them
+    -- moves, changes its sprite, joins, leaves or starts to animate.
+    local ball,boulder={},{}
+    local function stocked()
+        local f=pose()
+        f.body.props={draws={{ball,2,{{{1,0,2,1},{1,1,1},{0,272}},{{4,0,2,1},{1,1,1},{16,272}}}},
+            {boulder,1,{{{6,0,3,1},{1,1,1},{32,272}}},hideReflection=true}}}
+        return f
+    end
+    assert(not reuse(stocked()),"new prop skipped")
+    local empty=base
+    base=stocked()
+    sun.filtered,sun.props=false,true
+    Idle.unchanged(base,nil,sun,-1)
+    assert(reuse(stocked()),"room with resting props redrawn")
+    assert(not reuse(pose()),"collected item stayed in the room")
+    local function changed(why,edit)
+        local f=stocked()
+        edit(f.body.props.draws)
+        assert(not reuse(f),why)
+    end
+    changed("pushed boulder froze",function(d) d[2][3][1][1][1]=6.1 end)
+    changed("stale prop spacing",function(d) d[1][3][1][2][3]=.9 end)
+    changed("stale prop texture",function(d) d[1][3][2][3][1]=48 end)
+    changed("replaced prop skipped",function(d) d[2][1]=ball end)
+    changed("missing prop in a run",function(d) d[1][2]=1 end)
+    changed("stale prop reflection",function(d) d[2].hideReflection=nil end)
+    changed("animated prop froze",function(d) d[2].live=true end)
+    changed("stale prop order",function(d) d[1],d[2]=d[2],d[1] end)
+    base,sun.props=empty,nil
     assert(not reuse(pose()),"moving casters ignored")
 end
 -- Older hosts start the claimed field white; current hosts already provide
@@ -368,6 +398,14 @@ do
     step(10,false,body)
     step(11,false,body)
     assert(clears==6 and copies==6 and masks==9 and filtered==environment,"did not restore clean room lighting")
+    -- Matching props keep their combined map. Any mismatch replaces it.
+    step(12,false,body,{})
+    step(13,true,body,{})
+    assert(copies==7 and masks==10 and filtered==combined,"rebuilt matching prop shadows")
+    step(14,false,body,{})
+    assert(copies==8 and masks==11,"kept a moved prop's shadow")
+    step(15,true,body)
+    assert(copies==8 and masks==12 and filtered==environment,"kept a removed prop's shadow")
 
     -- A reused shader must lose the outdoor tint on entering a room or cave.
     modules.timeofday.api.register("clock",function() return 22 end)
@@ -2491,6 +2529,12 @@ do
     assert(paints==5 and builds==8 and uploaded[1]==x and uploaded[3]==z,"connected pose drifted or repainted")
     cached.update(ctx,grid)
     assert(uploaded[1]+12==x and uploaded[3]+40==z,"pose retained the previous map origin")
+    -- An escalator redraw keeps the same grid and texture. The actor atlas
+    -- must start from the same slot as it would on a fresh room build.
+    grid.revision=1
+    cached.update(ctx,grid)
+    cached.update(ctx,grid)
+    assert(paints==6,"layout edit did not repack the pose exactly once")
     -- Mods add upright actors here even when no field effect is running.
     -- They need a contact shadow indoors, and flat grass covers stay out.
     local extra,size,drawn

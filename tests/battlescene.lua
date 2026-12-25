@@ -92,17 +92,75 @@ do
     props.dispose()
 end
 
+-- A tall view can see the open ends of the hanging spires. Check the
+-- full rotated models against the rectangular roof.
+do
+    local arena=module("arena")
+    local roof=module("arenaprops").form("caveRoof",module("arenaforms").caveRoof)
+    local function bounds(form,x,z,size,o)
+        local c,s=math.cos(o.turn or 0),math.sin(o.turn or 0)
+        local inf=math.huge
+        local b={left=inf,right=-inf,near=inf,far=-inf,low=inf,high=-inf,bottom=-inf}
+        for _,v in ipairs(form.vertices) do
+            local px=x+size*(v[1]*c+v[3]*s)
+            local pz=z+size*(v[3]*c-v[1]*s)
+            local py=o.y+size*v[2]*(o.tall or 1)
+            b.left,b.right=math.min(b.left,px),math.max(b.right,px)
+            b.near,b.far=math.min(b.near,pz),math.max(b.far,pz)
+            b.low,b.high=math.min(b.low,py),math.max(b.high,py)
+            if pz>0 then
+                local _,row=arena.project(px,py,pz)
+                b.bottom=math.max(b.bottom,row)
+            end
+        end
+        return b
+    end
+    for _,name in ipairs({"icecave","icecavepool","league.ice","cave","cavepool"}) do
+        local ceiling,spires=nil,{}
+        Venues[name].place(function(form,x,z,size,o)
+            if form==roof then
+                assert(o.cast==false,name..": roof blocks the light")
+                ceiling=bounds(form,x,z,size,o)
+            elseif o and (o.tall or 1)<0 then
+                spires[#spires+1]=bounds(form,x,z,size,o)
+            end
+        end)
+        assert(ceiling and #spires>0,name..": missing hanging spires or roof")
+        -- Reach past the top of a full 9:16 view, while staying out of the
+        -- 16:9 safe area (and out of the 4:3 view in the icy caves).
+        local _,nearRow=arena.project(0,ceiling.low,math.max(1,ceiling.near))
+        local top=name:match("^icecave") and (arena.H-arena.W*3/4)/2 or 0
+        assert(nearRow<(arena.H-arena.W*16/9)/2 and ceiling.bottom<top,name..": roof outside its frame")
+        for _,p in ipairs(spires) do
+            assert(ceiling.left<p.left and ceiling.right>p.right and ceiling.far>p.far and ceiling.near<p.near,
+                name..": spire outside the roof")
+            assert(p.high>ceiling.high and p.low<ceiling.low,name..": exposed root or buried tip")
+        end
+    end
+end
+
 -- Reuse a still backdrop until the view changes. Water in a basin moves
 -- even in an indoor venue, and a change of daylight needs only the lens.
 do
     local draws,lens,instances=0,nil,0
     local light,shadow,failShadow,warning
-    local function arena(renderer,instanced)
+    local function arena(renderer,instanced,resolution,nx)
+        local objects={made=0,live=0,peak=0}
+        local function track(object)
+            objects.made,objects.live=objects.made+1,objects.live+1
+            objects.peak=math.max(objects.peak,objects.live)
+            function object:release()
+                assert(not self.released,"released a venue object twice")
+                self.released=true
+                objects.live=objects.live-1
+            end
+            return object
+        end
         local graphics=setmetatable({
             getRendererInfo=function() return renderer end,
             getSupported=function() return {instancing=instanced} end,
-            newCanvas=function(w,h) return {w=w,h=h,setFilter=noop,setMipmapFilter=noop,setWrap=noop,generateMipmaps=noop,release=noop} end,
-            newMesh=function() return {setVertexMap=noop,attachAttribute=noop,release=noop} end,
+            newCanvas=function(w,h) return track({w=w,h=h,setFilter=noop,setMipmapFilter=noop,setWrap=noop,generateMipmaps=noop}) end,
+            newMesh=function() return track({setVertexMap=noop,attachAttribute=noop}) end,
             newShader=function() return {hasUniform=function() return true end,
                 send=function(_,name,value)
                     if name=="lens" then lens=value end
@@ -115,10 +173,15 @@ do
             end,
             drawInstanced=function(_,count) draws,instances=draws+1,instances+count end,
         },{__index=function() return noop end})
-        local loader=setmetatable({love={graphics=graphics},print=function(message) warning=message end},{__index=_G})
-        return setfenv(assert(loadfile("mods/papermon_battles/arena.lua")),loader)({read=function() return "" end},module)
+        local loader=setmetatable({love={graphics=graphics},print=function(message) warning=message end,
+            require=function(name)
+                if name=="src.core.Platform" then return {isNX=function() return nx end} end
+                assert(name=="src.core.FaithfulRes")
+                return assert(resolution)
+            end},{__index=_G})
+        return setfenv(assert(loadfile("mods/papermon_battles/arena.lua")),loader)({read=function() return "" end},module),objects
     end
-    local desktop=arena("OpenGL")
+    local desktop,resources=arena("OpenGL")
     assert(desktop.open("gym.rock"))
     local image=desktop.draw(1280,720,1,0,0,1)
     assert(image.w==1280 and image.h==720)
@@ -141,11 +204,31 @@ do
     local opened=desktop.open("mountain")
     failShadow=false
     assert(not opened and light==Venues.mountain.light and warning:find("simulated shadow failure",1,true))
-    assert(desktop.open("forest"))
+    local before=resources.made
+    assert(desktop.open("forest") and resources.made==before,"lost the active venue on a failed build")
     desktop.draw(1280,720,1,0,0,3)
     assert(light==Venues.forest.light,"kept the failed venue's light")
+    -- One error does not rule a venue out. Three in a row do.
+    assert(desktop.open("mountain"),"never tried a venue again after one error")
+    assert(desktop.open("forest"))
+    failShadow=true
+    for _=1,3 do warning=nil;assert(not desktop.open("mountain") and warning) end
+    warning,failShadow=nil,false
+    assert(not desktop.open("mountain") and not warning,"kept building a broken venue")
+    assert(desktop.open("cave"))
+    before=resources.made
+    assert(desktop.open("forest") and resources.made>before,"cached a second venue without a mode serial")
 
-    local phone,shade=arena("OpenGL ES"),{.1,.2,.3}
+    local resolution={modeSerial=0}
+    -- Docking changes the Switch display without changing the mode serial.
+    local console,owned=arena("OpenGL ES",false,resolution,true)
+    assert(console.open("cave") and console.open("icecave"))
+    before=owned.made
+    assert(console.open("cave") and owned.made>before,"trusted an unchanged mode serial on Switch")
+    console.dispose()
+
+    local phone,objects=arena("OpenGL ES",false,resolution)
+    local shade={.1,.2,.3}
     assert(phone.open("forest"))
     phone.draw(1280,720,1,0,0,1,shade)
     draws=0
@@ -154,6 +237,38 @@ do
     shade[2]=.4
     phone.draw(1280,720,1,0,0,3,shade)
     assert(draws==1,"missed changed daylight or redrew all the models")
+
+    -- Switching back reuses the venue, but the shared picture and lighting
+    -- must follow the active scene. A third venue evicts the older one.
+    local first=objects.live
+    assert(phone.open("cave"))
+    phone.draw(1280,720,1,0,0,4)
+    assert(light==Venues.cave.light)
+    local made=objects.made
+    draws=0
+    assert(phone.open("forest") and objects.made==made and draws==0,"rebuilt the previous venue")
+    phone.draw(1280,720,1,0,0,5,shade)
+    assert(draws>1 and light==Venues.forest.light,"kept the cave picture or lighting")
+    objects.peak=0
+    assert(phone.open("route") and objects.live==first+objects.made-made,"kept a third venue")
+    assert(objects.peak==objects.live,"built a third venue before evicting the oldest")
+    made=objects.made
+    assert(phone.open("forest") and objects.made==made,"evicted the more recent venue")
+    assert(phone.open("cave") and objects.made>made,"reused an evicted venue")
+
+    -- Setting the display mode clears canvases even at the same size.
+    local old=phone.draw(1280,720,1,0,0,6)
+    resolution.modeSerial=1
+    assert(phone.open("forest") and old.released,"kept the previous venue or sheet across a display reset")
+    old=phone.draw(1280,720,1,0,0,7)
+    assert(objects.live==first,"kept a cleared venue after a display reset")
+    resolution.modeSerial=2
+    assert(phone.open("forest") and old.released,"kept the active venue across a display reset")
+    assert(phone.open("cave"))
+    made=objects.made
+    assert(phone.open("forest") and objects.made==made,"stopped reusing venues after a display reset")
+    phone.dispose()
+    assert(objects.live==0,"leaked a canvas or mesh on disposal")
 
     -- Keep a case where only some copies of the same model cast shadows,
     -- even when the real venues use separate models for roof and floor.
@@ -192,6 +307,8 @@ do
         {"FR_SEAFOAM_ISLANDS_1F",7,"icecave"},{"FR_SEAFOAM_ISLANDS_B4F",4,"icecavepool"},{"FR_SEAFOAM_ISLANDS_B3F",5,"icecavepool"},
         {"FR_FOUR_ISLAND_ICEFALL_CAVE_B1F",7,"icecave"},{"FR_FOUR_ISLAND_ICEFALL_CAVE_ENTRANCE",4,"icecavepool"},
         {"FR_FOUR_ISLAND_ICEFALL_CAVE_BACK",5,"icecavepool"},{"FR_CERULEAN_CAVE_1F",5,"cavepool"},
+        -- Only cave and water ground turns icy; the buildings there keep their own scene.
+        {"FR_SEAFOAM_ISLANDS_1F",8,"indoors"},{"FR_FOUR_ISLAND_ICEFALL_CAVE_ENTRANCE",8,"indoors"},
         {"FR_MT_MOON_1F",7,"cave"},{"FR_MT_MOON_1F",4,"cavepool"},{"FR_MT_MOON_1F",5,"cavepool"},
         {"FR_ROCK_TUNNEL_1F",7,"cave"},{"FR_ROCK_TUNNEL_1F",4,"cavepool"},{"FR_ROCK_TUNNEL_1F",5,"cavepool"},
         {"FR_VICTORY_ROAD_1F",7,"cave"},{"FR_VICTORY_ROAD_1F",4,"cavepool"},{"FR_VICTORY_ROAD_1F",5,"cavepool"},
@@ -229,8 +346,9 @@ do
     host.anim.present=function() return {} end
     host.anim.stage=function() return {} end
     host.anim.beginParticleFrame,host.anim.drawParticles=noop,noop
-    local bag,bottom=false,true
+    local bag,help,bottom=false,false,true
     host.bag_menu.isOpen=function() return bag end
+    host.help_system.isOpen=function() return help end
     host.ui.bottomUIVisible=function() return bottom end
     local opened
     Arena.open=function(name) opened=name;return true end
@@ -275,6 +393,15 @@ do
     assert(host.ui.bounceOffset("mon",1)==1,"changed the opponent's offset")
     -- The host skipped the rest of that frame. The next one starts clean.
     assert(Battle.prepare({player=fighter}) and hooked==1,"hooked the window twice")
+    -- A new window mode empties every canvas, also those painted only once.
+    do
+        local dispose,drops=Arena.dispose,0
+        Arena.dispose=function() drops=drops+1 end
+        host.FaithfulRes.modeSerial,keep.FaithfulRes=1,{modeSerial=1}
+        assert(Battle.prepare({player=fighter}) and drops==1,"kept empty canvases after a new window mode")
+        assert(Battle.prepare({player=fighter}) and drops==1,"rebuilt the scene without a new window mode")
+        Arena.dispose=dispose
+    end
     bag=true
     assert(not Battle.prepare({player=fighter}),"covered the native bag")
     untouched()
@@ -283,6 +410,25 @@ do
     assert(Battle.prepare({player=fighter}),"lost the scene with the bag on the companion screen")
     bag=false
     assert(Battle.prepare({player=fighter}) and hooked==1,"lost the scene after cancelling the bag")
+    -- Gear moves the party, a summary and the berries as well. An evolution
+    -- stays on the game's screen, even while Gear shows its messages.
+    local layers={}
+    host.stack.drawOrder=function() return layers end
+    host.stack.fullscreen=function() return #layers>0 end
+    for _,step in ipairs({{true,"party"},{true,"summary"},{true,"berry_pouch"},{false,"evolution_scene"},{false,"pokedex"},
+            {false,"evolution_scene","party"}}) do
+        layers={}
+        for i=2,#step do layers[i-1]={id=step[i],fullscreen=true} end
+        bottom=false
+        assert(not Battle.prepare({player=fighter})==not step[1],"wrong scene with "..step[2].." and the companion screen")
+        bottom=true
+        assert(not Battle.prepare({player=fighter}),"covered the game's own "..step[2])
+    end
+    layers={}
+    help,bottom=true,false
+    assert(not Battle.prepare({player=fighter}),"covered the help screen")
+    help,host.stack.drawOrder,host.stack.fullscreen=false,nil,nil
+    assert(Battle.prepare({player=fighter}) and hooked==1,"lost the scene after the menus closed")
     bottom=true
     -- Both sides and the backdrop keep the same sample even if loading
     -- the first sprite takes longer than one animation frame.
@@ -338,6 +484,59 @@ do
         assert(panels==step[3],"wrong message background during Oak's dialogue")
     end
     Battle.leave()
+
+    -- An error gives the rest of that battle to the game. The next battle
+    -- tries again, and only three in a row turn the scenes off.
+    local kept=Battle
+    loaded.battle=nil
+    Battle=module("battle")
+    local broken,said=false
+    env.print=function(message) said=message end
+    Arena.draw=function()
+        if broken then error("simulated lost canvas") end
+        return {getWidth=function() return 1280 end,getHeight=function() return 720 end}
+    end
+    local function frame()
+        if not Battle.prepare(st) then return "native" end
+        host.bg.draw()
+        host.ui.voiceoverDim()
+        return present(function() return "native" end,nil,ctx)
+    end
+    local open,dispose,drops=Arena.open,Arena.dispose,0
+    Arena.dispose=function() drops=drops+1 end
+    local function battle(fails)
+        st={}
+        host.ui._st,broken,said=st,false,nil
+        local first=frame()
+        if not fails then return first==true end
+        broken=true
+        local before=drops
+        assert(frame()=="native" and said:find("simulated lost canvas",1,true),"hid an error")
+        assert(drops==before+1,"a failed battle kept its graphics objects")
+        broken,said=false,nil
+        assert(frame()=="native" and not said and hooked==0,"tried a failed battle again")
+        assert(host.bg.draw==keep.bg.draw,"a failed battle kept the game's functions")
+        return first==true
+    end
+    assert(battle(true) and battle(true),"one error turned the scenes off for good")
+    assert(battle() and battle(true) and battle(true),"a battle without an error did not clear the count")
+    -- These two showed the scene before the error, and still count.
+    assert(battle(true) and not battle(),"kept trying after three errors in a row")
+    -- A venue gets one try in each battle, so one battle can't use up all three.
+    loaded.battle=nil
+    Battle=module("battle")
+    st={}
+    host.ui._st,broken=st,false
+    local tries=0
+    Arena.open=function() tries=tries+1;return false end
+    assert(frame()=="native" and frame()=="native" and tries==1,"tried a failed venue again in the same battle")
+    Arena.open,st=open,{}
+    host.ui._st=st
+    assert(frame()==true,"a failed venue outlasted its battle")
+    Battle.leave()
+    Arena.dispose=dispose
+    env.print,loaded.battle=nil,kept
+    Battle.leave()
     cards.begin,cards.card,cards.message=begin,card,message
     Arena.draw,host.ui._st=draw,nil
 end
@@ -370,12 +569,12 @@ end
 -- leaves it to a mod that hides the names and HP bars to show it its own way.
 do
     local level,option,hud,quit=1,true,nil,nil
-    local asked,left,disposed=0,0,0
-    local parts={["battle.lua"]="return {prepare=function(st) return st() end,leave=function() LEFT() end,dispose=function() DISPOSE() end}"}
+    local asked,left,disposed,failed=0,0,0,0
+    local parts={["battle.lua"]="return {prepare=function(st) return st() end,leave=function() LEFT() end,fail=function() FAILED() end,dispose=function() DISPOSE() end}"}
     local entry=setmetatable({love={graphics={isActive=function() return true end,getCanvasFormats=function() return {depth24=true} end}},
         require=function() return {level=function(id) assert(id=="papermon:hd") return level end} end},{__index=_G})
     entry.load=function(source,name)
-        return setfenv(assert(load(source,name)),{LEFT=function() left=left+1 end,DISPOSE=function() disposed=disposed+1 end})
+        return setfenv(assert(load(source,name)),{LEFT=function() left=left+1 end,FAILED=function() failed=failed+1 end,DISPOSE=function() disposed=disposed+1 end})
     end
     setfenv(assert(loadfile("mods/papermon_battles/main.lua")),entry)({
         read=function(_,name) return parts[name] end,
@@ -405,7 +604,8 @@ do
     assert(hud(shown,ask) and asked==1 and left==3,"ignored its own switch")
     option=true
     entry.print=noop
-    assert(hud(shown,error) and hud(shown,ask) and asked==1,"kept trying after an error")
+    assert(hud(shown,error) and failed==1,"did not report an error to the battle")
+    assert(hud(shown,ask)==false and asked==2,"one error turned the scenes off for good")
     local beforeLeft,beforeDisposed=left,disposed
     assert(quit and quit(function() return "done" end)=="done","did not delegate quit_to_launcher")
     assert(left==beforeLeft+1 and disposed==beforeDisposed+1,"did not leave and dispose battle on quit_to_launcher")
@@ -504,6 +704,15 @@ do
     assert(measured==7,"missed a form change or measured it twice")
     draw(1,true)
     assert(measured==8,"missed a shiny sprite change")
+    -- An error in the middle of the game's own drawing must not reach it.
+    local said
+    env.print=function(message) said=message end
+    Size.measure=function() measured=measured+1;error("simulated lost canvas") end
+    enemy.species=25
+    draw()
+    draw()
+    assert(measured==9 and said:find("simulated lost canvas",1,true),"measured a broken sprite every frame")
+    env.print=nil
     Battle.leave()
     Size.measure,host.ui.sidePic,host.bg.terrainId=measure,sidePic,ground
 end

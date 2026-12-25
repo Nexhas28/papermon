@@ -22,11 +22,14 @@ end
 -- Only known, time-independent room materials in light.glsl qualify.
 -- Leave flowing water, wind, outdoor light and new materials on the live path.
 local fixed={[-4]=true,[-3]=true,[-2]=true,[-1]=true,[0]=true,[5]=true,[6]=true,
-    [21]=true,[22]=true,[27]=true,[29]=true}
+    [16]=true,[21]=true,[22]=true,[27]=true,[29]=true}
+function Idle.fixed(vertices)
+    for _,v in ipairs(vertices) do if not fixed[v[9]] then return false end end
+    return true
+end
 function Idle.room(g,m)
     if g.outdoor or g.cave or g.water or g.overlook or g.instances or not g.whole then return false end
-    for _,v in ipairs(m.vertices) do if not fixed[v[9]] then return false end end
-    return true
+    return Idle.fixed(m.vertices)
 end
 
 -- Compare the actual packed poses, including texture coordinates, hidden
@@ -46,15 +49,31 @@ local function sameMesh(a,b)
     end
     return true
 end
+-- Item balls, boulders and signs are submitted as whole models. Compare the
+-- uploaded mesh, placement and atlas slot of each one in drawing order.
+local function sameProps(a,b)
+    a,b=a and a.draws or {},b and b.draws or {}
+    if #a~=#b then return false end
+    for i,p in ipairs(a) do
+        local q=b[i]
+        if p.live or p[1]~=q[1] or p[2]~=q[2] or p.hideReflection~=q.hideReflection then return false end
+        for j=1,p[2] do
+            local x,y=p[3][j],q[3][j]
+            if x~=y and not (equal(x[1],y[1]) and equal(x[2],y[2]) and equal(x[3],y[3])) then return false end
+        end
+    end
+    return true
+end
 function Idle.poses(frame,last)
     return last and frame.body and last.body and not frame.painted
         and (frame.outline==last.outline or frame.outline and last.outline and equal(frame.outline,last.outline))
         and sameMesh(frame.body,last.body) and sameMesh(frame.marks,last.marks)
+        and sameProps(frame.body.props,last.body.props)
 end
 function Idle.unchanged(frame,last,sun,radius)
     frame.sun,frame.radius=sun,radius
     frame.paintVersion=sun.grid.paintVersion
-    return frame.matched and last.sun==sun and sun.filtered and last.paintVersion==frame.paintVersion
+    return frame.matched and last.sun==sun and (sun.filtered or sun.props) and last.paintVersion==frame.paintVersion
         and last.radius==radius
 end
 return Idle
