@@ -10,8 +10,9 @@ local B={}
 local importers={Windows=true,["OS X"]=true,Linux=true,Android=true,UWP=true}
 function B.canImport(os) return importers[os]==true end
 
+local ready=false
 function B.missing()
-    return B.canImport(require("src.core.Platform").detect().os)
+    return not ready and B.canImport(require("src.core.Platform").detect().os)
         and mod.packs:info("gen5_bw","battle_sprites")==nil
 end
 
@@ -23,7 +24,7 @@ end
 
 -- Look again in each new battle until the import is there. Explain once, in the
 -- first battle that would have had a scene.
-local asked,ready={},false
+local asked={}
 local started
 function B.blocks(st)
     if not ready and st~=asked then
@@ -39,11 +40,35 @@ local seconds=15
 local message="Battle Scenes needs Pokémon Black or White. Import your untrimmed NDS dump under Extra Importers "
     .."in the launcher. Battles stay in 2D until then. SELECT or tap here to close."
 local font,fontSize,box
-local held=true
 function B.close()
     if started then started=false end
     if font then font:release() end
     font,box=nil,nil
+end
+
+-- The message belongs to its battle and goes when that ends.
+local function showing()
+    if not started then return false end
+    if not ready and started+seconds>love.timer.getTime() and require("src.core.game3.battle").isActive() then return true end
+    B.close()
+    return false
+end
+
+-- Runs before the game sees a new press. The SELECT that closes the message
+-- stops here, as the move list would use it to swap moves.
+function B.step(game)
+    local input=game and game.input
+    if not box or not input or not input.pressQueue or not showing() then return end
+    -- The host may also read controllers directly, after this. Do that first.
+    if input.pollPads then input:pollPads() end
+    local queue,taken=input.pressQueue,false
+    for i=#queue,1,-1 do
+        if queue[i]=="select" then
+            table.remove(queue,i)
+            taken=true
+        end
+    end
+    if taken then B.close() end
 end
 
 -- Where the host draws a battle, from top to bottom. In a tall window that isn't
@@ -55,12 +80,8 @@ local function picture(view)
     return rects.uoy,rects.uvph
 end
 
-function B.draw(game,view)
-    if not started then return end
-    local left=started+seconds-love.timer.getTime()
-    local down=game and game.input and game.input:isDown("select") or false
-    if left<=0 or ready or down and not held then return B.close() end
-    held=down
+function B.draw(view)
+    if not showing() then return end
     local G=love.graphics
     local gameY,gameHeight=picture(view)
     local size=math.max(12,math.floor(math.min(gameHeight/26,view.width/40)))
@@ -78,7 +99,7 @@ function B.draw(game,view)
     if top<size then top=gameY+gameHeight*59.5/160-height*.5 end
     local y=math.floor(top+size*.2)
     box={x=x-size*.5,y=top,w=width+size,h=height}
-    local alpha=math.min(1,left/.4)
+    local alpha=math.min(1,(started+seconds-love.timer.getTime())/.4)
     G.push("all")
     G.origin()
     G.setScissor()
@@ -93,7 +114,7 @@ function B.draw(game,view)
 end
 
 function B.pressed(ev)
-    if not box or ev.phase~="pressed" then return false end
+    if not box or ev.phase~="pressed" or not showing() then return false end
     local x,y=ev.gameX or ev.x,ev.gameY or ev.y
     if not x or not y or x<box.x or y<box.y or x>box.x+box.w or y>box.y+box.h then return false end
     B.close()

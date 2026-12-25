@@ -593,7 +593,7 @@ do
                 hud=callback
             elseif name=="core.quit_to_launcher" then
                 quit=callback
-            elseif name~="render.hud" and name~="input.pointer" and name~="ui.options.rows" then
+            elseif name~="render.hud" and name~="input.pointer" and name~="input.step" and name~="ui.options.rows" then
                 error("unexpected hook: "..tostring(name))
             end
         end}})
@@ -619,7 +619,7 @@ end
 do
     local function start(os,installed,set)
         set=set or {}
-        local h={now=100,drawn=0,fonts=0,looked=0,taken=0,passed=0,installed=installed,select=false}
+        local h={now=100,drawn=0,fonts=0,looked=0,taken=0,passed=0,installed=installed,active=true,depth=0,queue={}}
         -- About as wide and tall as LÖVE's own font.
         local size
         local font={getHeight=function() return math.ceil(size*1.17) end,release=function() h.fonts=h.fonts-1 end,
@@ -632,12 +632,15 @@ do
             newFont=function(px) h.fonts,size=h.fonts+1,px return font end,
             rectangle=function(_,x,y,w,height) h.box={x=x,y=y,w=w,h=height} end,
             printf=function(text) h.drawn=h.drawn+1 h.text=text end}
-        for _,name in ipairs({"push","origin","setScissor","setShader","setBlendMode","setColor","setFont","pop"}) do
+        for _,name in ipairs({"origin","setScissor","setShader","setBlendMode","setColor","setFont"}) do
             graphics[name]=noop
         end
+        function graphics.push() h.depth=h.depth+1 end
+        function graphics.pop() h.depth=h.depth-1 end
         local entry=setmetatable({love={graphics=graphics,timer={getTime=function() return h.now end}}},{__index=_G})
         entry.require=function(name)
             if name=="src.core.Platform" then return {detect=function() return {os=os} end} end
+            if name=="src.core.game3.battle" then return {isActive=function() return h.active end} end
             if name=="src.core.game3.display" then return {planesBroken=set.broken} end
             if name=="src.render.Renderer" then
                 assert(not set.broken,"asked a renderer the host has given up on")
@@ -668,7 +671,19 @@ do
                 return nil,"missing or out of range"
             end},
             options={define=noop,get=function() return set.option~=false end},
-            hooks={wrap=function(_,name,callback) hooks[name]=callback end}})
+            hooks={wrap=function(_,name,callback,priority)
+                hooks[name]=callback
+                assert(name~="render.hud" or priority==1000,"another mod could cover the message")
+            end}})
+        -- The keys and the touch buttons queue a press, and the host may find a
+        -- controller's press only when it looks. The game gets what is left.
+        function h.press(...)
+            h.queue={...}
+            local game={input={pressQueue=h.queue,pollPads=function() h.queue[#h.queue+1]=h.pad h.pad=nil end}}
+            hooks["input.step"](noop,game,1/60)
+            if h.pad then game.input.pollPads() end
+            return table.concat(h.queue," ")
+        end
         function h.battle(st) return hooks["battle.status_hud_visible"](function() return true end,st or {}) end
         function h.view(width,height)
             local scale=math.min(width/240,height/160)
@@ -682,8 +697,8 @@ do
             h.place=h.view(width or 1280,height or 720)
             if not set.broken and view.height>view.width then view.gameY=view.gameY*.6 end
             hooks["render.hud"](function() h.passed=h.passed+1 end,
-                {input={isDown=function(_,button) return button=="select" and h.select end}},
-                view)
+                {},view)
+            assert(h.depth==0,"left the graphics stack changed")
             return h.drawn>before
         end
         function h.tap(x,y,phase)
@@ -736,17 +751,35 @@ do
     assert(h.battle()==true and not h.hud(),"nags in every battle")
     assert(h.passed==5,"swallowed another mod's HUD")
 
-    -- SELECT closes it, unless it was already held. So does a tap on it.
-    h=start("Linux",false)
-    h.battle()
-    h.select=true
-    assert(h.hud() and h.hud(),"a held button closed the message unread")
-    h.select=false
-    assert(h.hud())
-    h.select=true
-    assert(not h.hud() and h.fonts==0,"SELECT did not close the message")
-    h.battle()
-    assert(not h.hud())
+    -- SELECT closes it without reaching the game, where it would swap moves.
+    -- Other buttons and later presses of SELECT are the game's.
+    for _,pad in ipairs({false,true}) do
+        h=start("Linux",false)
+        assert(h.press("select")=="select")
+        h.battle()
+        assert(h.press("select")=="select" and h.hud(),"closed the message before it was there")
+        assert(h.press("a","up")=="a up" and h.hud(),"took another button")
+        if pad then h.pad="select" end
+        assert(h.press("a",not pad and "select" or nil)=="a","SELECT also reached the game")
+        assert(not h.hud() and h.fonts==0,"SELECT did not close the message")
+        assert(h.press("select")=="select","kept taking SELECT")
+        h.battle()
+        assert(not h.hud())
+    end
+
+    -- It goes when its battle ends, and takes no press or tap after that.
+    for _,last in ipairs({"hud","press","tap"}) do
+        h=start("Linux",false)
+        h.battle()
+        assert(h.hud())
+        h.active=false
+        if last=="press" then assert(h.press("select")=="select","took SELECT outside a battle") end
+        if last=="tap" then assert(h.tap(640,268)=="passed","took a tap outside a battle") end
+        assert(not h.hud() and h.fonts==0,"the message outlives its battle")
+        h.active=true
+        h.battle()
+        assert(not h.hud(),"the message came back in the next battle")
+    end
     h=start("Android",false)
     assert(h.tap(640,268)=="passed")
     h.battle()
@@ -791,7 +824,7 @@ do
     assert(h.battle(st)==true and h.hud(),"changed the picture in the middle of a battle")
     assert(h.battle()==false and h.taken==1 and not h.hud(),"ignored a later import")
     h.battle()
-    assert(h.looked==2,"keeps looking for an import it has")
+    assert(h.option("ON")=="ON" and h.looked==2,"keeps looking for an import it has")
 
     -- With the scenes or Papermon off, there is nothing to say.
     h=start("Linux",false,{option=false})

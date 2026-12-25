@@ -50,7 +50,11 @@ end,1000)
 -- Draw the message last, on top of what other mods add to the screen.
 mod.hooks:wrap("render.hud",function(nextHud,game,view)
     nextHud(game,view)
-    if imports.blackwhite then imports.blackwhite.draw(game,view) end
+    if imports.blackwhite then imports.blackwhite.draw(view) end
+end,1000)
+mod.hooks:wrap("input.step",function(nextStep,game,dt)
+    nextStep(game,dt)
+    if imports.blackwhite then imports.blackwhite.step(game) end
 end,1000)
 mod.hooks:wrap("input.pointer",function(nextPointer,game,ev)
     if imports.blackwhite and imports.blackwhite.pressed(ev) then return true end
