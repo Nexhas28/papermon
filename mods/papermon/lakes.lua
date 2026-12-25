@@ -216,6 +216,26 @@ local function lakePlan(g,maps)
     end
 end
 
+-- Successive patches of a field overlap, and a border cell keeps its owner
+-- for as long as the maps around it stay put. Remember the answers for
+-- the last arrangement. A build in progress holds on to its own.
+local capacity=32768
+local plan
+local function remembered(maps,island)
+    local last=plan and plan.island==island and #plan.maps==#maps and plan or nil
+    for i=1,last and #maps or 0 do
+        local a,b=last.maps[i],maps[i]
+        -- Harbours are told apart by their tiles, which a script can edit.
+        if a.layout~=b.layout or a.x~=b.x or a.z~=b.z or a.w~=b.w or a.h~=b.h or a.pair~=b.pair or a.beh~=b.beh
+            or a.border~=b.border or a.first~=b.first or island and a.revision~=b.revision then
+            last=nil
+            break
+        end
+    end
+    plan=last or {maps=maps,island=island,owners={},crosses={},count=0}
+    return plan
+end
+
 -- Only the imported outdoor borders participate. A single repeated
 -- ground tile, a two-cell pine and a forest canopy have different phases.
 -- Work in source coordinates so a camera move cannot move the shoreline.
@@ -224,6 +244,7 @@ local function coast(g,maps)
     local island=false
     for _,r in ipairs(maps) do
         local first=r.layout.borderMids[1]
+        r.first,r.revision=first,r.layout._revision or 0
         if r.border==0x276 or r.border==0x12b or r.pair=="sevii_outdoor" then island=true end
         if r.border==0x1d9 or r.border==0x276 or r.border==0x12b then
             sea[#sea+1]=r
@@ -267,15 +288,24 @@ local function coast(g,maps)
         return best,dist
     end
     local owner=Outskirts.owner(land)
-    return function(x,z)
+    local function settle(x,z)
         local _,d=nearest(land,x,z)
         local ocean,w=nearest(sea,x,z)
         -- Island shelves have finite width even on a side with no
         -- neighbouring ocean map. Mainland bays follow both banks.
-        local limit=island and 4 or w*.83
-        if d>limit then return ocean.layout,x-ocean.x,z-ocean.z,ocean.pair end
-        local source,cross=owner(x,z)
-        return source.layout,x-source.x,z-source.z,source.pair,cross
+        if d>(island and 4 or w*.83) then return ocean end
+        return owner(x,z)
+    end
+    local known=remembered(maps,island)
+    return function(x,z)
+        local key=z*8192+x
+        local r,cross=known.owners[key],known.crosses[key]
+        if not r then
+            r,cross=settle(x,z)
+            if known.count>=capacity then known.owners,known.crosses,known.count={},{},0 end
+            known.owners[key],known.crosses[key],known.count=r,cross,known.count+1
+        end
+        return r.layout,x-r.x,z-r.z,r.pair,cross
     end
 end
 
