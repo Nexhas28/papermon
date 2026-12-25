@@ -229,8 +229,9 @@ do
     host.anim.present=function() return {} end
     host.anim.stage=function() return {} end
     host.anim.beginParticleFrame,host.anim.drawParticles=noop,noop
-    local bag,bottom=false,true
+    local bag,help,bottom=false,false,true
     host.bag_menu.isOpen=function() return bag end
+    host.help_system.isOpen=function() return help end
     host.ui.bottomUIVisible=function() return bottom end
     local opened
     Arena.open=function(name) opened=name;return true end
@@ -283,6 +284,25 @@ do
     assert(Battle.prepare({player=fighter}),"lost the scene with the bag on the companion screen")
     bag=false
     assert(Battle.prepare({player=fighter}) and hooked==1,"lost the scene after cancelling the bag")
+    -- Gear moves the party, a summary and the berries as well. An evolution
+    -- stays on the game's screen, even while Gear shows its messages.
+    local layers={}
+    host.stack.drawOrder=function() return layers end
+    host.stack.fullscreen=function() return #layers>0 end
+    for _,step in ipairs({{true,"party"},{true,"summary"},{true,"berry_pouch"},{false,"evolution_scene"},{false,"pokedex"},
+            {false,"evolution_scene","party"}}) do
+        layers={}
+        for i=2,#step do layers[i-1]={id=step[i],fullscreen=true} end
+        bottom=false
+        assert(not Battle.prepare({player=fighter})==not step[1],"wrong scene with "..step[2].." and the companion screen")
+        bottom=true
+        assert(not Battle.prepare({player=fighter}),"covered the game's own "..step[2])
+    end
+    layers={}
+    help,bottom=true,false
+    assert(not Battle.prepare({player=fighter}),"covered the help screen")
+    help,host.stack.drawOrder,host.stack.fullscreen=false,nil,nil
+    assert(Battle.prepare({player=fighter}) and hooked==1,"lost the scene after the menus closed")
     bottom=true
     -- Both sides and the backdrop keep the same sample even if loading
     -- the first sprite takes longer than one animation frame.
