@@ -72,6 +72,7 @@ local function scene(ctx)
     local canvas=field.render(ctx)
     if canvas then return fx.finish(ctx,canvas) end
 end
+local function johto(ctx) return module("johto").render(ctx) end
 -- The host saves the position in this list, not the name.
 local levels = gen2 and {"OFF","3D","HGSS"} or {"OFF","3D","Original","HGSS"}
 local Pipelines = require("src.render.Pipelines")
@@ -98,7 +99,15 @@ mod.content.render_pipelines:register("papermon:hd", {
     -- every encounter. Only claim ownership on capable hardware.
     ownsField = ownsField, available = available,
     drawWorld = function(ctx)
-        if gen2 then return module("johto").render(ctx) end
+        if gen2 then
+            -- An error that reaches the host retires the pipeline for the
+            -- session. Leave this frame to the original view instead.
+            local ok,result=pcall(johto,ctx)
+            if ok then return result end
+            local line="[papermon] Original view for a frame: "..tostring(result)
+            if not failed[line] then failed[line]=true;print(line) end
+            return
+        end
         if ctx.generation ~= 3 then return end
         local fx=module("fieldfx")
         if ownsField and not hasDepth() then return fx.orient(fx.native(ctx)) end
