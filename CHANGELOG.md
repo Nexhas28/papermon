@@ -46,9 +46,7 @@
 
 ## 1.11.1
 
-- You can now explore LeafGreen in 3D. (@Nexhas28)
-- Battle Scenes now supports single battles in LeafGreen. (@Nexhas28)
-- Battles run more smoothly on phones and computers. (@Nexhas28)
+- Brings Papermon 1.12.0’s LeafGreen support and battle performance improvements to the 1.11 series. If you already have 1.12.0 or newer, keep it installed.
 
 ## 1.11.0
 
