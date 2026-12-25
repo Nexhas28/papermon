@@ -8,7 +8,7 @@ ADDON := mods/papermon_battles
 version = $(shell python3 -c 'import json; print(json.load(open("$(1)/manifest.json"))["version"])')
 
 LUA_TESTS := actors attachments battle battlescene camera catalogue cliffedges clinic_models entrances escalator facade_panes fieldfx folds furniture_models \
-             idle johto machine_models outdoor_models outskirts pipeline scenery shapes streaming terrain timeofday walls
+             idle johto machine_models outdoor_models outskirts pipeline powerplant scenery shapes streaming terrain timeofday walls
 PY_TESTS := shaders workspace_test
 
 .PHONY: check lint validate pack
