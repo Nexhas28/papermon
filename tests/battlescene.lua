@@ -1049,8 +1049,9 @@ do
         return {sprite={width=2,height=2,frames=2,columns=2,durations={6,6}}}
     end
     function packs:read(_,_,id) reads=reads+1;return id end
-    local texture={getWidth=function() return 4 end,getHeight=function() return 2 end,
-        getDimensions=function() return 4,2 end,setFilter=noop,setWrap=noop,setViewport=noop,release=noop,newImageData=noop}
+    local sheetW,sheetH=4,2
+    local texture={getWidth=function() return sheetW end,getHeight=function() return sheetH end,
+        getDimensions=function() return sheetW,sheetH end,setFilter=noop,setWrap=noop,setViewport=noop,release=noop,newImageData=noop}
     local graphics=setmetatable({
         getRendererInfo=function() return "OpenGL ES" end,
         newImage=function() return texture end,newQuad=function() return texture end,newCanvas=function() return texture end,
@@ -1087,6 +1088,22 @@ do
     for i=1,60 do assert(not side.update(fighter,7)) end
     assert(#requests==7 and reads==4,"retried a missing import every frame")
 
+    -- Five adjoining back poses, like Squirtle's sheet. A half-pixel origin
+    -- puts every sample between columns, including the previous pose's edge.
+    function packs:entry()
+        return {sprite={width=39,height=43,frames=5,columns=5,durations={5,5,5,5,5}}}
+    end
+    side.dispose()
+    sheetW,sheetH=195,43
+    local left,top,column
+    function graphics.translate(x,y) left,top=x,y end
+    function texture:setViewport(x) column=x end
+    assert(side.update(fighter,7,0) and side.update(fighter,7,5))
+    assert(column==78 and left*2==44 and top*2==85,"back pose samples between columns")
+    side.copy()
+    assert(column==78 and left==12 and top==21,"effect copy samples between columns")
+    sheetW,sheetH=4,2
+
     -- On desktop the two poses repeat forever at different ticks. A move
     -- that was still in progress when we skipped ahead cannot be reused.
     clock=0
@@ -1096,7 +1113,7 @@ do
     function packs:entry() return {sprite={cycleCapped=true,partsEntry="parts",partsPalette="normal"}} end
     local track={intro=0,period=12,runs={6,1,6,2},states={1,0,0,2,2,1,0,0,0, 1,0,0,2,2,2,0,0,0}}
     function packs:metadata()
-        return {format="gen5-parts",version=1,width=2,height=2,atlasWidth=4,atlasHeight=2,
+        return {format="gen5-parts",version=1,width=3,height=2,atlasWidth=4,atlasHeight=2,
             palettes={normal={0,0,0,0,255,255,255,255}},tracks={track},pieces={0,0,2,2,0,0,2,0,2,2,2,0}}
     end
     local solves,created,samples=0,0,{}
@@ -1124,6 +1141,7 @@ do
     -- One second at 120 Hz gives 30 pictures. Each six-tick move still
     -- takes a tenth of a second and has two in-between pictures.
     for i=0,119 do step(i/2,25) end
+    assert(left*2==62 and top*2==126,"desktop parts sample between columns")
     assert(#samples==30,"did not limit sprite animation to 30 fps")
     for i,t in ipairs(samples) do assert(near(t,(i-1)%3/3),"changed the speed of a move") end
     for tick=60,120 do step(tick,25) end
