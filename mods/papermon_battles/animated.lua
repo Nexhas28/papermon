@@ -293,11 +293,15 @@ local function size(s,density) return math.min(1/density,64/s.width,64/s.height)
 local function paint(canvas,s,pose,density)
     -- Stand the sprite in the middle of the lower edge.
     local scale=size(s,density)
+    local left=32-s.width*scale/2
+    -- At one texel per pixel, centring an odd width puts samples on column
+    -- boundaries. Snap to the pose grid so the neighbouring frame can't bleed in.
+    if scale==1/density then left=math.floor(left*density)/density end
     G.setCanvas(canvas)
     G.clear(0,0,0,0)
     G.origin()
     G.scale(canvas:getWidth()/64)
-    G.translate(32-s.width*scale/2,64-s.height*scale)
+    G.translate(left,64-s.height*scale)
     G.scale(scale)
     if s.kind=="parts" then return drawParts(s,pose) end
     s.quad:setViewport(pose%s.columns*s.width,math.floor(pose/s.columns)*s.height,s.width,s.height)
