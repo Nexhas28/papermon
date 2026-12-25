@@ -222,6 +222,7 @@ end)
 if not hasResolution or type(resolution)~="table" then resolution={} end
 local mode=resolution.modeSerial
 local boundScene
+-- How often a venue could not be built. Each battle there may try again.
 local failed={}
 -- Prepare a venue ahead of its first frame. Returns false when it can't.
 function A.open(name)
@@ -231,7 +232,7 @@ function A.open(name)
         mode=resolution.modeSerial
     end
     if open and open.name==name then return true end
-    if failed[name] or not Venues[name] then return false end
+    if (failed[name] or 0)>=3 or not Venues[name] then return false end
     -- Both a switch and a failed shadow pass invalidate the shared lighting.
     boundScene=nil
     if previous and previous.name==name then
@@ -244,10 +245,11 @@ function A.open(name)
     local ok,result=pcall(function() setup();return build(name) end)
     G.pop()
     if not ok then
-        failed[name]=true
+        failed[name]=(failed[name] or 0)+1
         print("[papermon_battles] Battle scene "..name..": "..tostring(result))
         return false
     end
+    failed[name]=nil
     -- Keep only the active venue if we cannot detect lost textures.
     if open and mode==nil then release(open);open=nil end
     previous,open=open,result
