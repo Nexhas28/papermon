@@ -40,6 +40,14 @@ vec2 lightingAt(highp vec2 uv,highp float depth,float defocus) {
     // between an actor and the floor. The weights sum to four.
     highp vec2 cell=uv*volumeSize;
     highp vec2 start=floor(cell-.5)-.5;
+    // Indoors the volume is mostly empty. Four filtered reads average the
+    // same sixteen texels, and neither channel is ever negative.
+    if (outdoors<.5) {
+        highp vec4 mid=(start.xyxy+vec4(.5,.5,2.5,2.5))/volumeSize.xyxy;
+        vec2 near=Texel(atmosphere,mid.xy).rg+Texel(atmosphere,mid.zy).rg
+                 +Texel(atmosphere,mid.xw).rg+Texel(atmosphere,mid.zw).rg;
+        if (near.x+near.y==0.) return vec2(0.);
+    }
     // The tent is separable, the depth test isn't. Compute eight axis
     // weights once but still test each of the sixteen original depths.
     highp vec4 x=start.x+vec4(0.,1.,2.,3.);

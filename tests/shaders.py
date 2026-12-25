@@ -112,7 +112,7 @@ const int W=96,H=72;
 struct Frame { vec3 at[H][W]; };
 static Frame atmosphere;
 static vec2 volumeSize={W,H};
-static float mist=1;
+static float mist=1,outdoors=0;
 typedef const Frame& Image;
 static const vec2 pixel={1.f/W,1.f/H};
 static vec3 texel(Image f,int x,int y) {
@@ -165,6 +165,22 @@ static void run() {
             float expected=mix(.25f*haze,air/max(sum,.001f),min(sum,1.f)*(1.f-blur));
             require(abs(got.x-expected)<.00001f && abs(got.y-occ/max(sum,1.f))<.00001f,"depth leak",got.x,expected);
         }
+    // Indoors the lens skips an empty neighbourhood. A single lit or
+    // shaded texel anywhere in the 4x4 footprint must still be gathered.
+    for (int x : {0,1,48,94,95}) for (int y : {0,1,36,70,71}) for (int channel=0;channel<2;channel++) {
+        for (auto& row : atmosphere.at) for (vec3& q : row) q=make3(0.f,0.f,.5f);
+        atmosphere.at[y][x]=make3(channel ? 0.f : .001f,channel ? .001f : 0.f,.5f);
+        for (int j=-12;j<=12;j++) for (int i=-12;i<=12;i++) {
+            vec2 uv=make2(x+.5f+i*.25f,y+.5f+j*.25f)/volumeSize;
+            if (min(uv.x,uv.y)<0.f || uv.x>1.f || uv.y>1.f) continue;
+            outdoors=1;
+            vec2 full=lightingAt(uv,.05f,.4f);
+            outdoors=0;
+            vec2 got=lightingAt(uv,.05f,.4f);
+            require(got.x==full.x && got.y==full.y,"skipped a lit texel",x+i*.25f,y+j*.25f);
+            if (std::abs(i)<8 && std::abs(j)<8) require(got.x+got.y>0.f,"lost a lone texel",x+i*.25f,y+j*.25f);
+        }
+    }
     const vec3 wall={.82f,.84f,.85f},grass={.52f,.64f,.42f},ink={.10f,.12f,.24f};
     // Compare slanted walls with their exact pixel coverage, both bare and
     // with a dark outline three pixels wide. Average several offsets because
@@ -428,6 +444,7 @@ with TemporaryDirectory() as folder:
                 check_es2(run, path, variant)
         if path.name == "lens.glsl":
             check(run, path, "#define RESOLVE_EDGES\n")
+            check_es2(run, path, "")
         if path.name == "arenalens.glsl":
             check(run, path, "#define GATHER\n")
             check_es2(run, path, "")
