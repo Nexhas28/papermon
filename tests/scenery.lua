@@ -2057,6 +2057,106 @@ do
     end
     behaviors.lava,behaviors.port=nil,nil
 end
+-- Patches of a field remember who owns the border between them. That must
+-- never outlive the arrangement it was worked out for.
+do
+    local behaviors=host["src.core.game3.scripting.interaction_scripts"].behaviors
+    local function modules()
+        return lakeSource({},function(name) return name=="outskirts" and outskirts or nil end)
+    end
+    behaviors.lava,behaviors.port,behaviors.dry={[0x276]=0x15},{[0x276]=0x15},{}
+    local reads=0
+    local function map(border,w,h)
+        local l=layout(border==0x71 and "lava" or "port")
+        l.width,l.height,l.borderMids,l.tiles=w,h,{border},{}
+        function l:midAt(x,z)
+            reads=reads+1
+            return self.tiles[z*64+x] or border
+        end
+        return l
+    end
+    -- An island tells its harbours apart by their tiles. A mainland does not.
+    for _,ocean in ipairs({0x276,0x1d9}) do
+        local island=ocean==0x276
+        local kept=modules()
+        local land,hill,sea=map(0x71,20,16),map(0x71,18,14),map(ocean,24,20)
+        local east,south={def={midLayout=hill},ox=20,oy=3},{def={midLayout=sea},ox=-2,oy=17}
+        local function plan(source,entries)
+            return select(3,source.plan({def={midLayout=land}},entries or {east,south}))
+        end
+        local function same(what,entries,fill)
+            local expected=plan(modules(),entries)
+            fill=fill or plan(kept,entries)
+            for z=-12,48 do
+                for x=-12,48 do
+                    local a,b,c,d,e=expected(x,z)
+                    local l,u,v,pair,cross=fill(x,z)
+                    assert(l==a and u==b and v==c and pair==d,what..": wrong owner")
+                    assert((cross and cross.layout)==(e and e.layout),what..": wrong second hillside")
+                    assert(not e or cross.x==e.x and cross.z==e.z and cross.w==e.w and cross.h==e.h,what..": moved hillside")
+                end
+            end
+        end
+        local first=plan(kept)
+        same("first patch",nil,first)
+        local again=plan(kept)
+        reads=0
+        for z=-12,48 do for x=-12,48 do again(x,z) end end
+        assert(reads==0,"settled a remembered border again")
+        same("next patch",nil,again)
+        -- A cut tree or a drained pool can turn a harbour back into a beach.
+        land.tiles[10*64],land._revision=0x276,1
+        same("edited tile")
+        hill.tiles[13*64+5],hill._revision=0x276,1
+        same("edited neighbour")
+        east.ox=21
+        same("moved map")
+        south.oy=18
+        same("moved sea")
+        same("another order",{south,east})
+        same("fewer maps",{south})
+        same("usual order")
+        land.width=9
+        same("narrower map")
+        land.width=20
+        same("full width")
+        land.height=7
+        same("shorter map")
+        land.height=16
+        same("full height")
+        local reloaded=map(0x71,18,14)
+        east.def={midLayout=reloaded}
+        same("reloaded map")
+        behaviors.dry=behaviors.lava
+        reloaded.pair="dry"
+        same("another sheet")
+        behaviors.dry={[0x71]=0x15}
+        same("reloaded behaviours")
+        -- Only a border of a single tile makes a hillside. Some others count
+        -- by their first tile.
+        for _,mids in ipairs({{0x71,2},{0x1c,2},{3,2},{0x71}}) do
+            reloaded.borderMids=mids
+            same("another border")
+        end
+        -- One patch can still be under way when another is planned.
+        local early=plan(kept)
+        early(-3,-3)
+        local old=plan(modules())
+        east.ox=24
+        same("planned between slices")
+        for x=-12,48 do
+            local a,b,c=old(x,-4)
+            local l,u,v=early(x,-4)
+            assert(l==a and u==b and v==c,"a new plan changed the patch under way")
+        end
+        -- Zoomed far out over a long walk, the record starts afresh.
+        local long=plan(kept)
+        for z=-100,99 do for x=-100,99 do long(x,z) end end
+        same("after a long walk",nil,long)
+        assert(island or first(0,40)==sea)
+    end
+    behaviors.lava,behaviors.port,behaviors.dry=nil,nil,nil
+end
 local home,nextMap={midLayout=layout("field")},{midLayout=layout("road")}
 World.world={{def=nextMap,ox=1,oy=0}}
 
