@@ -4,19 +4,23 @@ local mod=...
 local G=love.graphics
 local Dex=require("src.core.game3.pokedex_data")
 local S={}
-local min,max,floor,log,exp,tanh=math.min,math.max,math.floor,math.log,math.exp,math.tanh
+local min,max,floor=math.min,math.max,math.floor
 
--- Sizes in the 1280x720 scene for a height of 1.5 m, the largest width, and
--- how far apart the largest Pokémon may grow. In front there is less room.
-S.foe={tall=160,wide=400,grow=.68}
-S.own={tall=290,wide=560,grow=.44}
+-- Keep the original 1.65 m targets when Pokédex sizes are off.
+local function fixed(base,reach)
+    return base*math.exp(reach*math.tanh(math.log(1.65/1.5)/reach))
+end
 
--- Heights near a person's keep their true proportions. A Diglett is 0.2 m
--- and an Onix 8.8 m, so toward both ends the differences get smaller.
+-- Pixels per metre at each spot in the 1280x720 scene. Divide the distance
+-- from the horizon to the feet on level ground by the camera's eye height.
+S.foe={metre=(430-262)/1.9,cap=315,wide=400,fixed=fixed(160,.68)}
+S.own={metre=(622-262)/1.9,cap=450,wide=560,fixed=fixed(290,.44)}
+
+-- Keep a metre at scene scale. Bring smaller Pokémon closer to that height
+-- so they stay visible, and leave room for the largest ones above their feet.
 function S.tall(side,metres)
-    local x=log(metres/1.5)
-    local reach=x<0 and .75 or side.grow
-    return side.tall*exp(reach*tanh(x/reach))
+    local height=metres<1 and .45+.55*metres or 1+.8*(metres-1)
+    return min(side.cap,side.metre*height)
 end
 
 -- In metres, or nothing when the Pokédex has no height.
@@ -29,10 +33,13 @@ end
 -- Pixels of the scene for one pixel of a sprite of this size.
 function S.fit(side,species,box)
     if not box then return end
-    -- With Pokédex sizes off, give every species the stature of a 1.65 m Pokémon.
-    local metres=mod.options:get("pokedex_sizes")==false and 1.65 or S.height(species)
-    if not metres then return end
-    return min(S.tall(side,metres)/box.h,side.wide/box.w)
+    local height=side.fixed
+    if mod.options:get("pokedex_sizes")~=false then
+        local metres=S.height(species)
+        if not metres then return end
+        height=S.tall(side,metres)
+    end
+    return min(height/box.h,side.wide/box.w)
 end
 
 -- The part of a picture that can be seen, and what of it rests on the ground:

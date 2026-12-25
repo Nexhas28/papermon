@@ -939,31 +939,41 @@ do
     Size.measure,host.ui.sidePic,host.bg.terrainId=measure,sidePic,ground
 end
 
--- Pokédex heights decide the sizes: true near a person's height, always in the
--- right order, and never too small to see or too large for the scene.
+-- At each spot, one metre projects to the distance from the horizon to
+-- the ground divided by the camera height. Both sides use the same curve.
 do
-    local Size=module("battlesize")
+    local Size,Arena=module("battlesize"),module("arena")
     host.pokedex_data.getEntry=function(species) return {heightDm=species} end
-    local box={w=40,h=50}
-    for _,side in ipairs({Size.own,Size.foe}) do
+    local box,wide={w=40,h=50},{w=640,h=50}
+    local function check(side,row,cap,width,fixed)
+        local pixels=(row-Arena.horizon)/Arena.eye
+        for _,pair in ipairs({{.2,.56},{.3,.615},{1,1},{1.1,1.08},{1.65,1.52},{2,1.8}}) do
+            local metres,height=pair[1],pair[2]*pixels
+            assert(near(Size.tall(side,metres),height),"wrong height at "..metres.." m")
+            assert(near(Size.fit(side,metres*10,box)*box.h,height),"wrong sprite scale at "..metres.." m")
+        end
         local last=0
-        for _,tenths in ipairs({2,3,4,6,7,10,15,17,20,25,35,65,88,145}) do
+        for tenths=1,145 do
             local tall=Size.fit(side,tenths,box)*box.h
-            assert(tall>last and tall>side.tall*.45 and tall<side.tall*2,"wrong size at "..tenths/10 .." m")
+            assert(tall<=cap and (tall>last or tall==cap),"wrong size at "..tenths/10 .." m")
             last=tall
         end
-        assert(math.abs(Size.tall(side,1.7)/Size.tall(side,1.3)-1.7/1.3)<.05,"heights lost their proportions")
-        assert(Size.fit(side,88,{w=640,h=50})*640<=side.wide,"wider than the scene has room for")
-        assert(not Size.fit(side,0,box) and not Size.fit(side,17),"invented a size")
-        local small=Size.fit(side,2,box)
+        for _,metres in ipairs({6.5,8.8}) do
+            assert(Size.tall(side,metres)==cap and Size.fit(side,metres*10,box)*box.h==cap)
+        end
+        assert(Size.fit(side,88,wide)*wide.w==width,"wrong width limit")
+        assert(not Size.fit(side,0,box) and not Size.fit(side,nil,box) and not Size.fit(side,17),"invented a size")
         options.pokedex_sizes=false
-        local fixed=Size.fit(side,2,box)
-        assert(near(fixed*box.h,Size.tall(side,1.65)),"wrong fixed sprite height")
-        assert(fixed>small and fixed==Size.fit(side,88,box) and fixed==Size.fit(side,0,box))
-        assert(Size.fit(side,2,{w=640,h=50})*640<=side.wide and not Size.fit(side,2))
+        for _,species in ipairs({0,2,11,88}) do
+            assert(near(Size.fit(side,species,box)*box.h,fixed),"changed the fixed sprite height")
+        end
+        assert(Size.fit(side,2,wide)*wide.w==width and not Size.fit(side,2))
         options.pokedex_sizes=true
-        assert(Size.fit(side,2,box)==small)
+        assert(near(Size.fit(side,3,box)*box.h,.615*pixels))
     end
+    check(Size.foe,430,315,400,175.89104230941)
+    check(Size.own,622,450,560,318.53356573250)
+    assert(near(Size.fit(Size.own,88,{w=96,h=70})*70,560*70/96),"Onix back should be width limited")
     -- A body with one foot toward the viewer rests on all of its lower edge.
     -- An arm high above the ground does not count.
     local data={getDimensions=function() return 64,64 end,release=noop}
