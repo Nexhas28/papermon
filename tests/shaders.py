@@ -439,4 +439,6 @@ with TemporaryDirectory() as folder:
                 check(run, path, f"#define {variant}\n")
         if path.name == "battle.glsl":
             check(run, path, "#define SCENE\n")
+            check_es2(run, path, "")
+            check_es2(run, path, "#define SCENE\n")
 print("OpenGL ES shaders passed")
