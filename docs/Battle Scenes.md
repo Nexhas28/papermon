@@ -22,9 +22,9 @@ If you have Battle Scenes 1.1.0 or earlier, install the new ZIP manually once. F
 
 The place decides the scene: Viridian Forest, open routes, long grass, lakes, the sea, beaches, mountains, Mt. Ember, caves, the icy caves of Seafoam Islands and Icefall Cave, houses, the offices of Silph Co., hideouts and the Power Plant, the Pokémon Tower and the dojo each have their own, and so do all eight gyms, the Elite Four and the Champion. Outdoors the scene follows the time of day that Papermon shows when another mod keeps a clock.
 
-By default, each Pokémon’s size follows its height in the Pokédex. Heights near a person’s keep their true proportions. The smallest and largest Pokémon are brought closer together, so that a Diglett stays visible and an Onix still fits.
+By default, Pokémon are sized from their Pokédex heights and how far they stand from the camera. A Pokémon one metre tall matches the scale of the scenery. Smaller Pokémon get a boost so you can still see them, and very tall ones like Onix shrink to fit.
 
-To make small Pokémon bigger, open **Options → PAPERMON** and turn **POKÉDEX SIZES** off. Both sides then use the size of a 1.65 m Pokémon, so very tall Pokémon also appear smaller. Wide sprites still shrink to fit the scene.
+To make small Pokémon bigger, open **Options → PAPERMON** and turn **POKÉDEX SIZES** off. Each side then uses a fixed height for all Pokémon. Wide sprites still shrink to fit the scene.
 
 On high-resolution displays, the 3D background scales up from a 1080p view to save graphics memory. The Pokémon, move effects and text keep their usual resolution.
 
