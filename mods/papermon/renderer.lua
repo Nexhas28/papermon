@@ -513,7 +513,7 @@ local function render(ctx)
     -- On fast panels let water, foliage and moving NPCs animate even
     -- while the player stands still. Static rooms can still reuse poses.
     if mobile and eligible then
-        frame,prior=Idle.frame(cached,now,ctx,Player,not movement and Scenery.canReuse,def)
+        frame,prior=Idle.frame(cached,now,ctx,Player,not movement and not Idle.walking(now) and Scenery.canReuse,def)
         if frame and frame==cached then
             return present(ctx,buffers.final,empty,frame)
         end
