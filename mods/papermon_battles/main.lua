@@ -36,8 +36,11 @@ mod.hooks:wrap("battle.status_hud_visible",function(nextHud,st)
     end
     local ok,claimed=pcall(function() return module("battle").prepare(st) end)
     if ok then return not claimed and visible end
+    if imports.battle then
+        imports.battle.fail(claimed)
+        return visible
+    end
     failed=true
-    if imports.battle then imports.battle.leave() end
     print("[papermon_battles] Back to the original battles: "..tostring(claimed))
     return visible
 end,1000)

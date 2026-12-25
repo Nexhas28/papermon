@@ -217,20 +217,22 @@ end
 
 -- Prepare a venue ahead of its first frame. Returns false when it can't.
 local boundScene
+-- How often a venue could not be built. Each battle there may try again.
 local failed={}
 function A.open(name)
     if open and open.name==name then return true end
-    if failed[name] or not Venues[name] then return false end
+    if (failed[name] or 0)>=3 or not Venues[name] then return false end
     G.push("all")
     -- The shadow pass changes the shared shader even if the build fails.
     boundScene=nil
     local ok,result=pcall(function() setup();return build(name) end)
     G.pop()
     if not ok then
-        failed[name]=true
+        failed[name]=(failed[name] or 0)+1
         print("[papermon_battles] Battle scene "..name..": "..tostring(result))
         return false
     end
+    failed[name]=nil
     if open then release(open) end
     open=result
     return true

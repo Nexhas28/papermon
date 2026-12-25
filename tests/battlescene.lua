@@ -144,6 +144,13 @@ do
     assert(desktop.open("forest"))
     desktop.draw(1280,720,1,0,0,3)
     assert(light==Venues.forest.light,"kept the failed venue's light")
+    -- One error does not rule a venue out. Three in a row do.
+    assert(desktop.open("mountain"),"never tried a venue again after one error")
+    assert(desktop.open("forest"))
+    failShadow=true
+    for _=1,3 do warning=nil;assert(not desktop.open("mountain") and warning) end
+    warning,failShadow=nil,false
+    assert(not desktop.open("mountain") and not warning,"kept building a broken venue")
 
     local phone,shade=arena("OpenGL ES"),{.1,.2,.3}
     assert(phone.open("forest"))
@@ -338,6 +345,42 @@ do
         assert(panels==step[3],"wrong message background during Oak's dialogue")
     end
     Battle.leave()
+
+    -- An error gives the rest of that battle to the game. The next battle
+    -- tries again, and only three in a row turn the scenes off.
+    local kept=Battle
+    loaded.battle=nil
+    Battle=module("battle")
+    local broken,said=false
+    env.print=function(message) said=message end
+    Arena.draw=function()
+        if broken then error("simulated lost canvas") end
+        return {getWidth=function() return 1280 end,getHeight=function() return 720 end}
+    end
+    local function frame()
+        if not Battle.prepare(st) then return "native" end
+        host.bg.draw()
+        host.ui.voiceoverDim()
+        return present(function() return "native" end,nil,ctx)
+    end
+    local function battle(fails)
+        st={}
+        host.ui._st,broken,said=st,false,nil
+        local first=frame()
+        if not fails then return first==true end
+        broken=true
+        assert(frame()=="native" and said:find("simulated lost canvas",1,true),"hid an error")
+        broken,said=false,nil
+        assert(frame()=="native" and not said and hooked==0,"tried a failed battle again")
+        assert(host.bg.draw==keep.bg.draw,"a failed battle kept the game's functions")
+        return first==true
+    end
+    assert(battle(true) and battle(true),"one error turned the scenes off for good")
+    assert(battle() and battle(true) and battle(true),"a battle without an error did not clear the count")
+    -- These two showed the scene before the error, and still count.
+    assert(battle(true) and not battle(),"kept trying after three errors in a row")
+    env.print,loaded.battle=nil,kept
+    Battle.leave()
     cards.begin,cards.card,cards.message=begin,card,message
     Arena.draw,host.ui._st=draw,nil
 end
@@ -370,12 +413,12 @@ end
 -- leaves it to a mod that hides the names and HP bars to show it its own way.
 do
     local level,option,hud,quit=1,true,nil,nil
-    local asked,left,disposed=0,0,0
-    local parts={["battle.lua"]="return {prepare=function(st) return st() end,leave=function() LEFT() end,dispose=function() DISPOSE() end}"}
+    local asked,left,disposed,failed=0,0,0,0
+    local parts={["battle.lua"]="return {prepare=function(st) return st() end,leave=function() LEFT() end,fail=function() FAILED() end,dispose=function() DISPOSE() end}"}
     local entry=setmetatable({love={graphics={isActive=function() return true end,getCanvasFormats=function() return {depth24=true} end}},
         require=function() return {level=function(id) assert(id=="papermon:hd") return level end} end},{__index=_G})
     entry.load=function(source,name)
-        return setfenv(assert(load(source,name)),{LEFT=function() left=left+1 end,DISPOSE=function() disposed=disposed+1 end})
+        return setfenv(assert(load(source,name)),{LEFT=function() left=left+1 end,FAILED=function() failed=failed+1 end,DISPOSE=function() disposed=disposed+1 end})
     end
     setfenv(assert(loadfile("mods/papermon_battles/main.lua")),entry)({
         read=function(_,name) return parts[name] end,
@@ -405,7 +448,8 @@ do
     assert(hud(shown,ask) and asked==1 and left==3,"ignored its own switch")
     option=true
     entry.print=noop
-    assert(hud(shown,error) and hud(shown,ask) and asked==1,"kept trying after an error")
+    assert(hud(shown,error) and failed==1,"did not report an error to the battle")
+    assert(hud(shown,ask)==false and asked==2,"one error turned the scenes off for good")
     local beforeLeft,beforeDisposed=left,disposed
     assert(quit and quit(function() return "done" end)=="done","did not delegate quit_to_launcher")
     assert(left==beforeLeft+1 and disposed==beforeDisposed+1,"did not leave and dispose battle on quit_to_launcher")
@@ -504,6 +548,15 @@ do
     assert(measured==7,"missed a form change or measured it twice")
     draw(1,true)
     assert(measured==8,"missed a shiny sprite change")
+    -- An error in the middle of the game's own drawing must not reach it.
+    local said
+    env.print=function(message) said=message end
+    Size.measure=function() measured=measured+1;error("simulated lost canvas") end
+    enemy.species=25
+    draw()
+    draw()
+    assert(measured==9 and said:find("simulated lost canvas",1,true),"measured a broken sprite every frame")
+    env.print=nil
     Battle.leave()
     Size.measure,host.ui.sidePic,host.bg.terrainId=measure,sidePic,ground
 end
