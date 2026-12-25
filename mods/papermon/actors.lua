@@ -368,6 +368,16 @@ local function stationary(m,g,obj,gid,px,py,phase,opts,grid,tx,tz)
         calls[#calls+1]={p[1],p[2],p[3],hideReflection=p.hideReflection,shared=true}
     end
 end
+-- The tile a character stands on, and whether the view can reach it.
+local function reach(obj,px,py,bounds,compact)
+    local tx,tz=math.floor(px/16+.5),math.floor(py/16+.5)
+    local visible=not bounds or tx>=bounds.minX and tx<=bounds.maxX and tz>=bounds.minZ and tz<=bounds.maxZ
+    -- Ships and scripted offsets can reach well beyond the anchor cell.
+    if not visible and not compact then
+        visible=obj.graphicsId==108 or obj.graphicsId==151 or obj.foreign or (obj.raiseX or 0)~=0 or (obj.raiseY or 0)~=0
+    end
+    return visible,tx,tz
+end
 local npcOpts={}
 local function people(m,g,list,ox,oy,grid,bounds,motion)
     for _,obj in ipairs(list) do
@@ -379,12 +389,7 @@ local function people(m,g,list,ox,oy,grid,bounds,motion)
         end
         -- The tilted camera can see past the flat viewport. Pack actors
         -- on the same terrain patch, including rebased neighbour cells.
-        local tx,tz=math.floor(px/16+.5),math.floor(py/16+.5)
-        local visible=not bounds or tx>=bounds.minX and tx<=bounds.maxX and tz>=bounds.minZ and tz<=bounds.maxZ
-        -- Ships and scripted offsets can reach well beyond the anchor cell.
-        if not visible and not grid.compact then
-            visible=obj.graphicsId==108 or obj.graphicsId==151 or obj.foreign or (obj.raiseX or 0)~=0 or (obj.raiseY or 0)~=0
-        end
+        local visible,tx,tz=reach(obj,px,py,bounds,grid.compact)
         local cell=visible and grid:at(tx,tz)
         if cell then
             local before=obj.virtualId and #m.indices
@@ -560,6 +565,24 @@ local function frontActive()
     if not arrow or arrow.visible or flyActive() then return true end
     for _,a in ipairs(Effects._anims) do
         if a.kind=="cut_grass_scatter" or a.kind=="deoxys_rock_destroy" then return true end
+    end
+    return false
+end
+
+local function steps(list,ox,oy,bounds)
+    for _,obj in ipairs(list) do
+        if obj.moving and reach(obj,(obj.px or obj.cellX*16)+ox,(obj.py or obj.cellY*16)+oy,bounds) then return true end
+    end
+    return false
+end
+-- Whether anyone the last frame could show is in the middle of a step, here
+-- or on a connected map. Without bounds, as in a room, everyone counts.
+function A.walking(bounds)
+    if FieldView.hideActors then return false end
+    if steps(Objects.forDraw(),0,0,bounds) then return true end
+    for _,entry in ipairs(World.world or {}) do
+        local list=entry.id~=World.current and Neighbors.forDraw(entry.id)
+        if list and steps(list,entry.ox*16,entry.oy*16,bounds) then return true end
     end
     return false
 end
