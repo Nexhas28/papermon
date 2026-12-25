@@ -459,8 +459,7 @@ function Battle.prepare(st)
         if worked then failures=0 end
         current,lost,worked=st,false,false
     end
-    if lost or failures>=3 or not st or st.double or st.safari or st.facility or st.ghostBattle or st.oldManTutorial or st.pokedude
-        or st.link or st.multi or covered() then return end
+    if lost or failures>=3 or not module("blackwhite").scenic(st) or covered() then return end
     local name=Battle.venue(World.current,Bg.terrainId())
     if not name then return end
     setup()

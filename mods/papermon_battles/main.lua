@@ -34,7 +34,9 @@ mod.hooks:wrap("battle.status_hud_visible",function(nextHud,st)
         if imports.battle then imports.battle.leave() end
         return visible
     end
-    local ok,claimed=pcall(function() return module("battle").prepare(st) end)
+    local ok,claimed=pcall(function()
+        return not module("blackwhite").blocks(st) and module("battle").prepare(st)
+    end)
     if ok then return not claimed and visible end
     if imports.battle then
         imports.battle.fail(claimed)
@@ -45,7 +47,37 @@ mod.hooks:wrap("battle.status_hud_visible",function(nextHud,st)
     return visible
 end,1000)
 
+-- Draw the message last, on top of what other mods add to the screen.
+mod.hooks:wrap("render.hud",function(nextHud,game,view)
+    nextHud(game,view)
+    if imports.blackwhite then imports.blackwhite.draw(view) end
+end,1000)
+mod.hooks:wrap("input.step",function(nextStep,game,dt)
+    nextStep(game,dt)
+    if imports.blackwhite then imports.blackwhite.step(game) end
+end,1000)
+mod.hooks:wrap("input.pointer",function(nextPointer,game,ev)
+    if imports.blackwhite and imports.blackwhite.pressed(ev) then return true end
+    return nextPointer(game,ev)
+end,1000)
+
+-- Papermon lists this add-on's settings under Options.
+mod.hooks:wrap("ui.options.rows",function(nextRows,...)
+    local rows=nextRows(...)
+    for _,row in ipairs(rows) do
+        if row.id=="papermon_battles:battle_scenes" and module("blackwhite").missing() then
+            local value=row.value
+            row.value=function(...)
+                local shown=value(...)
+                return shown=="ON" and "NEEDS IMPORT" or shown
+            end
+        end
+    end
+    return rows
+end,1000)
+
 mod.hooks:wrap("core.quit_to_launcher",function(nextQuit)
+    if imports.blackwhite then imports.blackwhite.close() end
     if imports.battle then
         imports.battle.leave()
         imports.battle.dispose()
