@@ -620,17 +620,29 @@ do
     local function start(os,installed,set)
         set=set or {}
         local h={now=100,drawn=0,fonts=0,looked=0,taken=0,passed=0,installed=installed,select=false}
-        local font={getWrap=function(_,text) return 200,{text,text} end,getHeight=function() return 12 end,
-            release=function() h.fonts=h.fonts-1 end}
+        -- About as wide and tall as LÖVE's own font.
+        local size
+        local font={getHeight=function() return math.ceil(size*1.17) end,release=function() h.fonts=h.fonts-1 end,
+            getWrap=function(_,text,limit)
+                local lines={}
+                for i=1,math.ceil(#text*size*.56/(limit*.93)) do lines[i]="" end
+                return limit,lines
+            end}
         local graphics={isActive=function() return true end,getCanvasFormats=function() return {depth24=true} end,
-            newFont=function() h.fonts=h.fonts+1 return font end,
+            newFont=function(px) h.fonts,size=h.fonts+1,px return font end,
+            rectangle=function(_,x,y,w,height) h.box={x=x,y=y,w=w,h=height} end,
             printf=function(text) h.drawn=h.drawn+1 h.text=text end}
-        for _,name in ipairs({"push","origin","setScissor","setShader","setBlendMode","setColor","rectangle","setFont","pop"}) do
+        for _,name in ipairs({"push","origin","setScissor","setShader","setBlendMode","setColor","setFont","pop"}) do
             graphics[name]=noop
         end
         local entry=setmetatable({love={graphics=graphics,timer={getTime=function() return h.now end}}},{__index=_G})
         entry.require=function(name)
             if name=="src.core.Platform" then return {detect=function() return {os=os} end} end
+            if name=="src.core.game3.display" then return {planesBroken=set.broken} end
+            if name=="src.render.Renderer" then
+                assert(not set.broken,"asked a renderer the host has given up on")
+                return {frameRects=function() return {uoy=h.place.gameY,uvph=h.place.gameHeight} end}
+            end
             assert(name=="src.render.Pipelines")
             return {level=function() return set.level or 1 end}
         end
@@ -658,11 +670,20 @@ do
             options={define=noop,get=function() return set.option~=false end},
             hooks={wrap=function(_,name,callback) hooks[name]=callback end}})
         function h.battle(st) return hooks["battle.status_hud_visible"](function() return true end,st or {}) end
+        function h.view(width,height)
+            local scale=math.min(width/240,height/160)
+            return {width=width,height=height,gameX=(width-240*scale)/2,gameY=(height-160*scale)/2,
+                gameWidth=240*scale,gameHeight=160*scale,scale=scale}
+        end
         function h.hud(width,height)
             local before=h.drawn
+            -- The host's own viewport is off by some rows in a tall window.
+            local view=h.view(width or 1280,height or 720)
+            h.place=h.view(width or 1280,height or 720)
+            if not set.broken and view.height>view.width then view.gameY=view.gameY*.6 end
             hooks["render.hud"](function() h.passed=h.passed+1 end,
                 {input={isDown=function(_,button) return button=="select" and h.select end}},
-                {width=width or 1280,height=height or 720})
+                view)
             return h.drawn>before
         end
         function h.tap(x,y,phase)
@@ -727,12 +748,35 @@ do
     h.battle()
     assert(not h.hud())
     h=start("Android",false)
-    assert(h.tap(640,40)=="passed")
+    assert(h.tap(640,268)=="passed")
     h.battle()
     h.hud()
-    assert(h.tap(5,700)=="passed" and h.tap(640,40,"moved")=="passed" and h.hud(),"took a tap elsewhere")
-    assert(h.tap(640,40)==true and not h.hud() and h.fonts==0,"a tap did not close the message")
-    assert(h.tap(640,40)=="passed","kept taking taps")
+    assert(h.tap(5,700)=="passed" and h.tap(640,268,"moved")=="passed" and h.hud(),"took a tap elsewhere")
+    assert(h.tap(640,268)==true and not h.hud() and h.fonts==0,"a tap did not close the message")
+    assert(h.tap(640,268)=="passed","kept taking taps")
+
+    -- It stays in the window and clear of both status panels and the menu.
+    for _,broken in ipairs({false,true}) do
+        h=start("Linux",false,{broken=broken})
+        h.battle()
+        for _,at in ipairs({{480,320},{640,360},{844,390},{960,640},{1280,720},{1920,1080},{480,640},{390,844},{1080,2340}}) do
+            assert(h.hud(at[1],at[2]))
+            local view,box=h.view(at[1],at[2]),h.box
+            local name=at[1].."x"..at[2]
+            assert(box.x>=0 and box.y>=0 and box.x+box.w<=at[1],"the message leaves the window at "..name)
+            assert(box.y+box.h<=view.gameY or box.y>=view.gameY+45*view.scale and box.y+box.h<=view.gameY+74*view.scale,
+                "the message covers a status panel at "..name)
+            if view.gameY>200 then assert(view.gameY-box.y-box.h<at[1]/20,"the message drifts from the picture at "..name) end
+        end
+    end
+
+    -- Battles that never have a scene don't use it up.
+    for _,kind in ipairs({"double","safari","facility","ghostBattle","oldManTutorial","pokedude","link","multi"}) do
+        h=start("Linux",false)
+        assert(h.battle({[kind]=true})==true and h.taken==0 and not h.hud(),"spoke in a battle without a scene: "..kind)
+        h.battle()
+        assert(h.hud(),"used the message up in a battle without a scene: "..kind)
+    end
     h=start("Linux",false)
     h.battle()
     h.hud()

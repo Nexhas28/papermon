@@ -11,9 +11,10 @@ On Windows, macOS, Linux, Android and Xbox, you also need your own Pokémon Blac
 1. Install and enable Papermon for your game first.
 2. Download `papermon_battles-1.12.7.zip` from the [same release as Papermon](https://github.com/Nexhas28/papermon/releases/latest) and drop it onto **Mods** in the Gen1Recomp launcher.
 3. Enable **Papermon • Battle Scenes** for the same game. It does not load without Papermon.
-4. In the launcher’s settings, open **Extra Importers**, choose Pokémon Black or White and select your dump. Then start the game.
+4. On Windows, macOS, Linux, Android and Xbox, open **Extra Importers** in the launcher’s settings, choose Pokémon Black or White and select your dump. On iOS, Switch and PS4, skip this step.
+5. Start the game.
 
-Without the import in step 4, battles stay in 2D. The first battle each time you start the game shows a message that says what to import. It closes after 15 seconds, or when you press SELECT or tap it. **Options → PAPERMON** shows **NEEDS IMPORT** beside **BATTLE SCENES** until the import is there. You can import at any time and don’t need to reinstall the add-on. If your import is from an older version, import again.
+If step 4 applies to you and the import is missing, battles stay in 2D. Each time you start the game, the first battle that would have been in 3D shows a message that says what to import. It closes after 15 seconds, or when you press SELECT or tap it. **Options → PAPERMON** shows **NEEDS IMPORT** beside **BATTLE SCENES** until the import is there. You can import at any time and don’t need to reinstall the add-on. If your import is from an older version, import again.
 
 If you have Battle Scenes 1.1.0 or earlier, install the new ZIP manually once. From 1.12.1 onward, choose **Check for updates** in **Mods** to check both mods. They share a version number and release page but install separately.
 

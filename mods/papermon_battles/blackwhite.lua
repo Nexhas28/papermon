@@ -15,8 +15,14 @@ function B.missing()
         and mod.packs:info("gen5_bw","battle_sprites")==nil
 end
 
--- Look again in each new battle until the import is there, and explain in the
--- first one only.
+-- Some battles keep the game's own picture, with or without the import.
+function B.scenic(st)
+    return st~=nil and not (st.double or st.safari or st.facility or st.ghostBattle or st.oldManTutorial
+        or st.pokedude or st.link or st.multi)
+end
+
+-- Look again in each new battle until the import is there. Explain once, in the
+-- first battle that would have had a scene.
 local asked,ready={},false
 local started
 function B.blocks(st)
@@ -25,19 +31,28 @@ function B.blocks(st)
         ready=not B.missing()
     end
     if ready then return false end
-    if started==nil then started=love.timer.getTime() end
+    if started==nil and B.scenic(st) then started=love.timer.getTime() end
     return true
 end
 
 local seconds=15
-local message="Battle Scenes needs Pokémon Black or White. In the Gen1Recomp launcher, open Extra Importers "
-    .."and import your untrimmed NDS dump. Until then, battles stay in 2D.\nSELECT or tap here to close"
+local message="Battle Scenes needs Pokémon Black or White. Import your untrimmed NDS dump under Extra Importers "
+    .."in the launcher. Battles stay in 2D until then. SELECT or tap here to close."
 local font,fontSize,box
 local held=true
 function B.close()
     if started then started=false end
     if font then font:release() end
     font,box=nil,nil
+end
+
+-- Where the host draws a battle, from top to bottom. In a tall window that isn't
+-- where render.hud's viewport puts the game, unless the host has fallen back
+-- to its simpler drawing.
+local function picture(view)
+    if require("src.core.game3.display").planesBroken then return view.gameY,view.gameHeight end
+    local rects=require("src.render.Renderer"):frameRects()
+    return rects.uoy,rects.uvph
 end
 
 function B.draw(game,view)
@@ -47,15 +62,22 @@ function B.draw(game,view)
     if left<=0 or ready or down and not held then return B.close() end
     held=down
     local G=love.graphics
-    local size=math.max(12,math.floor(math.min(view.height/28,view.width/36)))
+    local gameY,gameHeight=picture(view)
+    local size=math.max(12,math.floor(math.min(gameHeight/26,view.width/40)))
     if not font or fontSize~=size then
         if font then font:release() end
         font,fontSize=G.newFont(size),size
     end
-    local width,lines=font:getWrap(message,math.min(view.width*.9,size*34)-size*2)
+    local width,lines=font:getWrap(message,math.min(view.width-8,size*40)-size)
     local x=math.floor((view.width-width)*.5)
-    local y=math.max(12,math.floor(view.height*.03))+size
-    box={x=x-size,y=y-size*.6,w=width+size*2,h=#lines*font:getHeight()+size*1.2}
+    local height=#lines*font:getHeight()+size*.4
+    -- Sit above the picture if there is room, as on a phone held upright.
+    -- Otherwise use the gap between the two status panels, rows 45 to 74 of
+    -- 160, so that both names and HP bars and the menu stay readable.
+    local top=gameY-height-size
+    if top<size then top=gameY+gameHeight*59.5/160-height*.5 end
+    local y=math.floor(top+size*.2)
+    box={x=x-size*.5,y=top,w=width+size,h=height}
     local alpha=math.min(1,left/.4)
     G.push("all")
     G.origin()
