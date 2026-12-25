@@ -1,11 +1,11 @@
-# Papermon 1.12.6 guide
+# Papermon 1.12.7 guide
 
 ## Install
 
 You need an up-to-date [Gen1Recomp](https://github.com/bryanthaboi/gen1recomp) build with the Gen 3 world rendering hook, and your own FireRed or LeafGreen import. Papermon needs Gen1Recomp 0.4.13 or newer. The original 0.2.62 application bundle lacks the hook.
 
 1. Open **Mods** in the Gen1Recomp launcher. If an older Papermon is installed, remove that version first.
-2. Drop `papermon-1.12.6.zip` onto the launcher. Enable **Papermon** for **FireRed** or **LeafGreen**. Its engine permission gives the renderer access to the live layout, textures, actor poses and field effects.
+2. Drop `papermon-1.12.7.zip` onto the launcher. Enable **Papermon** for **FireRed** or **LeafGreen**. Its engine permission gives the renderer access to the live layout, textures, actor poses and field effects.
 3. Launch your game. Papermon stays off while SuperVoxel69, Voxel Diorama or Gmarc's Gen 2 Voxel Mod is enabled, so disable those first. If another world renderer takes precedence, switch it off.
 
 The same ZIP works on every platform Gen1Recomp supports. It includes the Lua source, shaders and a manifest. Gen1Recomp gets the game data from your import.

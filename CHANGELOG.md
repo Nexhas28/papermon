@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.12.7
+
+- Battles in Seafoam Islands and Icefall Cave now take place in icy caves with snowdrifts, frosted rock, ice pillars and hanging icicles, including icy pools on water. (@Nexhas28)
+- Removed gem clusters from cave battle scenes, Saffron Gym and Lorelei’s room, and gave Lorelei’s room matching ice pillars and icicles. (@Nexhas28)
+- Icicles and stalactites now hang from a ceiling in tall battle views in caves, Seafoam Islands, Icefall Cave and Lorelei’s room. (@Nexhas28)
+- Opening the party, a Pokémon’s summary or the Berry Pouch during a battle with Kanto Gear now keeps the 3D scene on the main screen. (@Nexhas28)
+- Battle scenes now keep their floor and shadows after you change **FAITHFUL RATIO** in the options. (@Nexhas28)
+- 3D battles now return in the next battle after a brief graphics error instead of staying off until you restart the game, and a sprite-measuring error no longer leaves the field black. (@Nexhas28)
+- Battle Scenes loads faster when you switch back and forth between two battle locations. (@Nexhas28)
+- Battle Scenes does less graphics work on frames without a full-screen flash or fade. (@Nexhas28)
+- On phones, other characters walk smoothly while you stand still. (mleo2003)
+- Reduced stutter when riding the Pokémon Center escalator in either direction. (@Nexhas28)
+- Outdoor areas near the edge of a map now load with shorter pauses, most noticeably on routes and in towns near the sea. (@Nexhas28)
+- Still rooms containing item balls, boulders and other 3D objects now do less graphics work while nothing is moving. (@Nexhas28)
+- The 3D field no longer stays black for the rest of the session after a brief graphics error, such as running short of memory while resizing the window. (@Nexhas28)
+- The Crystal preview no longer drops to 2D for the rest of the session after a brief graphics error, such as running short of memory while resizing the window. (@Nexhas28)
+
 ## 1.12.6
 
 - The 3D view stays on when you cross between maps, even at 4× speed. (@Nexhas28)
