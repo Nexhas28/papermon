@@ -1,4 +1,4 @@
-# Papermon Battle Scenes 1.12.7
+# Papermon Battle Scenes 1.12.8
 
 An add-on for Papermon. Single battles in FireRed and LeafGreen take place inside a 3D scene that matches the place.
 
@@ -9,7 +9,7 @@ You need [Papermon](https://github.com/Nexhas28/papermon/releases/latest) 1.10.7
 On Windows, macOS, Linux, Android and Xbox, you also need your own Pokémon Black or White: an untrimmed `.nds` dump of the cartridge. No ROM or game data is included. The launcher can’t import it on iOS, Switch or PS4, so the add-on works without it there.
 
 1. Install and enable Papermon for your game first.
-2. Download `papermon_battles-1.12.7.zip` from the [same release as Papermon](https://github.com/Nexhas28/papermon/releases/latest) and drop it onto **Mods** in the Gen1Recomp launcher.
+2. Download `papermon_battles-1.12.8.zip` from the [same release as Papermon](https://github.com/Nexhas28/papermon/releases/latest) and drop it onto **Mods** in the Gen1Recomp launcher.
 3. Enable **Papermon • Battle Scenes** for the same game. It does not load without Papermon.
 4. On Windows, macOS, Linux, Android and Xbox, open **Extra Importers** in the launcher’s settings, choose Pokémon Black or White and select your dump. On iOS, Switch and PS4, skip this step.
 5. Start the game.
