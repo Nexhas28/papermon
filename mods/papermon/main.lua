@@ -72,6 +72,20 @@ local function scene(ctx)
     local canvas=field.render(ctx)
     if canvas then return fx.finish(ctx,canvas) end
 end
+local function report(what,err)
+    local line="[papermon] "..what..": "..tostring(err)
+    if failed[line] then return end
+    failed[line]=true
+    print(line)
+end
+local function draw(ctx)
+    local fx=module("fieldfx")
+    if ownsField and not hasDepth() then return fx.orient(fx.native(ctx)) end
+    local ok,result=pcall(scene,ctx)
+    if ok and result then return fx.orient(result) end
+    if not ok then report("Native field fallback",result) end
+    return fx.orient(fx.native(ctx))
+end
 -- The host saves the position in this list, not the name.
 local levels = gen2 and {"OFF","3D","HGSS"} or {"OFF","3D","Original","HGSS"}
 local Pipelines = require("src.render.Pipelines")
@@ -110,15 +124,11 @@ mod.content.render_pipelines:register("papermon:hd", {
     drawWorld = function(ctx)
         if gen2 then return crystal(ctx) end
         if ctx.generation ~= 3 then return end
-        local fx=module("fieldfx")
-        if ownsField and not hasDepth() then return fx.orient(fx.native(ctx)) end
-        local ok,result=pcall(scene,ctx)
-        if ok and result then return fx.orient(result) end
-        if not ok and not failed[result] then
-            failed[result]=true
-            print("[papermon] Native field fallback: "..tostring(result))
-        end
-        return fx.orient(fx.native(ctx))
+        -- An error that reaches the host retires the pipeline for the session,
+        -- which leaves an owned field black. Skip the frame and try the next.
+        local ok,result=pcall(draw,ctx)
+        if ok then return result end
+        report("Skipped a frame",result)
     end,
     invalidate = invalidate
 })

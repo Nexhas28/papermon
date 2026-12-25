@@ -351,3 +351,47 @@ do
             "quit must retire the renderer and preserve the host decision")
     end
 end
+
+-- The host retires a pipeline for the session as soon as its drawWorld
+-- throws, and an owned field is then black. One bad frame may be skipped,
+-- but the next one must draw again.
+do
+    local pipeline
+    local printed={}
+    local faults,upright={},{}
+    local host=setmetatable({love={graphics=graphics},require=function() return {} end,
+        print=function(text) printed[#printed+1]=text end,
+        fault=function(name) if faults[name] then error("no memory for "..name,0) end end},{__index=_G})
+    local sources={
+        ["fieldfx.lua"]=[[fault("fieldfx")
+            return {finish=function(_,canvas) return canvas end,
+                native=function(ctx) fault("native");return ctx.worldCanvas end,
+                orient=function(image) fault("orient");return image end}]],
+        ["renderer.lua"]="return {render=function(ctx) fault('scene');return ctx.scene end}"
+    }
+    local loader={hooks={wrap=noop},content={render_pipelines={register=function(_,_,p) pipeline=p end}}}
+    function loader.read(_,name) return assert(sources[name]) end
+    host.load=function(code,name) return setfenv(assert(loadstring(code,name)),host) end
+    setfenv(assert(loadfile("mods/papermon/main.lua")),host)(loader)
+    local ctx={generation=3,scene=upright,worldCanvas={}}
+    local function draw(...)
+        faults={}
+        for _,name in ipairs({...}) do faults[name]=true end
+        local ok,result=pcall(pipeline.drawWorld,ctx)
+        assert(ok,"one failed frame retired the pipeline: "..tostring(result))
+        return result
+    end
+    for _,bad in ipairs({{"fieldfx"},{"scene","native"},{"orient"},{"scene","orient"}}) do
+        pipeline.invalidate()
+        printed={}
+        for _=1,2 do assert(draw(unpack(bad))==nil,"handed the host a half-finished field") end
+        assert(#printed==(bad[1]=="scene" and 2 or 1),"a repeated failure must be reported once")
+        assert(draw()==upright,"the 3D field did not come back after a failed frame")
+    end
+    assert(draw("scene")==ctx.worldCanvas,"a failed scene must still show the original field")
+    local formats=graphics.getCanvasFormats
+    graphics.getCanvasFormats=function() return {depth24=false} end
+    assert(draw("native")==nil and draw()==ctx.worldCanvas,"depth loss retired the pipeline")
+    graphics.getCanvasFormats=formats
+    assert(draw()==upright)
+end

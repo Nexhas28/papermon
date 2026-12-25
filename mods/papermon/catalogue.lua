@@ -166,6 +166,8 @@ local function claim(g,x,z,c,rule,left,top,w,h,source)
     if type(underlay)=="function" then underlay=underlay(g,left,top,w,h) end
     local obj={x=x,z=z,left=left,top=top,w=w,h=h,pair=c.pair,mid=c.mid,beh=c.beh or 0,wallpaper=rule.wallpaper,
         key=rule.key,label=rule.label,owner=rule.owner,source=source,underlay=underlay,back=rule.back,finish=rule.finish}
+    -- Only a complete flight can change frames without changing its footprint.
+    if obj.key=="escalator_up" or obj.key=="escalator_down" then obj.escalator=rule.rows end
     if source=="pattern" then
         Models.bind(obj)
         obj.art=cutout(obj,g,rule.art)

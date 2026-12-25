@@ -44,7 +44,7 @@ end
 local function mesh(kind,texture)
     return {texture=texture or 1,indices={1,2,3},vertices={{0,0,0,0,0,0,0,1,kind}}}
 end
-for _,k in ipairs({-4,-3,-2,-1,0,5,6,21,22,27,29}) do
+for _,k in ipairs({-4,-3,-2,-1,0,5,6,16,21,22,27,29}) do
     assert(Idle.room({whole=true},mesh(k)),"still material "..k.." redrawn")
 end
 for _,k in ipairs({-5,4,7,8,26,30}) do
