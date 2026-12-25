@@ -98,11 +98,21 @@ do
     local draws,lens,instances=0,nil,0
     local light,shadow,failShadow,warning
     local function arena(renderer,instanced)
+        local objects={made=0,live=0}
+        local function track(object)
+            objects.made,objects.live=objects.made+1,objects.live+1
+            function object:release()
+                assert(not self.released,"released a venue object twice")
+                self.released=true
+                objects.live=objects.live-1
+            end
+            return object
+        end
         local graphics=setmetatable({
             getRendererInfo=function() return renderer end,
             getSupported=function() return {instancing=instanced} end,
-            newCanvas=function(w,h) return {w=w,h=h,setFilter=noop,setMipmapFilter=noop,setWrap=noop,generateMipmaps=noop,release=noop} end,
-            newMesh=function() return {setVertexMap=noop,attachAttribute=noop,release=noop} end,
+            newCanvas=function(w,h) return track({w=w,h=h,setFilter=noop,setMipmapFilter=noop,setWrap=noop,generateMipmaps=noop}) end,
+            newMesh=function() return track({setVertexMap=noop,attachAttribute=noop}) end,
             newShader=function() return {hasUniform=function() return true end,
                 send=function(_,name,value)
                     if name=="lens" then lens=value end
@@ -116,7 +126,7 @@ do
             drawInstanced=function(_,count) draws,instances=draws+1,instances+count end,
         },{__index=function() return noop end})
         local loader=setmetatable({love={graphics=graphics},print=function(message) warning=message end},{__index=_G})
-        return setfenv(assert(loadfile("mods/papermon_battles/arena.lua")),loader)({read=function() return "" end},module)
+        return setfenv(assert(loadfile("mods/papermon_battles/arena.lua")),loader)({read=function() return "" end},module),objects
     end
     local desktop=arena("OpenGL")
     assert(desktop.open("gym.rock"))
@@ -145,7 +155,8 @@ do
     desktop.draw(1280,720,1,0,0,3)
     assert(light==Venues.forest.light,"kept the failed venue's light")
 
-    local phone,shade=arena("OpenGL ES"),{.1,.2,.3}
+    local phone,objects=arena("OpenGL ES")
+    local shade={.1,.2,.3}
     assert(phone.open("forest"))
     phone.draw(1280,720,1,0,0,1,shade)
     draws=0
@@ -154,6 +165,24 @@ do
     shade[2]=.4
     phone.draw(1280,720,1,0,0,3,shade)
     assert(draws==1,"missed changed daylight or redrew all the models")
+
+    -- Switching back reuses the venue, but the shared picture and lighting
+    -- must follow the active scene. A third venue evicts the older one.
+    local first=objects.live
+    assert(phone.open("cave"))
+    phone.draw(1280,720,1,0,0,4)
+    assert(light==Venues.cave.light)
+    local made=objects.made
+    draws=0
+    assert(phone.open("forest") and objects.made==made and draws==0,"rebuilt the previous venue")
+    phone.draw(1280,720,1,0,0,5,shade)
+    assert(draws>1 and light==Venues.forest.light,"kept the cave picture or lighting")
+    assert(phone.open("route") and objects.live==first+objects.made-made,"kept a third venue")
+    made=objects.made
+    assert(phone.open("forest") and objects.made==made,"evicted the more recent venue")
+    assert(phone.open("cave") and objects.made>made,"reused an evicted venue")
+    phone.dispose()
+    assert(objects.live==0,"leaked a canvas or mesh on disposal")
 
     -- Keep a case where only some copies of the same model cast shadows,
     -- even when the real venues use separate models for roof and floor.

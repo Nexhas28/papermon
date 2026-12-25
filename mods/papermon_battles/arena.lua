@@ -13,7 +13,7 @@ A.focal,A.horizon,A.eye=900,262,1.9
 local mobile=G.getRendererInfo()=="OpenGL ES"
 local instanced=not mobile and G.drawInstanced and G.getSupported and (G.getSupported() or {}).instancing
 local shader,lens,gather
-local open,sheet
+local open,previous,sheet
 local mapSize,floorSize=1024,1024
 
 local language=mobile and G.getSupported and G.getSupported().glsl3 and "#pragma language glsl3\n" or ""
@@ -221,9 +221,15 @@ local failed={}
 function A.open(name)
     if open and open.name==name then return true end
     if failed[name] or not Venues[name] then return false end
-    G.push("all")
-    -- The shadow pass changes the shared shader even if the build fails.
+    -- Both a switch and a failed shadow pass invalidate the shared lighting.
     boundScene=nil
+    if previous and previous.name==name then
+        open,previous=previous,open
+        return true
+    end
+    -- Make room before building so at most two venues own textures and meshes.
+    if previous then release(previous);previous=nil end
+    G.push("all")
     local ok,result=pcall(function() setup();return build(name) end)
     G.pop()
     if not ok then
@@ -231,8 +237,7 @@ function A.open(name)
         print("[papermon_battles] Battle scene "..name..": "..tostring(result))
         return false
     end
-    if open then release(open) end
-    open=result
+    previous,open=open,result
     return true
 end
 
@@ -335,6 +340,7 @@ end
 function A.dispose()
     releaseSheet()
     if open then release(open);open=nil end
+    if previous then release(previous);previous=nil end
     boundScene=nil
     failed={}
     releaseObj(gather);releaseObj(lens);releaseObj(A.floor);releaseObj(shader)
