@@ -215,12 +215,15 @@ local function build(name)
     return scene
 end
 
--- Prepare a venue ahead of its first frame. Returns false when it can't.
-local hasResolution,resolution=pcall(require,"src.core.FaithfulRes")
+-- Docking a Switch resets the display without updating the mode serial.
+local hasResolution,resolution=pcall(function()
+    if not require("src.core.Platform").isNX() then return require("src.core.FaithfulRes") end
+end)
 if not hasResolution or type(resolution)~="table" then resolution={} end
 local mode=resolution.modeSerial
 local boundScene
 local failed={}
+-- Prepare a venue ahead of its first frame. Returns false when it can't.
 function A.open(name)
     -- Setting a window mode clears all canvases, even at the same size.
     if mode~=resolution.modeSerial then
@@ -245,7 +248,7 @@ function A.open(name)
         print("[papermon_battles] Battle scene "..name..": "..tostring(result))
         return false
     end
-    -- Older hosts cannot tell us when the previous venue lost its textures.
+    -- Keep only the active venue if we cannot detect lost textures.
     if open and mode==nil then release(open);open=nil end
     previous,open=open,result
     return true

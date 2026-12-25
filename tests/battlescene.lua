@@ -97,7 +97,7 @@ end
 do
     local draws,lens,instances=0,nil,0
     local light,shadow,failShadow,warning
-    local function arena(renderer,instanced,resolution)
+    local function arena(renderer,instanced,resolution,nx)
         local objects={made=0,live=0,peak=0}
         local function track(object)
             objects.made,objects.live=objects.made+1,objects.live+1
@@ -127,7 +127,11 @@ do
             drawInstanced=function(_,count) draws,instances=draws+1,instances+count end,
         },{__index=function() return noop end})
         local loader=setmetatable({love={graphics=graphics},print=function(message) warning=message end,
-            require=function(name) assert(name=="src.core.FaithfulRes");return assert(resolution) end},{__index=_G})
+            require=function(name)
+                if name=="src.core.Platform" then return {isNX=function() return nx end} end
+                assert(name=="src.core.FaithfulRes")
+                return assert(resolution)
+            end},{__index=_G})
         return setfenv(assert(loadfile("mods/papermon_battles/arena.lua")),loader)({read=function() return "" end},module),objects
     end
     local desktop,resources=arena("OpenGL")
@@ -162,6 +166,13 @@ do
     assert(desktop.open("forest") and resources.made>before,"cached a second venue without a mode serial")
 
     local resolution={modeSerial=0}
+    -- Docking changes the Switch display without changing the mode serial.
+    local console,owned=arena("OpenGL ES",false,resolution,true)
+    assert(console.open("cave") and console.open("icecave"))
+    before=owned.made
+    assert(console.open("cave") and owned.made>before,"trusted an unchanged mode serial on Switch")
+    console.dispose()
+
     local phone,objects=arena("OpenGL ES",false,resolution)
     local shade={.1,.2,.3}
     assert(phone.open("forest"))
@@ -200,6 +211,8 @@ do
     resolution.modeSerial=2
     assert(phone.open("forest") and old.released,"kept the active venue across a display reset")
     assert(phone.open("cave"))
+    made=objects.made
+    assert(phone.open("forest") and objects.made==made,"stopped reusing venues after a display reset")
     phone.dispose()
     assert(objects.live==0,"leaked a canvas or mesh on disposal")
 
