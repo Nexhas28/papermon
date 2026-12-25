@@ -13,7 +13,7 @@ A.focal,A.horizon,A.eye=900,262,1.9
 local mobile=G.getRendererInfo()=="OpenGL ES"
 local instanced=not mobile and G.drawInstanced and G.getSupported and (G.getSupported() or {}).instancing
 local shader,lens,gather
-local open,sheet
+local open,previous,sheet
 local mapSize,floorSize=1024,1024
 
 local language=mobile and G.getSupported and G.getSupported().glsl3 and "#pragma language glsl3\n" or ""
@@ -215,16 +215,33 @@ local function build(name)
     return scene
 end
 
--- Prepare a venue ahead of its first frame. Returns false when it can't.
+-- Docking a Switch resets the display without updating the mode serial.
+local hasResolution,resolution=pcall(function()
+    if not require("src.core.Platform").isNX() then return require("src.core.FaithfulRes") end
+end)
+if not hasResolution or type(resolution)~="table" then resolution={} end
+local mode=resolution.modeSerial
 local boundScene
 -- How often a venue could not be built. Each battle there may try again.
 local failed={}
+-- Prepare a venue ahead of its first frame. Returns false when it can't.
 function A.open(name)
+    -- Setting a window mode clears all canvases, even at the same size.
+    if mode~=resolution.modeSerial then
+        A.dispose()
+        mode=resolution.modeSerial
+    end
     if open and open.name==name then return true end
     if (failed[name] or 0)>=3 or not Venues[name] then return false end
-    G.push("all")
-    -- The shadow pass changes the shared shader even if the build fails.
+    -- Both a switch and a failed shadow pass invalidate the shared lighting.
     boundScene=nil
+    if previous and previous.name==name then
+        open,previous=previous,open
+        return true
+    end
+    -- Make room before building so at most two venues own textures and meshes.
+    if previous then release(previous);previous=nil end
+    G.push("all")
     local ok,result=pcall(function() setup();return build(name) end)
     G.pop()
     if not ok then
@@ -233,8 +250,9 @@ function A.open(name)
         return false
     end
     failed[name]=nil
-    if open then release(open) end
-    open=result
+    -- Keep only the active venue if we cannot detect lost textures.
+    if open and mode==nil then release(open);open=nil end
+    previous,open=open,result
     return true
 end
 
@@ -337,6 +355,7 @@ end
 function A.dispose()
     releaseSheet()
     if open then release(open);open=nil end
+    if previous then release(previous);previous=nil end
     boundScene=nil
     failed={}
     releaseObj(gather);releaseObj(lens);releaseObj(A.floor);releaseObj(shader)

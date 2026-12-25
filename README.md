@@ -54,9 +54,9 @@ Battle Scenes requires Papermon. Download the separate `papermon_battles` ZIP al
 | [mods/papermon_battles](mods/papermon_battles/) | The Battle Scenes add-on, a mod of its own |
 | [tools](tools/) | Packaging script and test loader |
 | [tests](tests/) | Regression tests that run without game data |
-| [docs](docs/) | Player guide, [geometry library reference](docs/Geometry.md) and [time of day for other mods](docs/Time%20of%20Day.md) |
+| [docs](docs/) | Player guides ([Papermon](docs/Papermon%20Guide.md) and [Battle Scenes](docs/Battle%20Scenes.md)), [geometry library reference](docs/Geometry.md) and [time of day for other mods](docs/Time%20of%20Day.md) |
 
-`make check` runs the linter and tests. It needs LuaJIT, Luacheck and Python 3. GitHub [runs the same checks](.github/workflows/test.yml) on every pull request to `main`.
+`make check` runs the linter and tests. It needs LuaJIT, Luacheck and Python 3 (plus `glslangValidator` and `clang++` for the full shader checks). GitHub [runs the same checks](.github/workflows/test.yml) on every pull request and push to `main`. See [CONTRIBUTING.md](CONTRIBUTING.md) for setup, test suites and pull request guidelines.
 
 `make pack GEN1RECOMP=/path/to/gen1recomp` validates both mods with Gen1Recomp's modkit and writes one ZIP for each to `dist/`. Each ZIP works on all platforms.
 

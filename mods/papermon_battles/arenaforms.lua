@@ -591,6 +591,27 @@ function W.magma(seed)
     end
     return s:smooth()
 end
+
+-- Place the back edge just beyond the spires, at their hanging height.
+-- The roof dips below their open ends and fades into the dark overhead.
+-- Use matte facets as the stone grain stretches across horizontal faces.
+function W.caveRoof()
+    local s=new()
+    local prev
+    for i=-10,10 do
+        local row={}
+        for j=0,10 do
+            local depth=1.5*j
+            local shade=j==0 and .48 or .40+.64*hash(i,j+5)+max(0,.42-depth*.10)
+            local y=-.02-min(depth*.23,.85)*hash(i,j+16)
+            row[j]=s:vertex(i*1.5,y,-depth,matte,.44*shade,.48*shade,.54*shade)
+            if prev and j>0 then s:quad(prev[j],row[j],row[j-1],prev[j-1]) end
+        end
+        prev=row
+    end
+    return s:smooth()
+end
+
 -- Columns of cave rock. A negative height hangs from the roof.
 function W.spire(seed)
     local s=new()

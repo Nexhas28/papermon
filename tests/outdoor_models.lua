@@ -447,6 +447,14 @@ do
         end
     end
     for _,n in pairs(counts) do assert(n==0,"missing or doubled crown edge") end
+    -- A stationary event lends its placements to every frame's batch. A
+    -- moving neighbour must not write its own position into that list.
+    local kept=batch.draws[1]
+    local lent=Props.batch(unit)
+    lent.draws[1]={kept[1],kept[2],kept[3],shared=true}
+    assert(Props.place(lent,95,sheet,3,0,0,0,0,{}))
+    assert(#lent.draws==2 and #kept[3]==2 and lent.draws[2][3][1][1][1]==3,"changed a stationary prop")
+    assert(kept[1].live==false,"field props keep a still room awake")
 
     -- The adjacent layout is offset into the patch before its actors
     -- appear. A prepared tree must exactly match a normal live build.
