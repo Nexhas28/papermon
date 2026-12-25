@@ -92,17 +92,75 @@ do
     props.dispose()
 end
 
+-- A tall view can see the open ends of the hanging spires. Check the
+-- full rotated models against the rectangular roof.
+do
+    local arena=module("arena")
+    local roof=module("arenaprops").form("caveRoof",module("arenaforms").caveRoof)
+    local function bounds(form,x,z,size,o)
+        local c,s=math.cos(o.turn or 0),math.sin(o.turn or 0)
+        local inf=math.huge
+        local b={left=inf,right=-inf,near=inf,far=-inf,low=inf,high=-inf,bottom=-inf}
+        for _,v in ipairs(form.vertices) do
+            local px=x+size*(v[1]*c+v[3]*s)
+            local pz=z+size*(v[3]*c-v[1]*s)
+            local py=o.y+size*v[2]*(o.tall or 1)
+            b.left,b.right=math.min(b.left,px),math.max(b.right,px)
+            b.near,b.far=math.min(b.near,pz),math.max(b.far,pz)
+            b.low,b.high=math.min(b.low,py),math.max(b.high,py)
+            if pz>0 then
+                local _,row=arena.project(px,py,pz)
+                b.bottom=math.max(b.bottom,row)
+            end
+        end
+        return b
+    end
+    for _,name in ipairs({"icecave","icecavepool","league.ice","cave","cavepool"}) do
+        local ceiling,spires=nil,{}
+        Venues[name].place(function(form,x,z,size,o)
+            if form==roof then
+                assert(o.cast==false,name..": roof blocks the light")
+                ceiling=bounds(form,x,z,size,o)
+            elseif o and (o.tall or 1)<0 then
+                spires[#spires+1]=bounds(form,x,z,size,o)
+            end
+        end)
+        assert(ceiling and #spires>0,name..": missing hanging spires or roof")
+        -- Reach past the top of a full 9:16 view, while staying out of the
+        -- 16:9 safe area (and out of the 4:3 view in the icy caves).
+        local _,nearRow=arena.project(0,ceiling.low,math.max(1,ceiling.near))
+        local top=name:match("^icecave") and (arena.H-arena.W*3/4)/2 or 0
+        assert(nearRow<(arena.H-arena.W*16/9)/2 and ceiling.bottom<top,name..": roof outside its frame")
+        for _,p in ipairs(spires) do
+            assert(ceiling.left<p.left and ceiling.right>p.right and ceiling.far>p.far and ceiling.near<p.near,
+                name..": spire outside the roof")
+            assert(p.high>ceiling.high and p.low<ceiling.low,name..": exposed root or buried tip")
+        end
+    end
+end
+
 -- Reuse a still backdrop until the view changes. Water in a basin moves
 -- even in an indoor venue, and a change of daylight needs only the lens.
 do
     local draws,lens,instances=0,nil,0
     local light,shadow,failShadow,warning
-    local function arena(renderer,instanced)
+    local function arena(renderer,instanced,resolution,nx)
+        local objects={made=0,live=0,peak=0}
+        local function track(object)
+            objects.made,objects.live=objects.made+1,objects.live+1
+            objects.peak=math.max(objects.peak,objects.live)
+            function object:release()
+                assert(not self.released,"released a venue object twice")
+                self.released=true
+                objects.live=objects.live-1
+            end
+            return object
+        end
         local graphics=setmetatable({
             getRendererInfo=function() return renderer end,
             getSupported=function() return {instancing=instanced} end,
-            newCanvas=function(w,h) return {w=w,h=h,setFilter=noop,setMipmapFilter=noop,setWrap=noop,generateMipmaps=noop,release=noop} end,
-            newMesh=function() return {setVertexMap=noop,attachAttribute=noop,release=noop} end,
+            newCanvas=function(w,h) return track({w=w,h=h,setFilter=noop,setMipmapFilter=noop,setWrap=noop,generateMipmaps=noop}) end,
+            newMesh=function() return track({setVertexMap=noop,attachAttribute=noop}) end,
             newShader=function() return {hasUniform=function() return true end,
                 send=function(_,name,value)
                     if name=="lens" then lens=value end
@@ -115,10 +173,15 @@ do
             end,
             drawInstanced=function(_,count) draws,instances=draws+1,instances+count end,
         },{__index=function() return noop end})
-        local loader=setmetatable({love={graphics=graphics},print=function(message) warning=message end},{__index=_G})
-        return setfenv(assert(loadfile("mods/papermon_battles/arena.lua")),loader)({read=function() return "" end},module)
+        local loader=setmetatable({love={graphics=graphics},print=function(message) warning=message end,
+            require=function(name)
+                if name=="src.core.Platform" then return {isNX=function() return nx end} end
+                assert(name=="src.core.FaithfulRes")
+                return assert(resolution)
+            end},{__index=_G})
+        return setfenv(assert(loadfile("mods/papermon_battles/arena.lua")),loader)({read=function() return "" end},module),objects
     end
-    local desktop=arena("OpenGL")
+    local desktop,resources=arena("OpenGL")
     assert(desktop.open("gym.rock"))
     local image=desktop.draw(1280,720,1,0,0,1)
     assert(image.w==1280 and image.h==720)
@@ -141,11 +204,24 @@ do
     local opened=desktop.open("mountain")
     failShadow=false
     assert(not opened and light==Venues.mountain.light and warning:find("simulated shadow failure",1,true))
-    assert(desktop.open("forest"))
+    local before=resources.made
+    assert(desktop.open("forest") and resources.made==before,"lost the active venue on a failed build")
     desktop.draw(1280,720,1,0,0,3)
     assert(light==Venues.forest.light,"kept the failed venue's light")
+    assert(desktop.open("cave"))
+    before=resources.made
+    assert(desktop.open("forest") and resources.made>before,"cached a second venue without a mode serial")
 
-    local phone,shade=arena("OpenGL ES"),{.1,.2,.3}
+    local resolution={modeSerial=0}
+    -- Docking changes the Switch display without changing the mode serial.
+    local console,owned=arena("OpenGL ES",false,resolution,true)
+    assert(console.open("cave") and console.open("icecave"))
+    before=owned.made
+    assert(console.open("cave") and owned.made>before,"trusted an unchanged mode serial on Switch")
+    console.dispose()
+
+    local phone,objects=arena("OpenGL ES",false,resolution)
+    local shade={.1,.2,.3}
     assert(phone.open("forest"))
     phone.draw(1280,720,1,0,0,1,shade)
     draws=0
@@ -154,6 +230,38 @@ do
     shade[2]=.4
     phone.draw(1280,720,1,0,0,3,shade)
     assert(draws==1,"missed changed daylight or redrew all the models")
+
+    -- Switching back reuses the venue, but the shared picture and lighting
+    -- must follow the active scene. A third venue evicts the older one.
+    local first=objects.live
+    assert(phone.open("cave"))
+    phone.draw(1280,720,1,0,0,4)
+    assert(light==Venues.cave.light)
+    local made=objects.made
+    draws=0
+    assert(phone.open("forest") and objects.made==made and draws==0,"rebuilt the previous venue")
+    phone.draw(1280,720,1,0,0,5,shade)
+    assert(draws>1 and light==Venues.forest.light,"kept the cave picture or lighting")
+    objects.peak=0
+    assert(phone.open("route") and objects.live==first+objects.made-made,"kept a third venue")
+    assert(objects.peak==objects.live,"built a third venue before evicting the oldest")
+    made=objects.made
+    assert(phone.open("forest") and objects.made==made,"evicted the more recent venue")
+    assert(phone.open("cave") and objects.made>made,"reused an evicted venue")
+
+    -- Setting the display mode clears canvases even at the same size.
+    local old=phone.draw(1280,720,1,0,0,6)
+    resolution.modeSerial=1
+    assert(phone.open("forest") and old.released,"kept the previous venue or sheet across a display reset")
+    old=phone.draw(1280,720,1,0,0,7)
+    assert(objects.live==first,"kept a cleared venue after a display reset")
+    resolution.modeSerial=2
+    assert(phone.open("forest") and old.released,"kept the active venue across a display reset")
+    assert(phone.open("cave"))
+    made=objects.made
+    assert(phone.open("forest") and objects.made==made,"stopped reusing venues after a display reset")
+    phone.dispose()
+    assert(objects.live==0,"leaked a canvas or mesh on disposal")
 
     -- Keep a case where only some copies of the same model cast shadows,
     -- even when the real venues use separate models for roof and floor.
@@ -278,6 +386,15 @@ do
     assert(host.ui.bounceOffset("mon",1)==1,"changed the opponent's offset")
     -- The host skipped the rest of that frame. The next one starts clean.
     assert(Battle.prepare({player=fighter}) and hooked==1,"hooked the window twice")
+    -- A new window mode empties every canvas, also those painted only once.
+    do
+        local dispose,drops=Arena.dispose,0
+        Arena.dispose=function() drops=drops+1 end
+        host.FaithfulRes.modeSerial,keep.FaithfulRes=1,{modeSerial=1}
+        assert(Battle.prepare({player=fighter}) and drops==1,"kept empty canvases after a new window mode")
+        assert(Battle.prepare({player=fighter}) and drops==1,"rebuilt the scene without a new window mode")
+        Arena.dispose=dispose
+    end
     bag=true
     assert(not Battle.prepare({player=fighter}),"covered the native bag")
     untouched()
