@@ -97,10 +97,11 @@ end
 do
     local draws,lens,instances=0,nil,0
     local light,shadow,failShadow,warning
-    local function arena(renderer,instanced)
-        local objects={made=0,live=0}
+    local function arena(renderer,instanced,resolution)
+        local objects={made=0,live=0,peak=0}
         local function track(object)
             objects.made,objects.live=objects.made+1,objects.live+1
+            objects.peak=math.max(objects.peak,objects.live)
             function object:release()
                 assert(not self.released,"released a venue object twice")
                 self.released=true
@@ -125,10 +126,11 @@ do
             end,
             drawInstanced=function(_,count) draws,instances=draws+1,instances+count end,
         },{__index=function() return noop end})
-        local loader=setmetatable({love={graphics=graphics},print=function(message) warning=message end},{__index=_G})
+        local loader=setmetatable({love={graphics=graphics},print=function(message) warning=message end,
+            require=function(name) assert(name=="src.core.FaithfulRes");return assert(resolution) end},{__index=_G})
         return setfenv(assert(loadfile("mods/papermon_battles/arena.lua")),loader)({read=function() return "" end},module),objects
     end
-    local desktop=arena("OpenGL")
+    local desktop,resources=arena("OpenGL")
     assert(desktop.open("gym.rock"))
     local image=desktop.draw(1280,720,1,0,0,1)
     assert(image.w==1280 and image.h==720)
@@ -151,11 +153,16 @@ do
     local opened=desktop.open("mountain")
     failShadow=false
     assert(not opened and light==Venues.mountain.light and warning:find("simulated shadow failure",1,true))
-    assert(desktop.open("forest"))
+    local before=resources.made
+    assert(desktop.open("forest") and resources.made==before,"lost the active venue on a failed build")
     desktop.draw(1280,720,1,0,0,3)
     assert(light==Venues.forest.light,"kept the failed venue's light")
+    assert(desktop.open("cave"))
+    before=resources.made
+    assert(desktop.open("forest") and resources.made>before,"cached a second venue without a mode serial")
 
-    local phone,objects=arena("OpenGL ES")
+    local resolution={modeSerial=0}
+    local phone,objects=arena("OpenGL ES",false,resolution)
     local shade={.1,.2,.3}
     assert(phone.open("forest"))
     phone.draw(1280,720,1,0,0,1,shade)
@@ -177,10 +184,22 @@ do
     assert(phone.open("forest") and objects.made==made and draws==0,"rebuilt the previous venue")
     phone.draw(1280,720,1,0,0,5,shade)
     assert(draws>1 and light==Venues.forest.light,"kept the cave picture or lighting")
+    objects.peak=0
     assert(phone.open("route") and objects.live==first+objects.made-made,"kept a third venue")
+    assert(objects.peak==objects.live,"built a third venue before evicting the oldest")
     made=objects.made
     assert(phone.open("forest") and objects.made==made,"evicted the more recent venue")
     assert(phone.open("cave") and objects.made>made,"reused an evicted venue")
+
+    -- Setting the display mode clears canvases even at the same size.
+    local old=phone.draw(1280,720,1,0,0,6)
+    resolution.modeSerial=1
+    assert(phone.open("forest") and old.released,"kept the previous venue or sheet across a display reset")
+    old=phone.draw(1280,720,1,0,0,7)
+    assert(objects.live==first,"kept a cleared venue after a display reset")
+    resolution.modeSerial=2
+    assert(phone.open("forest") and old.released,"kept the active venue across a display reset")
+    assert(phone.open("cave"))
     phone.dispose()
     assert(objects.live==0,"leaked a canvas or mesh on disposal")
 
