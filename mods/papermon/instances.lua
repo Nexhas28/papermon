@@ -93,17 +93,15 @@ local function buildModel(pool,build,g)
         build(shape)
         shape:join()
         shape.texture=g.texture
+        if not g.compact then shape:reverse() end
         model={bounds=Mesh.bounds(shape),mesh=shape:upload()}
         if shape.canopy and not g.compact and pool==models and G.drawInstanced and G.getSupported().instancing~=false then
             model.views={}
             model.cast={mesh=shadowMesh(shape)}
         end
-        if g.compact then
-            model.opaque=true
-            for _,v in ipairs(shape.vertices) do
-                local k=v[9]
-                if k>=0 and k~=1 and k~=3 and k~=11 and k~=12 then model.opaque=false;break end
-            end
+        model.opaque=true
+        for _,v in ipairs(shape.vertices) do
+            if not Mesh.opaqueModel(v[9]) then model.opaque=false;break end
         end
         pool[build]=model
     end
@@ -144,6 +142,15 @@ local function bind(model,stream)
     end
     model.bound=stream
 end
+-- Placements start at the back of the map. Reverse them together with the
+-- models and their triangles (Mesh.reverse), so nearby trees are drawn first.
+local function flip(list)
+    local i,j=1,#list
+    while i<j do
+        list[i],list[j]=list[j],list[i]
+        i,j=i+1,j-1
+    end
+end
 -- Drivers without per-instance attributes reuse the same GPU model.
 -- Submitting one placement at a time avoids expanding a forest into
 -- hundreds of thousands of temporary Lua vertex tables on a cache swap.
@@ -160,8 +167,10 @@ function I.upload(g,isolated)
     if isolated then g.privateModels=pool end
     local supported=G.drawInstanced and G.getSupported().instancing~=false
     g.draws={}
+    if not g.compact then flip(g.instanceOrder) end
     for _,build in ipairs(g.instanceOrder) do
         local rows=g.instances[build]
+        if not g.compact then flip(rows) end
         local model=buildModel(pool,build,g)
         local count=#rows
         local batch={model.mesh,count,nil,measureBatch(rows,model.bounds),opaque=model.opaque}
@@ -436,7 +445,8 @@ function I.draw(g,shader,reflection,sun,bounds,opaque)
             if count>0 and (opaque==nil or pair.opaque==opaque)
                 and not (reflection and pair.hideReflection) and intersects(pair[4],bounds) then
                 if not started then
-                    shader:send("tileSize",g.tileSize)
+                    -- The shadow of a solid model never reads its art.
+                    if not (sun and opaque) then shader:send("tileSize",g.tileSize) end
                     shader:send("repeated",true)
                     started=true
                 end

@@ -100,10 +100,10 @@ end
 -- player reveal and the next material both expect the full shader.
 do
     local m,g=Mesh.new(tex),{}
-    for i,kind in ipairs({5,23,5,32,5,5,5,39,5}) do
+    for i,kind in ipairs({2,31,2,32,2,2,2,39,2}) do
         m:floor(i-1,0,1,1,0,nil,nil,nil,kind)
     end
-    m:partition(g,4,false,true)
+    m:partition(g,4)
     local cam={.75,.66,64,.02,originY=.5,lift=0}
     Mesh.cull(g,4,0,cam,14,10)
     local saved,shader,first,count,seen=love,"full",nil,nil,{}
@@ -114,7 +114,7 @@ do
         draw=function() seen[#seen+1]=shader..first.."+"..count end,
     }}
     Mesh.drawBounds(mesh,g,-1,10,-1,2,false,false,"plain")
-    assert(table.concat(seen,",")=="plain1+6,full7+18,plain25+18,full43+6,plain49+6","split terrain changed order")
+    assert(table.concat(seen,",")=="plain1+6,full7+6,plain13+18,full31+18,plain49+6","split terrain changed order")
     assert(shader=="full" and first==1 and count==54,"terrain leaked its shader or draw range")
     seen={}
     Mesh.drawBounds(mesh,g,-1,10,-1,2,false,true,"plain")
@@ -122,6 +122,44 @@ do
     Mesh.cull(g,35,0,cam,12,10)
     assert(#g.chunks.view[false]==0,"spray ranges survived a camera change")
     _G.love=saved
+end
+
+-- Solid walls come first, then floors, then everything with holes or water.
+-- Each group runs from near to far, and so do the triangles in a chunk.
+do
+    local function build(compact)
+        local m,g=Mesh.new(tex),{}
+        for _,z in ipairs({0,1,9}) do
+            for i,kind in ipairs({0,5,10,2}) do m:floor(i-1,z,1,1,kind==10 and 1 or 0,nil,nil,nil,kind) end
+        end
+        local function side(first)
+            local a,b,c=m.vertices[m.indices[first]],m.vertices[m.indices[first+1]],m.vertices[m.indices[first+2]]
+            return (b[3]-a[3])*(c[1]-a[1])>(b[1]-a[1])*(c[3]-a[3])
+        end
+        local up=side(1)
+        m:partition(g,8,compact)
+        local seen={}
+        for i=1,#m.indices,3 do
+            local a,b,c=m.vertices[m.indices[i]],m.vertices[m.indices[i+1]],m.vertices[m.indices[i+2]]
+            assert(side(i)==up,"reversing the terrain flipped a triangle")
+            if i%2==1 then seen[#seen+1]=a[9]..":"..math.min(a[3],b[3],c[3]) end
+        end
+        return g,table.concat(seen," ")
+    end
+    local g,order=build()
+    assert(order=="10:9 10:1 10:0 5:9 5:1 5:0 0:9 0:1 0:0 2:9 2:1 2:0","terrain is not drawn from near to far: "..order)
+    local _,original=build(true)
+    assert(original=="10:0 10:1 10:9 5:0 5:1 5:9 0:0 0:1 0:9 2:0 2:1 2:9","compact terrain lost its order: "..original)
+    -- Floors and water cast no shadow and never show in a reflection.
+    local saved,range,seen=love,nil,{}
+    local mesh={setDrawRange=function(_,first,count) range=first.."+"..count end}
+    _G.love={graphics={draw=function() seen[#seen+1]=range end}}
+    Mesh.drawBounds(mesh,g,-1,10,-1,12,nil,"casters")
+    Mesh.drawBounds(mesh,g,-1,10,-1,12,true,"casters")
+    Mesh.drawBounds(mesh,g,-1,10,-1,12,false,"casters")
+    Mesh.drawBounds(mesh,g,-1,10,-1,12)
+    _G.love=saved
+    assert(table.concat(seen," ")=="1+18 37+18 1+18 37+18 1+72","wrong shadow casters: "..table.concat(seen," "))
 end
 
 -- 2. Spatial chunk partitioning & frustum culling conservation.

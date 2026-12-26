@@ -556,7 +556,7 @@ function Water.render(g,mesh,actors,gate,cam,centre,w,h,t,source,walker,props)
     reflected=Targets.fit(reflected,W,H)
     G.setCanvas({reflected,depth=true})
     G.clear(0,0,0,0,0,1)
-    G.setDepthMode("less",true)
+    G.setDepthMode("lequal",true)
     G.setBlendMode("replace","premultiplied")
     G.setShader(mirror)
     mirror:send("repeated",false)
@@ -576,10 +576,12 @@ function Water.render(g,mesh,actors,gate,cam,centre,w,h,t,source,walker,props)
     local minX,maxX=math.max(wt.x-3,centre[1]-dx),math.min(wt.X+4,centre[1]+dx)
     local minZ,maxZ=math.max(wt.z-4,centre[2]-dz),math.min(wt.Z+4,centre[2]+dz)
     uBounds.minX,uBounds.maxX,uBounds.minZ,uBounds.maxZ=minX,maxX,minZ,maxZ
-    Mesh.drawBounds(mesh,g,minX,maxX,minZ,maxZ)
+    -- The same near to far order as the main view (renderer.lua).
     uBounds.cam,uBounds.centre,uBounds.scale,uBounds.w,uBounds.h=cam,centre,uCam[3],W,H
     uBounds.wet=g.hasCanopy and Water.mirrorBands(wt.runs,cam,centre,w,h,W,H)
     Instances.draw(g,mirror,true,false,uBounds)
+    Mesh.drawBounds(mesh,g,minX,maxX,minZ,maxZ,nil,"casters")
+    G.setDepthMode("less",true)
     if gate then G.draw(gate) end
     if actors then G.draw(actors) end
     Instances.draw(props,mirror,true,false,uBounds)

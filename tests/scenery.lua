@@ -663,8 +663,8 @@ do
     end
     local graphics={newMesh=stream,drawInstanced=noop,getSupported=function() return {} end,getRendererInfo=noop}
     local model={attachAttribute=noop,setTexture=noop,release=noop}
-    local parts={mesh={new=function() return {join=noop,upload=function() return model end} end,
-        bounds=function() return {-1,0,-1,1,1,1} end}}
+    local parts={mesh={new=function() return {join=noop,reverse=noop,vertices={},upload=function() return model end} end,
+        bounds=function() return {-1,0,-1,1,1,1} end,opaqueModel=function() return true end}}
     local loadInstances=assert(loadfile("mods/papermon/instances.lua"))
     setfenv(loadInstances,setmetatable({love={graphics=graphics}},{__index=_G}))
     local instances=loadInstances({},function(name) return parts[name] end)
@@ -684,7 +684,7 @@ do
     local cast={setTexture=noop}
     function cast:release() assert(not self.released);self.released=true end
     function parts.mesh.new()
-        return {join=noop,vertices={},indices={},upload=function(self)
+        return {join=noop,reverse=noop,vertices={},indices={},upload=function(self)
             if self.canopy or #self.vertices==0 then return model end
             assert(#self.vertices==3 and table.concat(self.indices,",")=="1,2,3,1,3,2",
                 "sun mesh merged different atlas samples or changed the triangle order")
@@ -725,17 +725,25 @@ do
         assert(not bound.released)
         for i=1,count do drawn[i]=assert(bound.rows[i]) end
     end
+    local planted={}
+    for i,row in ipairs(grove.instances[pine]) do planted[i]=row end
     instances.upload(grove)
     local cam={.8,.6,100,0,lift=0,originY=.5}
     local bounds={minX=-20,maxX=20,minZ=-20,maxZ=20,cam=cam,centre={0,0},w=1000,h=1000,scale=100}
     instances.prepare(grove,bounds.centre,cam,10,10,{0,0},32,false)
-    local rows=grove.draws[1].rows
     local function check(reflect,sun,expected)
         drawn={}
         instances.draw(grove,{send=noop},reflect,sun,bounds)
         assert(#drawn==#expected,"wrong tree count")
         assert(#drawn==0 or lastMesh==(sun and cast or model),"wrong canopy mesh for this pass")
-        for i,j in ipairs(expected) do assert(drawn[i]==rows[j],"reordered the grove") end
+        if sun then
+            local seen={}
+            for _,row in ipairs(drawn) do seen[row]=true end
+            for _,j in ipairs(expected) do assert(seen[planted[j]],"lost a shadow") end
+        else
+            -- Trees are planted from the back. The nearest must come first.
+            for i,j in ipairs(expected) do assert(drawn[#drawn+1-i]==planted[j],"reordered the grove") end
+        end
     end
     for pass=1,2 do
         bounds.w,bounds.h,bounds.scale=250,250,25
@@ -1091,6 +1099,11 @@ local function draw(m,g)
         if g.checkpoint then g.checkpoint(g) end
     end
 end
+local reverse=Mesh.reverse
+function Mesh:reverse()
+    self.reversed=true
+    reverse(self)
+end
 function Mesh:upload(previous,grid)
     if grid then
         assert(previous~=visibleMesh,"wrote through the visible terrain buffer")
@@ -1099,6 +1112,7 @@ function Mesh:upload(previous,grid)
     if grid then grid.checkpoint(grid,true) end
     local ref=Mesh.new(texture,self.ox,self.oz)
     geometry(ref)
+    if self.reversed then ref:reverse() end
     assert(#self.indices==#ref.indices)
     for i,index in ipairs(ref.indices) do assert(self.indices[i]==index,"stale mesh index") end
     for i,v in ipairs(ref.vertices) do
@@ -2749,8 +2763,8 @@ do
     local source=assert(loadfile("mods/papermon/instances.lua"))
     setfenv(source,setmetatable({love=stubLove},{__index=_G}))
     local deps={mesh={new=function()
-        return {vertices={{0,0,0}},indices={1},join=noop,upload=function() builds=builds+1; return {attachAttribute=noop,setTexture=noop,release=noop} end}
-    end,bounds=function() return {-.5,0,-.5,.5,1,.5} end},camera={}}
+        return {vertices={{0,0,0}},indices={1},join=noop,reverse=noop,upload=function() builds=builds+1; return {attachAttribute=noop,setTexture=noop,release=noop} end}
+    end,bounds=function() return {-.5,0,-.5,.5,1,.5} end,opaqueModel=function() return true end},camera={}}
     local Inst=source({},function(name) return deps[name] end)
     local function build()
         builds=builds+1
@@ -2875,7 +2889,7 @@ do
         end
         local stub=setmetatable({
             new=function()
-                return {indices={},vertices={},recycle=noop,
+                return {indices={},vertices={},recycle=noop,reverse=noop,
                     upload=function() return {setTexture=noop,release=noop} end}
             end,
             view=function() return 20,8 end,

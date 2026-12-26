@@ -16,7 +16,7 @@ def check_lighting_targets():
     source = (ROOT / "mods/papermon/renderer.lua").read_text(encoding="utf-8")
     setup = source.partition("local function beginLighting(target)")[2].partition("\nend")[0]
     assert "G.setCanvas(target)" in setup and "if mobile then G.clear(0,0,0,1) end" in setup
-    for target in ("shadow", "volume"):
+    for target in ("shadow", "volume", "relief", "buffers.resolved"):
         assert f"beginLighting({target})" in source and f"overwrite({target})" not in source
 
 
@@ -380,7 +380,8 @@ def check(folder, shader, variant=""):
 
     # Linking alone accepts silent demotions to mediump between the world
     # varying and the shadow taps or wave phase. Check inferred ES types.
-    if variant and variant not in ("#define COMPACT\n", "#define NO_SPRAY\n"):
+    if variant and variant not in ("#define COMPACT\n", "#define NO_SPRAY\n", "#define RELIEF\n",
+                                   "#define RELIEF\n#define NO_SPRAY\n#define SOLID\n"):
         return
     coordinates = {
         "light": {"waterPixel": ("p", "uv", "edge"), "currentColor": ("q", "t", "u"),
@@ -401,6 +402,9 @@ def check(folder, shader, variant=""):
                                     waveCell=("sampleAt", "edge", "span"),
                                     reflectedUV=("p", "d", "lens"), pool=("p", "q", "uv"), effect=("coord", "p"))
         coordinates["light"].update(shade=("p", "uv"), surfaceShadow=("uv", "p", "spacing", "cell", "start", "at"))
+        if "RELIEF" in variant:
+            coordinates["light"].update(above=("block", "toward", "rise", "plane", "tilt"),
+                                        sunlit=("cell", "start", "block", "middle", "rise", "level"))
         if "shade(worldPos," not in source:
             raise SystemExit("Pass the full-precision world position directly to shade")
     for function, names in coordinates.get(shader.stem, {}).items():
@@ -420,12 +424,18 @@ with TemporaryDirectory() as folder:
         check(run, path)
         if path.name == "light.glsl":
             check(run, path, "#define NO_SPRAY\n")
+            for flags in ("", "#define NO_SPRAY\n", "#define NO_SPRAY\n#define SOLID\n"):
+                check(run, path, "#define RELIEF\n" + flags)
             check(run, path, "#define SUN_PASS\n")
+            check(run, path, "#define SUN_PASS\n#define SOLID\n")
+            check_es2(run, path, "#define SUN_PASS\n#define SOLID\n")
             check(run, path, "#define MIRROR_PASS\n")
             for flags in ("", "#define OPAQUE_PASS\n", "#define OPAQUE_PASS\n#define DAYLIGHT\n"):
                 variant = "#define COMPACT\n" + flags
                 check(run, path, variant)
                 check_es2(run, path, variant)
+        if path.name == "relief.glsl":
+            check(run, path, "#define WIDE\n")
         if path.name == "lens.glsl":
             check(run, path, "#define RESOLVE_EDGES\n")
         if path.name == "arenalens.glsl":
