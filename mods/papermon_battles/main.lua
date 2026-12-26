@@ -15,6 +15,8 @@ local Pipelines=require("src.render.Pipelines")
 
 mod.options:define({
     {key="battle_scenes",label="BATTLE SCENES",type="toggle",default=true},
+    {key="battle_sprites",label="BATTLE SPRITES",type="choice",default="animated",
+        choices={{"ANIMATED","animated"},{"ORIGINAL","original"}}},
     {key="pokedex_sizes",label="POKÉDEX SIZES",type="toggle",default=true},
 })
 
@@ -61,15 +63,45 @@ mod.hooks:wrap("input.pointer",function(nextPointer,game,ev)
     return nextPointer(game,ev)
 end,1000)
 
--- Papermon lists this add-on's settings under Options.
-mod.hooks:wrap("ui.options.rows",function(nextRows,...)
-    local rows=nextRows(...)
-    for _,row in ipairs(rows) do
-        if row.id=="papermon_battles:battle_scenes" and module("blackwhite").missing() then
-            local value=row.value
-            row.value=function(...)
-                local shown=value(...)
-                return shown=="ON" and "NEEDS IMPORT" or shown
+-- Papermon lists this add-on's on/off settings under Options. Add the choice of
+-- sprites below them, and say there when battles wait for the import.
+local addon="papermon_battles"
+local scenesId,spritesId,hintId=addon..":battle_scenes",addon..":battle_sprites",addon..":use_original"
+mod.hooks:wrap("ui.options.rows",function(nextRows,game,...)
+    local rows=nextRows(game,...)
+    local at,scenes
+    for i,row in ipairs(rows) do
+        if row.id==scenesId then at,scenes=i,row end
+    end
+    if not at then return rows end
+    local Sprites=module("blackwhite")
+    local missing
+    local function blocked()
+        if not Sprites.wanted() then return false end
+        if missing==nil then missing=Sprites.missing() end
+        return missing
+    end
+    local shown=scenes.value
+    scenes.value=function(...)
+        local value=shown(...)
+        return value=="ON" and blocked() and "NEEDS IMPORT" or value
+    end
+    local manager=require("src.mods.ManagerState").new({mods=game.mods,save={options=game.options}})
+    local function choose(value) return manager:setOption(addon,"battle_sprites",value)~=false end
+    local added={{
+        id=spritesId,label="BATTLE SPRITES",
+        value=function() return Sprites.wanted() and "ANIMATED" or "ORIGINAL" end,
+        step=function() return choose(Sprites.wanted() and "original" or "animated") end,
+    }}
+    if blocked() then
+        table.insert(added,1,{id=hintId,label="OR USE ORIGINAL SPRITES",step=function() return choose("original") end})
+    end
+    for i,row in ipairs(added) do table.insert(rows,at+i,row) end
+    for _,group in ipairs(require("src.ui.game3.option_rows").GROUPS) do
+        for _,id in ipairs(group.members) do
+            if id==scenesId then
+                for _,row in ipairs(added) do group.members[#group.members+1]=row.id end
+                break
             end
         end
     end

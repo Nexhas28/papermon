@@ -66,29 +66,37 @@ local files={read=function(path)
 end}
 require("src.core.Platform").detect().os="Linux"
 assert(loadfile("mods/papermon_battles/main.lua"))({
-    hooks=Runtime.hooks,options={define=function(_,rows) schema=rows end},read=read,
+    hooks=Runtime.hooks,options={define=function(_,rows) schema=rows end,get=function(_,key)
+        return ctx.game.mods.modOptions.papermon_battles and ctx.game.mods.modOptions.papermon_battles[key]
+    end},read=read,
     packs=require("src.mods.AssetPacks").new({optional_assets={{importer=importer,pack=pack,version=range,required=false}}},files),
 })
 ctx.game.mods={modOptions={},optionSchemas={papermon_battles=schema}}
 submenu(1)
 active=true
-local members=submenu(3)
+local members=submenu(4)
 local sizes=find(members,"papermon_battles:pokedex_sizes")
 local scenes=find(members,"papermon_battles:battle_scenes")
 assert(sizes.value(ctx)=="ON" and sizes.step(ctx,1))
 assert(options.modOptions.papermon_battles.pokedex_sizes==false)
-assert(find(submenu(3),"papermon_battles:pokedex_sizes").value(ctx)=="OFF")
+assert(find(submenu(4),"papermon_battles:pokedex_sizes").value(ctx)=="OFF")
 assert(scenes.value(ctx)=="ON" and scenes.step(ctx,-1) and scenes.value(ctx)=="OFF")
 assert(sizes.step(ctx,1) and sizes.value(ctx)=="ON" and scenes.value(ctx)=="OFF")
 assert(scenes.step(ctx,1) and scenes.value(ctx)=="ON")
 for _,version in ipairs({false,"0.9.0"}) do
     installed=version
-    local blocked=find(submenu(3),"papermon_battles:battle_scenes")
+    local rows=submenu(5)
+    local blocked=find(rows,"papermon_battles:battle_scenes")
     assert(blocked.value(ctx)=="NEEDS IMPORT" and blocked.step(ctx,1) and blocked.value(ctx)=="OFF")
     assert(blocked.step(ctx,1))
+    assert(find(rows,"papermon_battles:use_original").step(ctx,1) and blocked.value(ctx)=="ON")
+    assert(options.modOptions.papermon_battles.battle_sprites=="original")
+    local sprites=find(submenu(4),"papermon_battles:battle_sprites")
+    assert(sprites.value(ctx)=="ORIGINAL" and sprites.step(ctx,-1) and sprites.value(ctx)=="ANIMATED")
+    assert(options.modOptions.papermon_battles.battle_sprites=="animated")
 end
 installed="1.1.0"
-assert(find(submenu(3),"papermon_battles:battle_scenes").value(ctx)=="ON")
+assert(find(submenu(4),"papermon_battles:battle_scenes").value(ctx)=="ON")
 assert(scenes.step(ctx,1))
 local view=find(members,"pipeline:papermon:hd")
 assert(view.value(ctx)=="3D")

@@ -42,7 +42,7 @@ Papermon needs an up-to-date Gen1Recomp build and your own game import. No ROM o
 | **Cave** | **Lance's room** |
 | ![Pikachu facing Onix among the rocks of a cave](docs/images/battle-cave.png) | ![Venusaur facing Lance's Gyarados on the red carpet](docs/images/battle-lance.png) |
 
-The animated sprites come from your own copy of Pokémon Black or White. On Windows, macOS, Linux, Android and Xbox, Battle Scenes requires that import, and battles stay in 2D without it. The launcher can't import it on iOS, Switch or PS4, so battles there are in 3D with your game's original sprites.
+The animated sprites come from your own copy of Pokémon Black or White. On Windows, macOS, Linux, Android and Xbox, they need that import, and battles stay in 2D without it. If you prefer your game's original sprites, set **BATTLE SPRITES** to **ORIGINAL** under **Options → PAPERMON**. 3D battles then need no import. The launcher can't import Black or White on iOS, Switch or PS4, so battles there always use the original sprites.
 
 Battle Scenes also requires Papermon. Download the separate `papermon_battles` ZIP alongside Papermon on the [latest release](https://github.com/Nexhas28/papermon/releases/latest) and follow the [add-on guide](docs/Battle%20Scenes.md).
 
