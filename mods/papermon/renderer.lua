@@ -20,7 +20,6 @@ local compact=Camera.compact(renderer,device)
 Scenery.compact=compact
 local mobile=renderer=="OpenGL ES" and not compact
 Scenery.mobile=mobile
-Instances.mobile=mobile
 -- LÖVE's compatibility Texel overload demotes coordinates and depth
 -- samples to mediump. Use native lookups for the scene and its lighting.
 local language=mobile and G.getSupported().glsl3 and "#pragma language glsl3\n" or ""
@@ -453,7 +452,7 @@ local function drawSceneBounds(bounds,ctx,view,centre,slope,extent,t,shadowCentr
         applyMaterial(plain,ctx,U.cam,flash,radius)
     end
     Mesh.drawBounds(scenery,grid,bounds.minX,bounds.maxX,bounds.minZ,bounds.maxZ,false,crop,plain)
-    if mobile then
+    if not compact then
         bounds.cam,bounds.centre,bounds.scale=U.cam,centre,U.cam[3]
         bounds.w,bounds.h=view:getDimensions()
     end

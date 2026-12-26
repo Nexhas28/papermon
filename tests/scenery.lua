@@ -613,6 +613,27 @@ do
         assert(not water.visible(pool,eye,{0,30},800,640,0,2),"offscreen reflection drawn")
     end
 
+    -- Every mirror lookup must stay inside the wet bands even on an
+    -- odd-sized viewport with lift, perspective and a rippled shoreline.
+    for _,inverse in ipairs({0,1/42}) do
+        local eye={.63,.777,80,inverse,originY=.554,lift=1.5}
+        local view={w=201,h=161,cam=eye,scale=80*161/641}
+        for _,run in ipairs({{x=-2,right=2,z=-3},{x=-20,right=-15,z=-20},{x=16,right=18,z=17}}) do
+            local bands=water.mirrorBands({run},eye,{0,0},801,641,view.w,view.h)
+            for _,x in ipairs({run.x,run.right}) do for _,z in ipairs({run.z,run.z+.5,run.z+1}) do
+                local lens=math.max(.25,1-inverse*(z*eye[2]-eye.lift*eye[1]))
+                for sign=-1,1,2 do
+                    local u=.5+(x/lens+sign*.043)*eye[3]/801
+                    local v=eye.originY+((z*eye[1]+eye.lift*eye[2])/lens+sign*.076)*eye[3]/641
+                    local dx=(math.max(0,math.min(1,u))-.5)*view.w/view.scale
+                    local dy=(math.max(0,math.min(1,v))-eye.originY)*view.h/view.scale
+                    assert(bands:reaches(view,dx,dx,dy,dy,1,1),"lost a reflected texel")
+                end
+            end end
+            assert(not bands:reaches(view,0,0,3,3,1,1),"dry mirror band retained a tree")
+        end
+    end
+
     -- The reverse sweep meets a dry corner and a different shallow
     -- edge. Check both distance channels, including diagonal steps.
     local g={x0=0,z0=0,x1=4,z1=4,water={deep=true},climb=true,
@@ -659,9 +680,24 @@ do
     -- One grove straddles both edges of the camera. Its southern crowns
     -- reach into the field, its northern ones only into the reflection.
     -- A crop away from screen centre needs a third, much shorter list.
-    instances.mobile=true
     local grove={x0=0,z0=0,water={},tileSize={1,1}}
-    local function pine(shape) shape.canopy=true end
+    local cast={setTexture=noop}
+    function cast:release() assert(not self.released);self.released=true end
+    function parts.mesh.new()
+        return {join=noop,vertices={},indices={},upload=function(self)
+            if self.canopy or #self.vertices==0 then return model end
+            assert(#self.vertices==3 and table.concat(self.indices,",")=="1,2,3,1,3,2",
+                "sun mesh merged different atlas samples or changed the triangle order")
+            return cast
+        end}
+    end
+    local function pine(shape)
+        shape.canopy=true
+        local function leaf(u,n) return {1,2,3,u,0,n,0,1,1,n,1,1,0,0,1,1} end
+        local a,b,c,d=leaf(0,1),leaf(1,1),leaf(0,1),leaf(0,-1)
+        c[16]=2
+        shape.vertices,shape.indices={a,b,c,d},{1,2,3,4,3,2}
+    end
     local function plant(x,z) instances.place(grove,pine,x,0,z,1,1,1) end
     plant(0,8.5)
     plant(0,-8.5)
@@ -669,8 +705,9 @@ do
     plant(-4,0)
     plant(6.035,0) -- just within reach of the wind
     for i=1,12 do plant(10,i) end
-    local bound,drawn,uploads=nil,nil,0
-    function model:attachAttribute(_,buffer) bound=buffer end
+    local drawn,uploads,lastMesh=nil,0
+    function model:attachAttribute(_,buffer) self.bound=buffer end
+    cast.attachAttribute=model.attachAttribute
     function graphics.newMesh(...)
         local buffer=stream(...)
         function buffer:setVertices(rows)
@@ -681,7 +718,9 @@ do
         return buffer
     end
     parts.mesh.bounds=function() return {-1,0,-1,1,4,1} end
-    function graphics.drawInstanced(_,count)
+    function graphics.drawInstanced(mesh,count)
+        local bound=mesh.bound
+        lastMesh=mesh
         drawn={}
         assert(not bound.released)
         for i=1,count do drawn[i]=assert(bound.rows[i]) end
@@ -695,6 +734,7 @@ do
         drawn={}
         instances.draw(grove,{send=noop},reflect,sun,bounds)
         assert(#drawn==#expected,"wrong tree count")
+        assert(#drawn==0 or lastMesh==(sun and cast or model),"wrong canopy mesh for this pass")
         for i,j in ipairs(expected) do assert(drawn[i]==rows[j],"reordered the grove") end
     end
     for pass=1,2 do
@@ -710,8 +750,11 @@ do
         check(false,true,{1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17})
         assert(uploads==4 and live==4,"unchanged placements uploaded again on pass "..pass)
     end
+    bounds.wet={reaches=function(_,_,x) return x>0 end}
+    check(true,false,{3,5})
+    check(false,false,{1,3,4,5})
     instances.discard()
-    assert(live==0,"canopy placement streams retained")
+    assert(live==0 and cast.released,"canopy placement resources retained")
 
     -- On old drivers each placement costs a draw plus three uniforms.
     -- Preserve the shadow-only row and the original per-object parameters.
