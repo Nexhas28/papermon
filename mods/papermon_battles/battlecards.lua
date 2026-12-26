@@ -75,16 +75,19 @@ end
 local function width(text,size,f,k,px)
     if not f then f,k,px=font(size) end
     if text=="" then return 0,false end
-    local byText=widths[px]
-    if byText then
-        local cached=byText[text]
-        if cached then return cached[1],cached[2] end
+    -- Sizes that share a font still differ in the game's own letters, so keep
+    -- the width from before scaling. HP and nicknames never stop bringing new
+    -- texts: start over when there are many.
+    local known=widths[px]
+    if not known or known.count>=256 then known={count=0,texts={}};widths[px]=known end
+    local cached=known.texts[text]
+    if not cached then
+        local ok=f:hasGlyphs(text)
+        cached={ok and f:getWidth(text) or GameFont.measure(text),ok}
+        known.texts[text],known.count=cached,known.count+1
     end
-    local ok=f:hasGlyphs(text)
-    local w=ok and f:getWidth(text)*k+1 or GameFont.measure(text)*size/12
-    if not byText then byText={};widths[px]=byText end
-    byText[text]={w,ok}
-    return w,ok
+    if cached[2] then return cached[1]*k+1,true end
+    return cached[1]*size/12,false
 end
 -- align: 0 starts at x, .5 centres on it, 1 ends there.
 local function label(text,x,y,size,align,limit,color)
