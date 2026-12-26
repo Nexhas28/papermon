@@ -336,8 +336,8 @@ local function capture(name)
                 G.clear(0,0,0,0)
             end
             dirty[name]=false
-            dirtyBox[name]=nil
         end
+        dirtyBox[name]=nil
     else
         target.uiActive=true
         target.uiDraws=draws
@@ -470,45 +470,37 @@ local function measure(image,sp,form,shiny,pid,mon)
     return box
 end
 
--- Record a conservative native-pixel bounding box for a single sprite layer
--- so compositing only rasterizes pixels the sprite can actually reach.
-local function recordBounds(rect,cx,cy,w,h,pres)
-    local scale=math.abs(pres and pres.scale or 1)
-    local sx=math.abs(pres and pres.sx or 1)*scale
-    local sy=math.abs(pres and pres.sy or 1)*scale
-    local halfW,halfH=w*.5*sx,h*.5*sy
-    if pres and pres.rot and pres.rot~=0 then
-        local diag=math.sqrt(halfW*halfW+halfH*halfH)
-        halfW,halfH=diag,diag
-    end
-    local pad=12
-    rect[1]=max(-mx,cx-halfW-pad)
-    rect[2]=max(-my,cy-halfH-pad)
-    rect[3]=min(lw-mx,cx+halfW+pad)
-    rect[4]=min(lh-my,cy+halfH+pad)
+-- The part of its layer that an upright sprite can reach, `half` pixels to each
+-- side of its middle, so that the other passes can skip the rest. Returns nil,
+-- which stands for the whole layer, when the game turns the sprite, shifts its
+-- rows or shakes the picture.
+local function extent(rect,cx,cy,half,pres)
+    if (pres.rotation or 0)~=0 or type(pres.hShift)=="table" or not shake or shake[1]~=0 or shake[2]~=0 then return end
+    local scale=pres.scale or 1
+    local wide=half*math.abs(scale*(pres.sx or 1))+12
+    local tall=half*math.abs(scale*(pres.sy or 1))+12
+    rect[1],rect[2]=max(-mx,cx-wide),max(-my,cy-tall)
+    rect[3],rect[4]=min(lw-mx,cx+wide),min(lh-my,cy+tall)
     return rect
 end
-local function recordAnimatedBounds(rect,cx,cy,sprite,pres)
-    local sx,sy=pres and pres.sx or 1,pres and pres.sy or 1
-    local scale,rot=pres and pres.scale or 1,pres and pres.rot or 0
-    if sprite.spanW and sprite.spanH and sx==1 and sy==1 and scale==1 and rot==0 then
+-- A sharper sprite stands in the middle of the lower edge of its 128 pixels.
+-- The game's coarse blocks can spread it over all of them.
+local function animatedBounds(rect,cx,cy,sprite,pres)
+    rect=extent(rect,cx,cy,64,pres)
+    if rect and sprite.spanW and (pres.sx or 1)==1 and (pres.sy or 1)==1 and (pres.scale or 1)==1
+            and (tonumber(pres.mosaic) or 0)==0 then
         local pad=Animated.grain>1 and 8 or 4
-        local hw=sprite.spanW
-        local fh=sprite.spanH*2
-        rect[1]=max(-mx,cx-hw-pad)
-        rect[2]=max(-my,cy+64-fh-pad)
-        rect[3]=min(lw-mx,cx+hw+pad)
-        rect[4]=min(lh-my,cy+64+pad)
-        return rect
+        rect[1],rect[2]=max(-mx,cx-sprite.spanW-pad),max(-my,cy+64-sprite.spanH*2-pad)
+        rect[3],rect[4]=min(lw-mx,cx+sprite.spanW+pad),min(lh-my,cy+64+pad)
     end
-    return recordBounds(rect,cx,cy,128,128,pres)
+    return rect
 end
 
 -- The host asks for a sprite just before it draws it. Give it a sharper one,
 -- and make room for its full height above the feet.
 local function sidePic(original)
     return function(back,ignore,sp,form,shiny,pid,mon)
-        local pres=Anim.present(back and "player" or "enemy")
+        local pres=Anim.present(back and "player" or "enemy") or {}
         local drawing=target.open and not pushed
         if back then
             drawing=drawing and band==2 and (target.layer=="trainer" or target.layer=="own" or target.layer==nil)
@@ -525,11 +517,15 @@ local function sidePic(original)
                 if not back then target.front=measure(entry.image,sp,form,shiny,pid,mon) end
                 if drawing and not activeVm and type(entry.image)~="number" and entry.image.getDimensions then
                     local base=back and scratch.baseBack or scratch.baseFront
-                    local x,y=Ui.battlerSpriteCenter(back and "player" or "enemy",sp,base,form,false)
+                    -- sp tells Unown's letters apart. The game places them all alike.
+                    local x,y=Ui.battlerSpriteCenter(back and "player" or "enemy",
+                        back and target.ownKind or not back and target.foeKind or sp,base,form,false)
                     local bounce=Ui.bounceOffset("mon",back and 0 or 1) or 0
+                    -- The game puts pixel (32,32) of a picture of any size there.
+                    -- Any other size gets the whole layer.
                     local iw,ih=entry.image:getDimensions()
-                    local rect=back and scratch.ownRect or scratch.foeRect
-                    recordBounds(rect,x+(pres and pres.ox or 0),y+(pres and pres.oy or 0)+bounce,iw,ih,pres)
+                    local rect=iw==64 and ih==64 and (tonumber(pres.monFrame) or 0)==0
+                        and extent(back and scratch.ownRect or scratch.foeRect,x+(pres.ox or 0),y+(pres.oy or 0)+bounce,32,pres) or nil
                     if back then target.ownRect,dirtyBox.own=rect,rect else target.foeRect,dirtyBox.foe=rect,rect end
                 end
             end
@@ -551,8 +547,7 @@ local function sidePic(original)
         local row=Battle.middle(pres,pose)
         local cx,cy=base.x+(pres.ox or 0),footing+row+bounce
         if not activeVm then
-            local rect=back and scratch.ownRect or scratch.foeRect
-            recordAnimatedBounds(rect,cx,cy,sprite,pres)
+            local rect=animatedBounds(back and scratch.ownRect or scratch.foeRect,cx,cy,sprite,pres)
             if back then target.ownRect,dirtyBox.own=rect,rect else target.foeRect,dirtyBox.foe=rect,rect end
         end
         G.push()
@@ -755,8 +750,10 @@ function Battle.prepare(st)
     pending=st
     local animated=module("blackwhite").animated()
     local kind,shown=species("player",st.player)
+    target.ownKind=kind
     target.own=animated and shown and Animated.own.update(shown,kind,target.frame) and Animated.own or nil
     kind,shown=species("enemy",st.enemy)
+    target.foeKind=kind
     if animated and shown and (tonumber(Anim.present("enemy").monFrame) or 0)==0 and Animated.foe.update(shown,kind,target.frame) then
         local box=Animated.foe.box
         local lift=1.5*(Pics.elev[tonumber(kind) or 0] or 0)

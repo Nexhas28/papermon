@@ -707,6 +707,174 @@ do
         runBattleFrame(0,1)
         assert(hostCalls==0,"idle host drawParticles was not skipped")
 
+        -- 5) Every pass over a sprite's layer, and the clear before the next
+        -- frame, must cover all that the game drew there. It puts pixel
+        -- (32,32) of a picture of any size at the sprite's place.
+        host.anim._vm=nil
+        local layerOf,spans,sent,present,image={},{},nil,{},{}
+        local madeCanvas,count=g.newCanvas,0
+        g.newCanvas=function(w,h,opts)
+            local c=madeCanvas(w,h,opts)
+            if c.dpi>1 then count=count+1;layerOf[c]=count==1 and "enemy" or "player" end
+            return c
+        end
+        g.newShader=function() return {release=noop,send=function(_,key,value) if key=="span" then sent=value end end} end
+        g.draw=function(obj,x,y,_,w,h)
+            local side=layerOf[obj and obj._tex]
+            if side then
+                spans[#spans+1]={side=side,x=x,y=y,w=w,h=h,sent[1],sent[2],sent[1]+sent[3],sent[2]+sent[4]}
+            end
+        end
+        host.anim.present=function(side) return present[side] or {visible=true} end
+        host.ui.sidePic=function(back) return {image=image[back and "player" or "enemy"] or spriteImg} end
+        Battle.leave()
+        Battle.dispose()
+        loaded.battle=nil
+        Battle=module("battle")
+        local sprites,gate=module("animated"),module("blackwhite")
+        local saveOwn,saveFoe,saveAnimated=sprites.own.update,sprites.foe.update,gate.animated
+        for _,sprite in ipairs({sprites.own,sprites.foe}) do
+            sprite.update=function()
+                sprite.box,sprite.spanW,sprite.spanH={foot=0,h=60,w=60,sink=0,rests={}},20,30
+                sprite.full={image=spriteImg}
+                return true
+            end
+        end
+        -- What the host's drawing covers around the sprite's place, in the
+        -- layer's pixels. Sharper sprites are drawn at twice the size.
+        local function art(pres,w,h,twice)
+            local x0,y0,x1,y1=math.huge,math.huge,-math.huge,-math.huge
+            local scale,turn=(pres.scale or 1)*(twice and 2 or 1),pres.rotation or 0
+            local sx,sy=scale*(pres.sx or 1)*(pres.hFlip and -1 or 1),scale*(pres.sy or 1)
+            local l,t,r,b=-32,-32,w-32,h-32
+            -- This one fills 20x30 pixels at the middle of the lower edge.
+            if twice then l,t,r,b=-10,2,10+(pres.mosaic or 0),32 end
+            for _,q in ipairs({{l,t},{r,t},{l,b},{r,b}}) do
+                local x,y=q[1]*sx,q[2]*sy
+                x,y=x*math.cos(turn)-y*math.sin(turn),x*math.sin(turn)+y*math.cos(turn)
+                x0,y0,x1,y1=math.min(x0,x),math.min(y0,y),math.max(x1,x),math.max(y1,y)
+            end
+            local far=0
+            for _,dx in pairs(pres.hShift or {}) do far=math.max(far,math.abs(dx)*(twice and 2 or 1)) end
+            return {x0-far,y0,x1+far,y1}
+        end
+        local function check(label,pres,w,h,animated)
+            gate.animated=function() return animated or false end
+            local picture={getDimensions=function() return w,h end}
+            present={enemy=pres,player=pres}
+            image={enemy=picture,player=picture}
+            spans={}
+            runBattleFrame(0,1)
+            local drew=spans
+            spans={}
+            -- The next frame has an ordinary sprite somewhere else.
+            present,image={enemy={visible=true,ox=-40},player={visible=true,ox=40}},{}
+            runBattleFrame(0,1)
+            local area={}
+            for side,at in pairs({enemy={176,40},player={72,80}}) do
+                local box=art(pres,w,h,animated)
+                local cy=at[2]
+                if animated then
+                    local pose=side=="player" and {body=64,lift=0,half=112-at[2]} or {body=64,lift=0,half=72-at[2]}
+                    cy=112+Battle.middle(pres,pose)
+                end
+                local x,y=at[1]+(pres.ox or 0),cy+(pres.oy or 0)*(animated and 0 or 1)
+                -- The layer has 160 more columns on each side, 112 rows above and 40 below.
+                local left,top=math.max(-160,x+box[1]),math.max(-112,y+box[2])
+                local right,bottom=math.min(400,x+box[3]),math.min(200,y+box[4])
+                local passes=0
+                for _,q in ipairs(drew) do
+                    if q.side==side then
+                        passes=passes+1
+                        assert((q[1]<=left+.01 or q.x<=.01) and (q[3]>=right-.01 or q.x+q.w>=1279.9),label..": cut off the side of the "..side)
+                        assert(q[2]<=top+.01 or q.y<=.01,label..": cut off the top of the "..side)
+                        -- The bottom of a back view is hidden on purpose.
+                        assert(q[4]>=bottom-.01 or q.y+q.h>=719.9 or side=="player",label..": cut off the bottom of the "..side)
+                    end
+                end
+                assert(passes>0,label..": did not show the "..side)
+                local wiped
+                for _,s in ipairs(scissors) do
+                    if layerOf[s.canvas]==side then wiped=s;break end
+                end
+                if wiped then
+                    assert(wiped.x<=left+160 and wiped.y<=top+112 and wiped.x+wiped.w>=right+160 and wiped.y+wiped.h>=bottom+112,
+                        label..": left old pixels of the "..side.." behind")
+                    area[side]=wiped.w*wiped.h
+                end
+            end
+            return area
+        end
+        local rows={}
+        for y=-32,200 do rows[y]=(y%2==0 and 1 or -1)*30 end
+        for _,animated in ipairs({false,true}) do
+            local kind=animated and "sharper" or "original"
+            local area=check(kind.." at rest",{visible=true},64,64,animated)
+            assert(area.enemy and area.player and area.enemy<=92*92 and area.player<=92*92,kind..": cleared a whole layer for an ordinary sprite")
+            for label,pres in pairs({
+                turned={rotation=math.pi/4},["turned the other way"]={rotation=-math.pi/2,ox=9},["with shifted rows"]={hShift=rows},
+                mirrored={hFlip=true},larger={scale=1.5},stretched={sx=1.6,sy=.5},["turned over"]={sx=-1.3,sy=-1.2},["in blocks"]={mosaic=15},moved={ox=-48,oy=-20},
+            }) do
+                pres.visible=true
+                check(kind.." "..label,pres,64,64,animated)
+            end
+        end
+        for _,size in ipairs({{64,128},{128,128},{96,96},{160,64},{32,96}}) do
+            for label,pres in pairs({["at rest"]={},mirrored={hFlip=true},turned={rotation=1},["with shifted rows"]={hShift=rows},grown={scale=1.3,ox=-48}}) do
+                pres.visible=true
+                check(size[1].."x"..size[2].." "..label,pres,size[1],size[2])
+            end
+        end
+        gate.animated=function() return true end
+        present,image={},{}
+        runBattleFrame(0,1)
+        runBattleFrame(0,1)
+        for _,s in ipairs(scissors) do
+            assert(not layerOf[s.canvas] or s.w*s.h<=62*80,"cleared too much for an ordinary sharper sprite")
+        end
+        gate.animated=function() return false end
+
+        -- The pictures of Unown's letters have species numbers of their own,
+        -- but the game places all of them like the letter A.
+        local center,asked=host.ui.battlerSpriteCenter,{}
+        host.ui.battlerSpriteCenter=function(side,species,base) asked[species]=true;return center(side,species,base) end
+        assert(Battle.prepare(bst))
+        host.bg.draw();host.anim.beginParticleFrame();host.anim.drawParticles(0,99)
+        host.ui.sidePic(false,false,413,0,false,0,bst.enemy.mon)
+        host.ui.battlerSpriteCenter=center
+        assert(asked[1] and not asked[413],"placed the clear for a letter of Unown by the wrong species")
+        Battle.leave()
+
+        -- A moved picture shifts a sprite within its layer.
+        runBattleFrame(6,1)
+        runBattleFrame(0,1)
+        for _,s in ipairs(scissors) do assert(not layerOf[s.canvas],"trusted the bounds of a shaken sprite") end
+
+        -- The game then swaps in a picture that did not come from sidePic.
+        present={enemy={visible=true,monFrame=1},player={visible=true,monFrame=1}}
+        runBattleFrame(0,1)
+        present={}
+        runBattleFrame(0,1)
+        for _,s in ipairs(scissors) do assert(not layerOf[s.canvas],"trusted the size of a picture that was swapped") end
+
+        -- A frame that drew nothing must not leave its bounds to a later one.
+        local ask=host.ui.sidePic
+        runBattleFrame(0,1)
+        assert(Battle.prepare(bst))
+        curCanvas,fakeDraws=uiCanvas,1
+        host.bg.draw();host.anim.beginParticleFrame();host.anim.drawParticles(0,99)
+        host.ui.sidePic(false,false,1,0,false,0,bst.enemy.mon)
+        host.anim.drawParticles(101,199)
+        Battle.leave()
+        host.ui.sidePic=noop
+        runBattleFrame(0,1)
+        runBattleFrame(0,1)
+        for _,s in ipairs(scissors) do assert(not layerOf[s.canvas],"cleared a doll with the bounds of an earlier sprite") end
+        host.ui.sidePic=ask
+
+        sprites.own.update,sprites.foe.update,gate.animated=saveOwn,saveFoe,saveAnimated
+        for _,sprite in ipairs({sprites.own,sprites.foe}) do sprite.box,sprite.spanW,sprite.spanH,sprite.full=nil,nil,nil,nil end
+
         host.anim.drawParticles,host.anim._vm=saveDrawParticles,saveVm
         Battle.leave()
         Battle.dispose()
@@ -748,6 +916,28 @@ do
     assert(top==14,"the menu moved the player's HP card")
     cards.card(st,"enemy",1268,14,0)
     assert(top==15.5,"changed the opponent's HP card offset")
+    -- On a small screen several sizes share a font. The game's own letters
+    -- still differ in width, even for the same text.
+    local name,asked,at="10/10",0,{}
+    parts.state.displayName=function() return name end
+    parts.frlg_font={measure=function(text) return #text*12 end,draw=function(text) at[#at+1]={text=text,x=top} end}
+    function graphics.newFont() return {hasGlyphs=function() asked=asked+1 return false end} end
+    function graphics.translate(x) top=x end
+    cards=setfenv(assert(loadfile("mods/papermon_battles/battlecards.lua")),stub)(mod)
+    cards.begin(.25)
+    cards.card(st,"player",12,14,0)
+    local drawn={}
+    for _,q in ipairs(at) do if q.text==name then drawn[#drawn+1]=q.x end end
+    -- The nickname starts at column 130. The HP is as wide as 68 columns at most, and ends at 384.
+    assert(#drawn==2 and near(drawn[1],130) and near(drawn[2],384-math.min(68,65)),"a label took its width from another size")
+    -- Texts are measured once, but not kept forever.
+    local before=asked
+    cards.card(st,"player",12,14,0)
+    assert(asked==before,"measured the same labels again")
+    for i=1,600 do name="N"..i;cards.card(st,"player",12,14,0) end
+    name,before="N1",asked
+    cards.card(st,"player",12,14,0)
+    assert(asked>before,"kept the width of every text")
 end
 
 -- The add-on takes a battle only while Papermon draws the field in 3D, and
