@@ -447,6 +447,34 @@ do
     assert(host.ui.bounceOffset==keep.ui.bounceOffset,"the scene changed the game's menu animation")
     sprites.own.update,sprites.foe.update=originalOwn,originalFoe
     env.love.timer.getTime,Arena.draw,host.ui._st=timer,draw,nil
+    -- Original sprites leave both sides to the game and let go of the import's.
+    do
+        local gate=module("blackwhite")
+        local missing,dispose,had=gate.missing,sprites.dispose,options.battle_sprites
+        local drops,looks=0,0
+        gate.missing=function() looks=looks+1 return false end
+        sprites.dispose=function() drops=drops+1 end
+        sprites.own.update=function() own="asked" return false end
+        sprites.foe.update=function() foe="asked" return false end
+        local function fight(st,choice)
+            options.battle_sprites,own,foe=choice,nil,nil
+            host.ui._st=st
+            assert(not gate.blocks(st) and Battle.prepare(st))
+            return own,foe
+        end
+        local first,second={player=fighter,enemy=fighter},{player=fighter,enemy=fighter}
+        local mine,theirs=fight(first,"original")
+        assert(not mine and not theirs and looks==0 and drops==1,"original sprites used the import")
+        mine=fight(first,"animated")
+        assert(not mine and drops==1,"changed sprites in the middle of a battle")
+        mine,theirs=fight(second,"animated")
+        assert(mine and theirs and drops==1,"lost the animated sprites")
+        assert(fight(second,"original"),"changed sprites in the middle of a battle")
+        gate.missing,sprites.dispose,options.battle_sprites=missing,dispose,had
+        gate.blocks({})
+        sprites.own.update,sprites.foe.update=originalOwn,originalFoe
+        host.ui._st=nil
+    end
     -- A frame without a battle goes to the game, and gives the window back.
     assert(present(function() return "game" end,nil,{worldActive=true})=="game" and hooked==0,"kept the window after the battle")
     untouched()
@@ -619,7 +647,7 @@ end
 do
     local function start(os,installed,set)
         set=set or {}
-        local h={now=100,drawn=0,fonts=0,looked=0,taken=0,passed=0,installed=installed,active=true,depth=0,queue={}}
+        local h={now=100,sprites=set.sprites,drawn=0,fonts=0,looked=0,taken=0,passed=0,installed=installed,active=true,depth=0,queue={}}
         -- About as wide and tall as LÖVE's own font.
         local size
         local font={getHeight=function() return math.ceil(size*1.17) end,release=function() h.fonts=h.fonts-1 end,
@@ -646,6 +674,14 @@ do
                 assert(not set.broken,"asked a renderer the host has given up on")
                 return {frameRects=function() return {uoy=h.place.gameY,uvph=h.place.gameHeight} end}
             end
+            if name=="src.mods.ManagerState" then
+                return {new=function() return {setOption=function(_,id,key,value)
+                    assert(id=="papermon_battles" and key=="battle_sprites")
+                    h.sprites=value
+                end} end}
+            end
+            if name=="src.ui.game3.option_rows" then return {GROUPS=h.groups} end
+            if name=="src.ui.game3.option_menu" then return h.page and {_pages={h.page}} or {} end
             assert(name=="src.render.Pipelines")
             return {level=function() return set.level or 1 end}
         end
@@ -670,7 +706,14 @@ do
                 if h.installed then return {version="1.0.0"} end
                 return nil,"missing or out of range"
             end},
-            options={define=noop,get=function() return set.option~=false end},
+            options={define=function(_,rows)
+                for _,row in ipairs(rows) do
+                    if row.key=="battle_sprites" then h.schema=row end
+                end
+            end,get=function(_,key)
+                if key~="battle_sprites" then return set.option~=false end
+                return h.sprites or h.schema.default
+            end},
             hooks={wrap=function(_,name,callback,priority)
                 hooks[name]=callback
                 assert(name~="render.hud" or priority==1000,"another mod could cover the message")
@@ -704,12 +747,17 @@ do
         function h.tap(x,y,phase)
             return hooks["input.pointer"](function() return "passed" end,nil,{phase=phase or "pressed",x=0,y=0,gameX=x,gameY=y})
         end
-        function h.option(value)
+        function h.menu(value)
+            h.groups={{members={"other"}},{members={"papermon_battles:battle_scenes"}}}
             local rows=hooks["ui.options.rows"](function() return {{id="other",value=function() return "ON" end},
-                {id="papermon_battles:battle_scenes",value=function() return value end}} end)
-            assert(rows[1].value()=="ON")
-            return rows[2].value()
+                {id="papermon_battles:battle_scenes",value=function() return value or "ON" end,
+                    step=function() value=value=="OFF" and "ON" or "OFF" return true end},{id="last"}} end,{})
+            assert(rows[1].value()=="ON" and rows[#rows].id=="last" and #h.groups[1].members==1)
+            local members=table.concat(h.groups[2].members," ")
+            for i=2,#rows-1 do assert(members:find(rows[i].id,1,true),"a row is outside the PAPERMON group") end
+            return rows
         end
+        function h.option(value) return h.menu(value)[2].value() end
         h.quit=function() return hooks["core.quit_to_launcher"](noop) end
         return h
     end
@@ -721,8 +769,10 @@ do
         assert(not h.hud(),"spoke before a battle")
         assert(h.battle()==true and h.taken==0,"took a battle without the import on "..os)
         assert(h.hud() and h.text:find("Black or White",1,true) and h.text:find("Extra Importers",1,true)
-            and h.text:find("untrimmed NDS dump",1,true),"no message on "..os)
+            and h.text:find("untrimmed NDS dump",1,true) and h.text:find("BATTLE SPRITES to ORIGINAL",1,true),"no message on "..os)
         assert(h.option("ON")=="NEEDS IMPORT" and h.option("OFF")=="OFF")
+        local choices=h.schema.choices
+        assert(#choices==2 and choices[1][2]=="animated" and choices[2][2]=="original","the mod list lacks a choice of sprites")
         h=start(os,true)
         assert(h.battle()==false and h.taken==1 and not h.hud(),"ignored the import on "..os)
         assert(h.option("ON")=="ON")
@@ -825,6 +875,67 @@ do
     assert(h.battle()==false and h.taken==1 and not h.hud(),"ignored a later import")
     h.battle()
     assert(h.option("ON")=="ON" and h.looked==2,"keeps looking for an import it has")
+
+    -- The game's own sprites need no import, so nothing asks for it or looks.
+    for _,os in ipairs({"Linux","Android","iOS"}) do
+        for _,installed in ipairs({false,true}) do
+            h=start(os,installed,{sprites="original"})
+            assert(h.battle()==false and h.taken==1 and not h.hud(),"original sprites wait for an import on "..os)
+            local rows=h.menu()
+            assert(#rows==4 and rows[2].value()=="ON" and rows[3].value()=="ORIGINAL")
+            assert(h.looked==0,"looked for an import it doesn't use")
+            h=start(os,installed)
+            assert(h.schema.default=="animated" and h.menu()[3].value()=="ANIMATED")
+        end
+    end
+
+    -- The menu offers them while battles wait for the import.
+    h=start("Linux",false)
+    local rows=h.menu()
+    assert(#rows==5 and rows[2].value()=="NEEDS IMPORT" and rows[4].label:find("ORIGINAL",1,true) and not rows[4].value)
+    assert(#h.menu("OFF")==4,"offered original sprites with the scenes off")
+    -- The offer follows both settings on the open page. The cursor stays on its
+    -- row, or goes to BATTLE SPRITES when the offer it was on is taken.
+    for _,first in ipairs({"animated","original"}) do
+        h=start("Linux",false,{sprites=first})
+        rows=h.menu()
+        h.page={rows=rows,index=3}
+        local function is(count,index,state,choice)
+            assert(#rows==count and rows[#rows].id=="last" and h.page.index==index and rows[2].value()==state
+                and rows[3].value()==choice,"the open page is out of step")
+        end
+        if first=="original" then
+            is(4,3,"ON","ORIGINAL")
+            assert(rows[3].step())
+        end
+        is(5,3,"NEEDS IMPORT","ANIMATED")
+        h.page.index=4
+        assert(rows[4].step() and h.sprites=="original")
+        is(4,3,"ON","ORIGINAL")
+        assert(rows[3].step() and h.sprites=="animated")
+        is(5,3,"NEEDS IMPORT","ANIMATED")
+        assert(rows[3].step())
+        is(4,3,"ON","ORIGINAL")
+        assert(rows[3].step())
+        h.page.index=2
+        assert(rows[2].step())
+        is(4,2,"OFF","ANIMATED")
+        assert(rows[2].step())
+        is(5,2,"NEEDS IMPORT","ANIMATED")
+    end
+
+    -- A change counts from the next battle, in both directions.
+    h=start("Linux",false)
+    st={}
+    h.battle(st)
+    h.sprites="original"
+    assert(h.battle(st)==true and h.hud(),"changed the picture in the middle of a battle")
+    assert(h.battle()==false and not h.hud(),"ignored the change in the next battle")
+    st={}
+    h.battle(st)
+    h.sprites="animated"
+    assert(h.battle(st)==false,"left the scene in the middle of a battle")
+    assert(h.battle()==true and not h.hud(),"ignored the change back")
 
     -- With the scenes or Papermon off, there is nothing to say.
     h=start("Linux",false,{option=false})

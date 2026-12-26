@@ -6,15 +6,15 @@ An add-on for Papermon. Single battles in FireRed and LeafGreen take place insid
 
 You need [Papermon](https://github.com/Nexhas28/papermon/releases/latest) 1.10.7 or newer, Gen1Recomp 0.4.20 or newer, and your own FireRed or LeafGreen import. LeafGreen requires Papermon 1.11.1 or newer.
 
-On Windows, macOS, Linux, Android and Xbox, you also need your own Pokémon Black or White: an untrimmed `.nds` dump of the cartridge. No ROM or game data is included. The launcher can’t import it on iOS, Switch or PS4, so the add-on works without it there.
+For animated sprites on Windows, macOS, Linux, Android and Xbox, you also need your own Pokémon Black or White: an untrimmed `.nds` dump of the cartridge. You don’t need it if you choose the game’s original sprites. No ROM or game data is included. The launcher can’t import it on iOS, Switch or PS4, so without an import the add-on uses the original sprites there.
 
 1. Install and enable Papermon for your game first.
 2. Download `papermon_battles-1.12.8.zip` from the [same release as Papermon](https://github.com/Nexhas28/papermon/releases/latest) and drop it onto **Mods** in the Gen1Recomp launcher.
 3. Enable **Papermon • Battle Scenes** for the same game. It does not load without Papermon.
-4. On Windows, macOS, Linux, Android and Xbox, open **Extra Importers** in the launcher’s settings, choose Pokémon Black or White and select your dump. On iOS, Switch and PS4, skip this step.
-5. Start the game.
+4. On Windows, macOS, Linux, Android and Xbox, open **Extra Importers** in the launcher’s settings, choose Pokémon Black or White and select your dump. Skip this step on iOS, Switch and PS4, or if you want the original sprites.
+5. Start the game. For the original sprites, open **Options → PAPERMON** and set **BATTLE SPRITES** to **ORIGINAL**.
 
-If step 4 applies to you and the import is missing, battles stay in 2D. Each time you start the game, the first battle that would have been in 3D shows a message that says what to import. It closes after 15 seconds, when the battle ends, or when you press SELECT or tap it. **Options → PAPERMON** shows **NEEDS IMPORT** beside **BATTLE SCENES** until the import is there. You can import at any time and don’t need to reinstall the add-on. If your import is from an older version, import again.
+On Windows, macOS, Linux, Android and Xbox, battles stay in 2D while **BATTLE SPRITES** is on **ANIMATED** and the import is missing. Each time you start the game, the first battle that would have been in 3D shows a message that says what to import and which setting works without it. It closes after 15 seconds, when the battle ends, or when you press SELECT or tap it. **Options → PAPERMON** shows **NEEDS IMPORT** beside **BATTLE SCENES** until the import is there, and offers **OR USE ORIGINAL SPRITES**, which switches for you. You can import at any time and don’t need to reinstall the add-on. If your import is from an older version, import again.
 
 If you have Battle Scenes 1.1.0 or earlier, install the new ZIP manually once. From 1.12.1 onward, choose **Check for updates** in **Mods** to check both mods. They share a version number and release page but install separately.
 
@@ -30,12 +30,14 @@ On high-resolution displays, the 3D background scales up from a 1080p view to sa
 
 Gen1Recomp still runs the battle and draws every move, so the rules and the timing do not change. Oak’s advice during the first rival battle appears over the 3D scene. Double battles, the Safari Zone, ghosts, the Old Man and Poké Dude tutorials, link battles and the Trainer Tower keep the original picture. When another mod shows battles in its own way and hides the game’s names and HP bars, this add-on leaves those battles to it.
 
-## Animated Pokémon
+## Animated or original sprites
 
-With the Pokémon Black or White import, you see both Pokémon with their animations, and your own from head to toe. On computers, the add-on fills in the poses between the original frames. The Pokémon and moving scenery animate at up to 30 frames per second. This leaves the game’s controls, menus and move effects at their usual speed. Phones show the original poses against a still background.
+Under **Options → PAPERMON**, **BATTLE SPRITES** chooses between **ANIMATED**, the default, and **ORIGINAL**. A change takes effect from the next battle.
 
-On iOS, Switch and PS4, battles use the game’s own sprites. So do Unown, Spinda, Castform and Deoxys everywhere, because the import has only one look of each. Both games crop back sprites at the waist, so they stand at the lower edge of the screen. A mod that replaces the game’s sprites works too: tall Pokémon keep their full height, and animated ones keep a steady size.
+With **ANIMATED** and the Pokémon Black or White import, you see both Pokémon with their animations, and your own from head to toe. On computers, the add-on fills in the poses between the original frames. The Pokémon and moving scenery animate at up to 30 frames per second. This leaves the game’s controls, menus and move effects at their usual speed. Phones show the original poses against a still background.
+
+With **ORIGINAL**, 3D battles use the game’s own sprites for both Pokémon, even if you have the import. On iOS, Switch and PS4, battles without the import also use them with **ANIMATED**. Unown, Spinda, Castform and Deoxys always use them, because the import has only one look of each. Both games crop back sprites at the waist, so they stand at the lower edge of the screen. A mod that replaces the game’s sprites works too: tall Pokémon keep their full height, and animated ones keep a steady size.
 
 ## Turn it off
 
-Open **Options → PAPERMON** and turn **BATTLE SCENES** off. Both battle settings are also available in the mod list under **Papermon • Battle Scenes**. Setting Papermon to **Off** with F7 also restores the original battles.
+Open **Options → PAPERMON** and turn **BATTLE SCENES** off. All three battle settings are also available in the mod list under **Papermon • Battle Scenes**. Setting Papermon to **Off** with F7 also restores the original battles.

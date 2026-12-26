@@ -1,12 +1,13 @@
--- Battle Scenes needs the player's Pokémon Black or White import, but only
--- where the launcher can make one. Everywhere else the game's sprites do.
+-- Animated battle sprites need the player's Pokémon Black or White import, but
+-- only where the launcher can make one. Everywhere else, and for players who
+-- choose them, the game's own sprites do.
 local mod=...
 local B={}
 
 -- Mirrors the Gen1Recomp 0.4.20 launcher, by the name love.system.getOS gives.
 -- Linux includes handhelds and UWP is Xbox. On iOS, NX (Switch) and PS4 the
 -- launcher can't finish this import. Leave out any platform that isn't certain:
--- a wrong entry here would take the 3D battles away for good.
+-- a wrong entry here would take 3D battles away until a setting is changed.
 local importers={Windows=true,["OS X"]=true,Linux=true,Android=true,UWP=true}
 function B.canImport(os) return importers[os]==true end
 
@@ -22,23 +23,27 @@ function B.scenic(st)
         or st.pokedude or st.link or st.multi)
 end
 
--- Look again in each new battle until the import is there. Explain once, in the
--- first battle that would have had a scene.
-local asked={}
+function B.wanted() return mod.options:get("battle_sprites")~="original" end
+
+-- Each battle keeps the sprites it started with. Look again in each new one
+-- until the import is there, unless it uses the game's own sprites. Explain
+-- once, in the first battle that would have had a scene.
+local asked,animated={},true
 local started
+function B.animated() return animated end
 function B.blocks(st)
-    if not ready and st~=asked then
-        asked=st
-        ready=not B.missing()
+    if st~=asked then
+        asked,animated=st,B.wanted()
+        if animated and not ready then ready=not B.missing() end
     end
-    if ready then return false end
+    if ready or not animated then return false end
     if started==nil and B.scenic(st) then started=love.timer.getTime() end
     return true
 end
 
 local seconds=15
-local message="Battle Scenes needs Pokémon Black or White. Import your untrimmed NDS dump under Extra Importers "
-    .."in the launcher. Battles stay in 2D until then. SELECT or tap here to close."
+local message="3D battles need Pokémon Black or White: import your untrimmed NDS dump under Extra Importers "
+    .."in the launcher. Or set BATTLE SPRITES to ORIGINAL in Options. SELECT or tap to close."
 local font,fontSize,box
 function B.close()
     if started then started=false end
@@ -49,7 +54,7 @@ end
 -- The message belongs to its battle and goes when that ends.
 local function showing()
     if not started then return false end
-    if not ready and started+seconds>love.timer.getTime() and require("src.core.game3.battle").isActive() then return true end
+    if not ready and animated and started+seconds>love.timer.getTime() and require("src.core.game3.battle").isActive() then return true end
     B.close()
     return false
 end

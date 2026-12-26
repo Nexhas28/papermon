@@ -458,6 +458,8 @@ function Battle.prepare(st)
     if st~=current then
         if worked then failures=0 end
         current,lost,worked=st,false,false
+        -- Let go of the sprites that a battle before a change of setting used.
+        if not module("blackwhite").animated() then Animated.dispose() end
     end
     if lost or failures>=3 or not module("blackwhite").scenic(st) or covered() then return end
     local name=Battle.venue(World.current,Bg.terrainId())
@@ -479,10 +481,11 @@ function Battle.prepare(st)
     target={x=x,y=y,venue=name,frame=Animated.frame()}
     used={}
     pending=st
+    local animated=module("blackwhite").animated()
     local kind,shown=species("player",st.player)
-    target.own=shown and Animated.own.update(shown,kind,target.frame) and Animated.own or nil
+    target.own=animated and shown and Animated.own.update(shown,kind,target.frame) and Animated.own or nil
     kind,shown=species("enemy",st.enemy)
-    if shown and (tonumber(Anim.present("enemy").monFrame) or 0)==0 and Animated.foe.update(shown,kind,target.frame) then
+    if animated and shown and (tonumber(Anim.present("enemy").monFrame) or 0)==0 and Animated.foe.update(shown,kind,target.frame) then
         local box=Animated.foe.box
         local lift=1.5*(Pics.elev[tonumber(kind) or 0] or 0)
         local fallen=Anim.displayHpRatio("enemy",shown)<=0
