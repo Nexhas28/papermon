@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.12.9
+
+- Added a **BATTLE SPRITES** option under **Options → PAPERMON**. Choosing **ORIGINAL** brings back the game’s own sprites in 3D battles without needing a Pokémon Black or White import; **ANIMATED** stays the default and still needs the import on Windows, macOS, Linux, Android and Xbox. Changes apply from the next battle. (@Nexhas28)
+- With **POKÉDEX SIZES** on, small Pokémon such as Rattata are now drawn closer to their real size against the scenery in Battle Scenes; with it off, sizes stay the same as before. (@Nexhas28)
+
 ## 1.12.8
 
 - **Battle Scenes now needs your own Pokémon Black or White.** On Windows, macOS, Linux, Android and Xbox, import it under **Extra Importers** in the Gen1Recomp launcher’s settings. Without it, battles stay in 2D and a message in the first battle tells you what to import. iOS, Switch and PS4 are unchanged. (@Nexhas28)

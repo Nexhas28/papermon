@@ -1,7 +1,7 @@
 {
   "id": "papermon_battles",
   "name": "Papermon • Battle Scenes",
-  "version": "1.12.8",
+  "version": "1.12.9",
   "github": "nexhas28/papermon",
   "api": 2,
   "entry": "main.lua",
