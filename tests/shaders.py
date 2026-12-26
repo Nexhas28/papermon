@@ -442,8 +442,32 @@ def check(folder, shader, variant=""):
                 raise SystemExit(f"{shader}: {function}.{name} must retain highp precision")
 
 
+def check_flat_casters(folder):
+    # The vertex stage drops floors and water from the sun map. The fragment
+    # stage of SOLID keeps every one, and Indigo Plateau got false shadows.
+    flat = {2, 5, 19, 20, 25, *range(31, 41)}
+    source = (ROOT / "mods/papermon/light.glsl").read_text(encoding="utf-8")
+    for variant in ("", "#define OPAQUE_PASS\n", "#define SUN_PASS\n", "#define SUN_PASS\n#define SOLID\n"):
+        for version, start in (("ES 3.2", header + vertex), ("ES 2", "#version 100\n#define VERTEX\n")):
+            vert = folder / "flat.vert"
+            vert.write_text(start + variant + source, encoding="utf-8")
+            built = subprocess.run([compiler, "-E", vert], text=True, stdout=subprocess.PIPE, check=True).stdout
+            built = re.sub(r"(?m)^\s*#.*$", "", built)
+            stage = "".join(built.split()).partition("vec4position(mat4tp,vec4vertex){")[2]
+            assert stage, "Find the vertex stage of light.glsl"
+            dropped = set()
+            clip = re.match(r"if\(([^{};]*)\)returnvec4\(2\.,2\.,2\.,1\.\);", stage)
+            if clip:
+                rule = clip[1].replace("||", " or ").replace("&&", " and ").replace("Surface.w", "kind")
+                dropped = {kind for kind in range(64) if eval(rule, {"kind": kind})}
+            wanted = flat if "SUN_PASS" in variant else set()
+            if dropped != wanted:
+                raise SystemExit(f"light.glsl {variant!r} on {version} must drop kinds {sorted(wanted)}, not {sorted(dropped)}")
+
+
 with TemporaryDirectory() as folder:
     run = Path(folder)
+    check_flat_casters(run)
     for path in sorted((ROOT / "mods").glob("*/*.glsl")):
         check(run, path)
         if path.name == "light.glsl":
