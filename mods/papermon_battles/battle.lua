@@ -296,7 +296,7 @@ local function capture(name)
     aim(name and layers[name] or target.canvas)
     local draws=getDraws()
     if target.layer then
-        local drew=not draws or draws~=target.draws
+        local drew=not draws or draws==0 or draws~=target.draws
         used[target.layer]=drew
         if drew then dirty[target.layer]=true end
     elseif target.uiActive then
@@ -308,11 +308,10 @@ local function capture(name)
         if dirty[name] then
             local box=dirtyBox[name]
             if box and G.setScissor then
-                local g=layers[name]:getDPIScale()
-                local sx=max(0,floor((box[1]+mx-2)*g))
-                local sy=max(0,floor((box[2]+my-2)*g))
-                local ex=min(lw*g,math.ceil((box[3]+mx+2)*g))
-                local ey=min(lh*g,math.ceil((box[4]+my+2)*g))
+                local sx=max(0,floor(box[1]+mx-2))
+                local sy=max(0,floor(box[2]+my-2))
+                local ex=min(lw,math.ceil(box[3]+mx+2))
+                local ey=min(lh,math.ceil(box[4]+my+2))
                 G.setScissor(sx,sy,max(0,ex-sx),max(0,ey-sy))
                 G.clear(0,0,0,0)
                 G.setScissor()
@@ -337,6 +336,7 @@ local function sample()
     local r,g,b,a=1,1,1,1
     if G.getColor then r,g,b,a=G.getColor() end
     local identity=(not G.getShader or G.getShader()==nil) and r==1 and g==1 and b==1 and a==1
+        and shake[1]==0 and shake[2]==0
     target.identity=identity
     if not identity then
         local to=G.getCanvas()
@@ -1030,11 +1030,11 @@ function Battle.compose(ctx)
     local st=pending
     pending=nil
     if not st or not target then return end
-    if target.uiActive then
-        local draws=getDraws()
-        if not draws or draws~=target.uiDraws then target.uiDirty=true end
-        target.uiActive=false
+    local draws=getDraws()
+    if not draws or draws==0 or (target.uiActive and draws~=target.uiDraws) then
+        target.uiDirty=true
     end
+    target.uiActive=false
     local stage=Anim.stage() or scratch.empty
     local bars=target.bars
     release()
@@ -1064,7 +1064,7 @@ function Battle.compose(ctx)
         end
         G.setBlendMode("replace","premultiplied")
         G.setColor(1,1,1,1)
-        if target.identity and shake[1]==0 and shake[2]==0 then
+        if target.identity then
             G.draw(picture,rx,ry,0,pw/picture:getWidth()/dx,ph/picture:getHeight()/dy)
         else
             useShader(sceneShader)

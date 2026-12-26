@@ -28,12 +28,12 @@ local heights={}
 function S.height(species)
     if species==nil then return nil end
     local cached=heights[species]
-    if cached~=nil then return cached or nil end
+    if cached then return cached end
     local ok,entry=pcall(Dex.getEntry,species)
     local tenths=ok and entry and tonumber(entry.heightDm)
-    local h=tenths and tenths>0 and tenths/10 or false
-    heights[species]=h
-    return h or nil
+    local h=tenths and tenths>0 and tenths/10 or nil
+    if h then heights[species]=h end
+    return h
 end
 
 -- Pixels of the scene for one pixel of a sprite of this size.
