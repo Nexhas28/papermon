@@ -771,6 +771,8 @@ do
         assert(h.hud() and h.text:find("Black or White",1,true) and h.text:find("Extra Importers",1,true)
             and h.text:find("untrimmed NDS dump",1,true) and h.text:find("BATTLE SPRITES to ORIGINAL",1,true),"no message on "..os)
         assert(h.option("ON")=="NEEDS IMPORT" and h.option("OFF")=="OFF")
+        local choices=h.schema.choices
+        assert(#choices==2 and choices[1][2]=="animated" and choices[2][2]=="original","the mod list lacks a choice of sprites")
         h=start(os,true)
         assert(h.battle()==false and h.taken==1 and not h.hud(),"ignored the import on "..os)
         assert(h.option("ON")=="ON")
