@@ -24,10 +24,16 @@ function S.tall(side,metres)
 end
 
 -- In metres, or nothing when the Pokédex has no height.
+local heights={}
 function S.height(species)
+    if species==nil then return nil end
+    local cached=heights[species]
+    if cached~=nil then return cached or nil end
     local ok,entry=pcall(Dex.getEntry,species)
     local tenths=ok and entry and tonumber(entry.heightDm)
-    return tenths and tenths>0 and tenths/10 or nil
+    local h=tenths and tenths>0 and tenths/10 or false
+    heights[species]=h
+    return h or nil
 end
 
 -- Pixels of the scene for one pixel of a sprite of this size.

@@ -22,19 +22,32 @@ local types={[0]={.62,.62,.55},{.76,.28,.22},{.52,.60,.88},{.62,.32,.66},{.80,.6
 local ailments={{"PSN",.62,.32,.66},{"PAR",.80,.64,.14},{"SLP",.44,.48,.56},{"FRZ",.30,.62,.78},{"BRN",.84,.36,.20}}
 
 local fonts,fontOrder={},{}
+local widths={}
 local zoom=1
 local maxFonts=24
+local defaultWhite={1,1,1}
+local goldColor={1,.86,.42}
+local expColor={.62,.90,1}
+local caughtColor={1,.9,.6}
+local lowPpColor={1,.62,.40}
+local selFill,selEdge={.80,.24,.20,.96},{1,.94,.80,1}
+local emptyBall={.05,.07,.13,.6}
+local cardSubPts={92,64,378,64,360,88,92,88}
+local cardMainPts={62,8,392,8,418,36,392,64,62,64}
+local cardDiaPts={62,-6,120,52,62,110,4,52}
+local scratchPts={0,0,0,0,0,0,0,0}
+local scratchCol={0,0,0,1}
 local outlines={}
 for i=0,7 do
     local a=i*math.pi/4
     outlines[i+1]={math.cos(a)*1.6,math.sin(a)*1.6+.5}
 end
-local function releaseFont(f)
-    if f and f.release then f:release() end
+local function releaseObj(o)
+    if o and o.release then o:release() end
 end
 function C.dispose()
-    for _,f in pairs(fonts) do releaseFont(f) end
-    fonts,fontOrder={},{}
+    for _,f in pairs(fonts) do releaseObj(f) end
+    fonts,fontOrder,widths={},{},{}
 end
 -- Call with the size of one unit in screen pixels before drawing.
 function C.begin(scale)
@@ -49,31 +62,40 @@ local function font(size)
     if not f then
         if #fontOrder>=maxFonts then
             local oldest=table.remove(fontOrder,1)
-            releaseFont(fonts[oldest])
-            fonts[oldest]=nil
+            releaseObj(fonts[oldest])
+            fonts[oldest],widths[oldest]=nil,nil
         end
         f=G.newFont(px,"normal",1)
         fonts[px]=f
         fontOrder[#fontOrder+1]=px
     end
-    return f,1/zoom
+    return f,1/zoom,px
 end
 
-local function width(text,size,f,k)
-    if not f then f,k=font(size) end
-    if text~="" and f:hasGlyphs(text) then return f:getWidth(text)*k+1 end
-    return GameFont.measure(text)*size/12
+local function width(text,size,f,k,px)
+    if not f then f,k,px=font(size) end
+    if text=="" then return 0,false end
+    local byText=widths[px]
+    if byText then
+        local cached=byText[text]
+        if cached then return cached[1],cached[2] end
+    end
+    local ok=f:hasGlyphs(text)
+    local w=ok and f:getWidth(text)*k+1 or GameFont.measure(text)*size/12
+    if not byText then byText={};widths[px]=byText end
+    byText[text]={w,ok}
+    return w,ok
 end
 -- align: 0 starts at x, .5 centres on it, 1 ends there.
 local function label(text,x,y,size,align,limit,color)
     text=tostring(text)
     if text=="" then return end
-    local f,k=font(size)
-    local w=width(text,size,f,k)
+    local f,k,px=font(size)
+    local w,ok=width(text,size,f,k,px)
     local fit=limit and min(1,limit/w) or 1
     x=x-w*fit*(align or 0)
-    color=color or {1,1,1}
-    if not f:hasGlyphs(text) then
+    color=color or defaultWhite
+    if not ok then
         G.setColor(color[1],color[2],color[3],1)
         G.push()
         G.translate(x,y)
@@ -133,28 +155,29 @@ function C.card(st,side,edgeX,top,time)
     G.push()
     if not player then G.scale(-1,1) end
     if player or status or caught then
-        plate({92,64,378,64,360,88,92,88},{accent[1]*.52,accent[2]*.52,accent[3]*.52,.92})
+        scratchCol[1],scratchCol[2],scratchCol[3],scratchCol[4]=accent[1]*.52,accent[2]*.52,accent[3]*.52,.92
+        plate(cardSubPts,scratchCol)
     end
-    plate({62,8,392,8,418,36,392,64,62,64},navy)
-    plate({62,-6,120,52,62,110,4,52},{accent[1]*.42+.02,accent[2]*.42+.02,accent[3]*.42+.03,.96})
+    plate(cardMainPts,navy)
+    scratchCol[1],scratchCol[2],scratchCol[3],scratchCol[4]=accent[1]*.42+.02,accent[2]*.42+.02,accent[3]*.42+.03,.96
+    plate(cardDiaPts,scratchCol)
     G.setColor(1,1,1,.16)
     G.polygon("line",62,3,111,52,62,101,13,52)
     G.pop()
     local icon=Pokemon.icon(sp)
     if icon and icon.image then
+        local frame=ratio>0 and floor(time*(ratio>.2 and 3 or 1.5))%icon.frames or 0
         G.setColor(1,1,1)
-        local frame=icon.quads[ratio>0 and floor(time*(ratio>.2 and 3 or 1.5))%icon.frames or 0]
-        G.draw(icon.image,frame,(player and 62 or -62)-40,4,0,2.5,2.5)
+        G.draw(icon.image,icon.quads[frame],(player and 62 or -62)-40,4,0,2.5,2.5)
     end
     local x=player and 130 or -384
-    local name=State.displayName(mon)
-    local limit=164
+    local name,limit=State.displayName(mon),164
     label(name,x,13,20,0,limit)
     local gender=mon.mon.gender or Pokemon.gender(mon.species,mon.mon.personality)
     local male=gender=="M" or gender=="male"
     local female=gender=="F" or gender=="female"
     if male or female then
-        local after=x+min(limit,width(name,20))+7
+        local after=x+min(limit,(width(name,20)))+7
         local r,g,b=.42,.68,1
         if female then r,g,b=1,.50,.62 end
         G.setColor(r,g,b)
@@ -172,21 +195,24 @@ function C.card(st,side,edgeX,top,time)
     if Levels.visible(mon.mon,"battle."..side,mod.game) then
         label("Lv "..tostring((pres and pres.displayLevel) or mon.mon.level),x+254,15,16,1)
     end
-    label("HP",x,41,12,0,nil,{1,.86,.42})
+    label("HP",x,41,12,0,nil,goldColor)
     local r,g,b=.30,.88,.36
     if ratio<=.2 then r,g,b=.96,.28,.24 elseif ratio<=.5 then r,g,b=.98,.78,.22 end
     meter(x+30,43,146,11,ratio,r,g,b)
     label(max(ratio>0 and 1 or 0,floor(hp+.5)).."/"..floor(maximum+.5),x+254,40,13,1,68)
     if player then
-        label("EXP",x-6,69,11,0,nil,{.62,.90,1})
-        meter(x+30,72,status and 132 or 186,8,(Anim.displayExpRatio(side,mon)),.26,.80,.98)
+        label("EXP",x-6,69,11,0,nil,expColor)
+        meter(x+30,72,status and 132 or 186,8,Anim.displayExpRatio(side,mon),.26,.80,.98)
     end
     if status then
         local s=player and x+180 or x+30
-        plate({s+6,66,s+48,66,s+42,86,s,86},{status[2],status[3],status[4],1})
+        scratchPts[1],scratchPts[2],scratchPts[3],scratchPts[4]=s+6,66,s+48,66
+        scratchPts[5],scratchPts[6],scratchPts[7],scratchPts[8]=s+42,86,s,86
+        scratchCol[1],scratchCol[2],scratchCol[3],scratchCol[4]=status[2],status[3],status[4],1
+        plate(scratchPts,scratchCol)
         label(status[1],s+24,68.5,12,.5)
     elseif caught then
-        label("CAUGHT",x+104,69,12,.5,nil,{1,.9,.6})
+        label("CAUGHT",x+104,69,12,.5,nil,caughtColor)
     end
     G.pop()
 end
@@ -198,8 +224,14 @@ function C.team(bar,edgeX,top,player)
     for i=1,6 do
         local color=balls[bar.balls and bar.balls[i] or "empty"]
         local x=edgeX+(player and 1 or -1)*(142+(player and i-1 or 6-i)*28)
-        local points={x,top-9,x+9,top,x,top+9,x-9,top}
-        plate(points,color and {color[1],color[2],color[3],1} or {.05,.07,.13,.6})
+        scratchPts[1],scratchPts[2],scratchPts[3],scratchPts[4]=x,top-9,x+9,top
+        scratchPts[5],scratchPts[6],scratchPts[7],scratchPts[8]=x,top+9,x-9,top
+        if color then
+            scratchCol[1],scratchCol[2],scratchCol[3],scratchCol[4]=color[1],color[2],color[3],1
+            plate(scratchPts,scratchCol)
+        else
+            plate(scratchPts,emptyBall)
+        end
     end
 end
 
@@ -209,30 +241,38 @@ local function grid(x,y,w,h,index,draw)
         local l=x-(w+8)*(2-(i-1)%2)+8
         local t=y-(h+8)*(2-floor((i-1)/2))+8
         local on=i==index
-        plate({l+12,t,l+w,t,l+w-12,t+h,l,t+h},on and {.80,.24,.20,.96} or navy,on and {1,.94,.80,1} or edge)
+        scratchPts[1],scratchPts[2],scratchPts[3],scratchPts[4]=l+12,t,l+w,t
+        scratchPts[5],scratchPts[6],scratchPts[7],scratchPts[8]=l+w-12,t+h,l,t+h
+        plate(scratchPts,on and selFill or navy,on and selEdge or edge)
         draw(i,l,t,on)
     end
     return x-(w+8)*2+8
 end
 -- The box for the game's messages. Its own text goes on top.
 function C.message(x,y,w,h)
-    plate({x-w-2,y-h,x,y-h,x-14,y,x-w-16,y},navy)
+    scratchPts[1],scratchPts[2],scratchPts[3],scratchPts[4]=x-w-2,y-h,x,y-h
+    scratchPts[5],scratchPts[6],scratchPts[7],scratchPts[8]=x-14,y,x-w-16,y
+    plate(scratchPts,navy)
 end
 local actions={"FIGHT","BAG","POKéMON","RUN"}
+local function drawCommand(i,l,t) label(actions[i],l+89,t+11,20,.5,150) end
 function C.commands(x,y)
-    grid(x,y,178,46,Ui._menuIndex,function(i,l,t) label(actions[i],l+89,t+11,20,.5,150) end)
+    grid(x,y,178,46,Ui._menuIndex,drawCommand)
+end
+local moveMon
+local function drawMove(i,l,t)
+    local move=moveMon.moves and moveMon.moves[i]
+    if not move or move==0 or move=="" then return label("-",l+109,t+11,19,.5) end
+    local color=typeColor(Ui.moveTypeOf(moveMon,i,Moves.get(move)))
+    G.setColor(color[1],color[2],color[3],1)
+    G.polygon("fill",l+13.5,t+2,l+25,t+2,l+13,t+44,l+1.5,t+44)
+    label(Moves.displayName(move),l+116,t+12,18,.5,176)
 end
 function C.moves(st,x,y)
     local mon=st.player and st.player.mon
     if not mon then return end
-    local left=grid(x,y,218,46,Ui._moveIndex,function(i,l,t)
-        local move=mon.moves and mon.moves[i]
-        if not move or move==0 or move=="" then return label("-",l+109,t+11,19,.5) end
-        local color=typeColor(Ui.moveTypeOf(mon,i,Moves.get(move)))
-        G.setColor(color[1],color[2],color[3],1)
-        G.polygon("fill",l+13.5,t+2,l+25,t+2,l+13,t+44,l+1.5,t+44)
-        label(Moves.displayName(move),l+116,t+12,18,.5,176)
-    end)
+    moveMon=mon
+    local left=grid(x,y,218,46,Ui._moveIndex,drawMove)
     local slot=Ui._moveIndex
     local move=mon.moves and mon.moves[slot]
     if not move or move==0 or move=="" then return end
@@ -242,10 +282,12 @@ function C.moves(st,x,y)
     local pp=mon.pp and mon.pp[slot] or 0
     local most=mon.maxPp and mon.maxPp[slot] or (def and def.pp) or pp
     local w=126
-    plate({left-w+4,y-100,left-4,y-100,left-30,y,left-w-22,y},navy)
+    scratchPts[1],scratchPts[2],scratchPts[3],scratchPts[4]=left-w+4,y-100,left-4,y-100
+    scratchPts[5],scratchPts[6],scratchPts[7],scratchPts[8]=left-30,y,left-w-22,y
+    plate(scratchPts,navy)
     G.setColor(color[1],color[2],color[3],1)
     G.polygon("fill",left-w+10,y-86,left-20,y-86,left-28,y-56,left-w+2,y-56)
     label(Types.name(kind),left-w+48,y-82,17,.5,88)
-    label("PP "..pp.."/"..most,left-w+40,y-40,17,.5,100,pp<=most/4 and {1,.62,.40} or nil)
+    label("PP "..pp.."/"..most,left-w+40,y-40,17,.5,100,pp<=most/4 and lowPpColor or nil)
 end
 return C

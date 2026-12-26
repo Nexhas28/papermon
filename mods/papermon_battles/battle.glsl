@@ -1,13 +1,30 @@
-// Place the battle's layers in its scene. SCENE recolours the backdrop, the
-// other variant draws one see-through layer of the game's own picture.
+// Place the battle's layers in its scene. SCENE recolours the backdrop,
+// SPRITE draws a crisp layer with no wash/ink, SHADOW draws a flat ground
+// shadow, and the default variant handles warps, washes and shadows.
 // A position in the game's own 240x160 picture. It runs on past its edges.
 varying highp vec2 spot;
+#if defined(SPRITE) || defined(SHADOW)
+varying highp vec2 layerAt;
+#endif
 #ifdef VERTEX
 extern highp vec4 span;
+#if defined(SPRITE)
+extern highp vec4 sheet;
+extern highp float grain;
+#elif defined(SHADOW)
+extern highp vec4 sheet;
+#elif !defined(SCENE)
 extern highp vec3 ownEnd;
 extern highp vec3 foeEnd;
+#endif
 vec4 position(mat4 tp,vec4 vertex) {
-#ifndef SCENE
+#if defined(SPRITE)
+    spot=span.xy+vertex.xy*span.zw;
+    layerAt=(spot+sheet.zw)*grain;
+#elif defined(SHADOW)
+    spot=span.xy+vertex.xy*span.zw;
+    layerAt=(spot+sheet.zw)/sheet.xy;
+#elif !defined(SCENE)
     if (span.z>0.) {
         spot=span.xy+vertex.xy*span.zw;
     } else {
@@ -31,6 +48,26 @@ vec4 effect(vec4 color,Image view,vec2 uv,vec2 screen) {
     vec3 g=Texel(swatch,vec2(.625,.5)).rgb-o;
     vec3 b=Texel(swatch,vec2(.875,.5)).rgb-o;
     return vec4(clamp(o+c.r*r+c.g*g+c.b*b,0.,1.),1.);
+}
+#elif defined(SPRITE)
+extern highp vec2 invSheet;
+extern float wide;
+extern float rim;
+extern float ground;
+vec4 effect(vec4 color,Image layer,vec2 uv,vec2 screen) {
+    if (spot.y>=ground) return vec4(0.);
+    highp vec2 cell=floor(layerAt);
+    vec2 f=layerAt-cell-.5;
+    highp vec2 q=(cell+.5+(f-clamp(f,-rim,rim))*wide)*invSheet;
+    if (q.x>0. && q.x<1. && q.y>0. && q.y<1.) return Texel(layer,q)*color;
+    return vec4(0.);
+}
+#elif defined(SHADOW)
+extern vec4 ink;
+extern float ground;
+vec4 effect(vec4 color,Image layer,vec2 uv,vec2 screen) {
+    if (spot.y>=ground || layerAt.x<=0. || layerAt.x>=1. || layerAt.y<=0. || layerAt.y>=1.) return vec4(0.);
+    return vec4(ink.rgb,1.)*ink.a*Texel(layer,layerAt).a;
 }
 #else
 // The layer's size and the margin it keeps around the picture.
