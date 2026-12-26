@@ -202,7 +202,7 @@ do
                 live=live-1
             end}
     end
-    local graphics={newCanvas=create,getCanvasFormats=function() return {} end}
+    local graphics={newCanvas=create,getCanvasFormats=function() return {rgba16f=true} end}
     local env=setmetatable({love={graphics=graphics},require=function() return {measure=step} end},{__index=_G})
     local targets=setfenv(assert(loadfile("mods/papermon/targets.lua")),env)()
     local loadRenderer=setfenv(assert(loadfile("mods/papermon/renderer.lua")),env)
@@ -216,10 +216,17 @@ do
         function graphics.newShader(source)
             -- The mock mod returns the filename as the shader body.
             local name=source:match("[^\n]+$")
-            local precise=name=="air.glsl" or name=="lens.glsl" or name=="light.glsl" or name=="coverage.glsl"
+            local precise=name=="air.glsl" or name=="lens.glsl" or name=="light.glsl" or name=="coverage.glsl" or name=="relief.glsl"
             local glsl3=source:find("#pragma language glsl3",1,true)==1
             assert(glsl3==(mobile and profile.glsl3 and precise),"wrong shader profile for "..name)
             shaders[name]=source
+            if name=="light.glsl" and not source:find("SUN_PASS",1,true) then
+                local solid,bounded=source:find("#define SOLID",1,true),source:find("#define RELIEF",1,true)
+                -- With the water maps this would need a ninth texture, more
+                -- than OpenGL ES 2 promises.
+                local wanted=not compact and (solid or not mobile or profile.glsl3)
+                assert(not bounded==not wanted,"wrong shadow bounds in a scene program")
+            end
             return create()
         end
         local parts={targets=targets,scenery={},camera={compact=function() return compact end}}
@@ -613,6 +620,27 @@ do
         assert(not water.visible(pool,eye,{0,30},800,640,0,2),"offscreen reflection drawn")
     end
 
+    -- Every mirror lookup must stay inside the wet bands even on an
+    -- odd-sized viewport with lift, perspective and a rippled shoreline.
+    for _,inverse in ipairs({0,1/42}) do
+        local eye={.63,.777,80,inverse,originY=.554,lift=1.5}
+        local view={w=201,h=161,cam=eye,scale=80*161/641}
+        for _,run in ipairs({{x=-2,right=2,z=-3},{x=-20,right=-15,z=-20},{x=16,right=18,z=17}}) do
+            local bands=water.mirrorBands({run},eye,{0,0},801,641,view.w,view.h)
+            for _,x in ipairs({run.x,run.right}) do for _,z in ipairs({run.z,run.z+.5,run.z+1}) do
+                local lens=math.max(.25,1-inverse*(z*eye[2]-eye.lift*eye[1]))
+                for sign=-1,1,2 do
+                    local u=.5+(x/lens+sign*.043)*eye[3]/801
+                    local v=eye.originY+((z*eye[1]+eye.lift*eye[2])/lens+sign*.076)*eye[3]/641
+                    local dx=(math.max(0,math.min(1,u))-.5)*view.w/view.scale
+                    local dy=(math.max(0,math.min(1,v))-eye.originY)*view.h/view.scale
+                    assert(bands:reaches(view,dx,dx,dy,dy,1,1),"lost a reflected texel")
+                end
+            end end
+            assert(not bands:reaches(view,0,0,3,3,1,1),"dry mirror band retained a tree")
+        end
+    end
+
     -- The reverse sweep meets a dry corner and a different shallow
     -- edge. Check both distance channels, including diagonal steps.
     local g={x0=0,z0=0,x1=4,z1=4,water={deep=true},climb=true,
@@ -642,8 +670,8 @@ do
     end
     local graphics={newMesh=stream,drawInstanced=noop,getSupported=function() return {} end,getRendererInfo=noop}
     local model={attachAttribute=noop,setTexture=noop,release=noop}
-    local parts={mesh={new=function() return {join=noop,upload=function() return model end} end,
-        bounds=function() return {-1,0,-1,1,1,1} end}}
+    local parts={mesh={new=function() return {join=noop,reverse=noop,vertices={},upload=function() return model end} end,
+        bounds=function() return {-1,0,-1,1,1,1} end,opaqueModel=function() return true end}}
     local loadInstances=assert(loadfile("mods/papermon/instances.lua"))
     setfenv(loadInstances,setmetatable({love={graphics=graphics}},{__index=_G}))
     local instances=loadInstances({},function(name) return parts[name] end)
@@ -659,9 +687,24 @@ do
     -- One grove straddles both edges of the camera. Its southern crowns
     -- reach into the field, its northern ones only into the reflection.
     -- A crop away from screen centre needs a third, much shorter list.
-    instances.mobile=true
     local grove={x0=0,z0=0,water={},tileSize={1,1}}
-    local function pine(shape) shape.canopy=true end
+    local cast={setTexture=noop}
+    function cast:release() assert(not self.released);self.released=true end
+    function parts.mesh.new()
+        return {join=noop,reverse=noop,vertices={},indices={},upload=function(self)
+            if self.canopy or #self.vertices==0 then return model end
+            assert(#self.vertices==3 and table.concat(self.indices,",")=="1,2,3,1,3,2",
+                "sun mesh merged different atlas samples or changed the triangle order")
+            return cast
+        end}
+    end
+    local function pine(shape)
+        shape.canopy=true
+        local function leaf(u,n) return {1,2,3,u,0,n,0,1,1,n,1,1,0,0,1,1} end
+        local a,b,c,d=leaf(0,1),leaf(1,1),leaf(0,1),leaf(0,-1)
+        c[16]=2
+        shape.vertices,shape.indices={a,b,c,d},{1,2,3,4,3,2}
+    end
     local function plant(x,z) instances.place(grove,pine,x,0,z,1,1,1) end
     plant(0,8.5)
     plant(0,-8.5)
@@ -669,8 +712,9 @@ do
     plant(-4,0)
     plant(6.035,0) -- just within reach of the wind
     for i=1,12 do plant(10,i) end
-    local bound,drawn,uploads=nil,nil,0
-    function model:attachAttribute(_,buffer) bound=buffer end
+    local drawn,uploads,lastMesh=nil,0
+    function model:attachAttribute(_,buffer) self.bound=buffer end
+    cast.attachAttribute=model.attachAttribute
     function graphics.newMesh(...)
         local buffer=stream(...)
         function buffer:setVertices(rows)
@@ -681,21 +725,32 @@ do
         return buffer
     end
     parts.mesh.bounds=function() return {-1,0,-1,1,4,1} end
-    function graphics.drawInstanced(_,count)
+    function graphics.drawInstanced(mesh,count)
+        local bound=mesh.bound
+        lastMesh=mesh
         drawn={}
         assert(not bound.released)
         for i=1,count do drawn[i]=assert(bound.rows[i]) end
     end
+    local planted={}
+    for i,row in ipairs(grove.instances[pine]) do planted[i]=row end
     instances.upload(grove)
     local cam={.8,.6,100,0,lift=0,originY=.5}
     local bounds={minX=-20,maxX=20,minZ=-20,maxZ=20,cam=cam,centre={0,0},w=1000,h=1000,scale=100}
     instances.prepare(grove,bounds.centre,cam,10,10,{0,0},32,false)
-    local rows=grove.draws[1].rows
     local function check(reflect,sun,expected)
         drawn={}
         instances.draw(grove,{send=noop},reflect,sun,bounds)
         assert(#drawn==#expected,"wrong tree count")
-        for i,j in ipairs(expected) do assert(drawn[i]==rows[j],"reordered the grove") end
+        assert(#drawn==0 or lastMesh==(sun and cast or model),"wrong canopy mesh for this pass")
+        if sun then
+            local seen={}
+            for _,row in ipairs(drawn) do seen[row]=true end
+            for _,j in ipairs(expected) do assert(seen[planted[j]],"lost a shadow") end
+        else
+            -- Trees are planted from the back. The nearest must come first.
+            for i,j in ipairs(expected) do assert(drawn[#drawn+1-i]==planted[j],"reordered the grove") end
+        end
     end
     for pass=1,2 do
         bounds.w,bounds.h,bounds.scale=250,250,25
@@ -710,8 +765,11 @@ do
         check(false,true,{1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17})
         assert(uploads==4 and live==4,"unchanged placements uploaded again on pass "..pass)
     end
+    bounds.wet={reaches=function(_,_,x) return x>0 end}
+    check(true,false,{3,5})
+    check(false,false,{1,3,4,5})
     instances.discard()
-    assert(live==0,"canopy placement streams retained")
+    assert(live==0 and cast.released,"canopy placement resources retained")
 
     -- On old drivers each placement costs a draw plus three uniforms.
     -- Preserve the shadow-only row and the original per-object parameters.
@@ -1048,6 +1106,11 @@ local function draw(m,g)
         if g.checkpoint then g.checkpoint(g) end
     end
 end
+local reverse=Mesh.reverse
+function Mesh:reverse()
+    self.reversed=true
+    reverse(self)
+end
 function Mesh:upload(previous,grid)
     if grid then
         assert(previous~=visibleMesh,"wrote through the visible terrain buffer")
@@ -1056,6 +1119,7 @@ function Mesh:upload(previous,grid)
     if grid then grid.checkpoint(grid,true) end
     local ref=Mesh.new(texture,self.ox,self.oz)
     geometry(ref)
+    if self.reversed then ref:reverse() end
     assert(#self.indices==#ref.indices)
     for i,index in ipairs(ref.indices) do assert(self.indices[i]==index,"stale mesh index") end
     for i,v in ipairs(ref.vertices) do
@@ -2706,8 +2770,8 @@ do
     local source=assert(loadfile("mods/papermon/instances.lua"))
     setfenv(source,setmetatable({love=stubLove},{__index=_G}))
     local deps={mesh={new=function()
-        return {vertices={{0,0,0}},indices={1},join=noop,upload=function() builds=builds+1; return {attachAttribute=noop,setTexture=noop,release=noop} end}
-    end,bounds=function() return {-.5,0,-.5,.5,1,.5} end},camera={}}
+        return {vertices={{0,0,0}},indices={1},join=noop,reverse=noop,upload=function() builds=builds+1; return {attachAttribute=noop,setTexture=noop,release=noop} end}
+    end,bounds=function() return {-.5,0,-.5,.5,1,.5} end,opaqueModel=function() return true end},camera={}}
     local Inst=source({},function(name) return deps[name] end)
     local function build()
         builds=builds+1
@@ -2832,7 +2896,7 @@ do
         end
         local stub=setmetatable({
             new=function()
-                return {indices={},vertices={},recycle=noop,
+                return {indices={},vertices={},recycle=noop,reverse=noop,
                     upload=function() return {setTexture=noop,release=noop} end}
             end,
             view=function() return 20,8 end,

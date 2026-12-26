@@ -20,13 +20,13 @@ local compact=Camera.compact(renderer,device)
 Scenery.compact=compact
 local mobile=renderer=="OpenGL ES" and not compact
 Scenery.mobile=mobile
-Instances.mobile=mobile
 -- LÖVE's compatibility Texel overload demotes coordinates and depth
 -- samples to mediump. Use native lookups for the scene and its lighting.
 local language=mobile and G.getSupported().glsl3 and "#pragma language glsl3\n" or ""
 local opaqueSource="#define COMPACT\n#define OPAQUE_PASS\n"
 local opaque,daylight,scene,composite,mosaicShader
-local fullScene,plainScene
+local fullScene,plainScene,solidScene
+local known={}
 local Heal=compact and require("src.core.game3.pokecenter_heal")
 local Itemfinder=compact and require("src.core.game3.itemfinder")
 local ShowMon=compact and require("src.core.game3.field_move_show_mon")
@@ -37,9 +37,9 @@ local function own(resource)
     startup[#startup+1]=resource
     return resource
 end
-local function pixelShader(name)
-    local source=assert(mod:read(name..".glsl"))
-    if name=="air" or name=="lens" or name=="coverage" then
+local function pixelShader(name,variant)
+    local source=(variant or "")..assert(mod:read(name..".glsl"))
+    if name=="air" or name=="lens" or name=="coverage" or name=="relief" then
         source=language..source
     end
     -- Phones already trade field resolution for frame rate. Keep their lens
@@ -47,7 +47,8 @@ local function pixelShader(name)
     if not mobile and name=="lens" then source="#define RESOLVE_EDGES\n"..source end
     return own(G.newShader(source))
 end
-local light,blur,lens,air,shadow,coverage,contactMask,scratch,softMask,environment,combined
+local light,castLight,blur,lens,air,shadow,coverage,contactMask,scratch,softMask,environment,combined
+local fine,coarse,relief
 local Targets=module("targets")
 local formats=G.getCanvasFormats(true)
 -- Keep 24 height samples per tile across the district, including the
@@ -64,6 +65,7 @@ local function shadowMask()
     mask:setFilter("linear","linear")
     return mask
 end
+local bounded,waterBounded="",""
 local casters,moving,receivers,lastSun
 local districtSpan=124
 local district,localPatch={span=districtSpan},{span=48}
@@ -90,13 +92,32 @@ local function initialize()
         opaque=own(G.newShader(opaqueSource..sceneShader))
         daylight=own(G.newShader(opaqueSource.."#define DAYLIGHT\n"..sceneShader))
     end
-    scene=own(G.newShader(compact and "#define COMPACT\n"..sceneShader or language..sceneShader))
-    if mobile then
+    if not compact and formats.rgba16f then
+        -- Where these bounds prove a raised surface is fully lit, it skips
+        -- the shadow filter. Drivers without them always run the filter.
+        fine,coarse=pixelShader("relief"),pixelShader("relief","#define WIDE\n")
+        relief=own(G.newCanvas(512,256,{dpiscale=1,format="rgba16f"}))
+        relief:setFilter("nearest","nearest")
+        fine:send("texel",1/768)
+        coarse:send("texel",1/768)
+        bounded="#define RELIEF\n"
+        -- OpenGL ES 2 promises only eight textures per program. The water
+        -- maps already take the last of them, and solid art has no water.
+        waterBounded=mobile and language=="" and "" or bounded
+    end
+    scene=own(G.newShader(compact and "#define COMPACT\n"..sceneShader or language..waterBounded..sceneShader))
+    if not compact then
         -- The spray branch slows every fragment on Adreno, even on dry land.
+        -- Most of the field is solid and needs neither spray, water nor an
+        -- alpha test. Its own program lets the GPU skip hidden pixels.
         fullScene=scene
-        plainScene=own(G.newShader(language.."#define NO_SPRAY\n"..sceneShader))
+        plainScene=own(G.newShader(language..waterBounded.."#define NO_SPRAY\n"..sceneShader))
+        solidScene=own(G.newShader(language..bounded.."#define NO_SPRAY\n#define SOLID\n"..sceneShader))
+        known[solidScene]={}
     end
     light=own(G.newShader(language.."#define SUN_PASS\n"..sceneShader))
+    castLight=own(G.newShader(language.."#define SUN_PASS\n#define SOLID\n"..sceneShader))
+    known[castLight]={}
     blur,coverage=pixelShader("blur"),pixelShader("coverage")
     if compact then
         -- Load the location banner's font before the first seamless crossing.
@@ -129,7 +150,11 @@ if compact then
     targets={{"view"}}
 elseif formats.depth24 then
     targets[#targets+1]={"depth",1,"nearest","depth24",true}
-    targets[#targets+1]={"volume",4,"linear",formats.rgba16f and "rgba16f" or "normal"}
+    -- lightingAt performs its own interpolation after the depth test.
+    -- Desktop coordinates already hit the centres. On ES, preserve the
+    -- driver's rounded linear samples before gathering them by index.
+    targets[#targets+1]={"volume",4,mobile and "linear" or "nearest",formats.rgba16f and "rgba16f" or "normal"}
+    if mobile and formats.rgba16f then targets[#targets+1]={"resolved",4,"nearest","rgba16f"} end
 end
 local grid,scenery
 local unlit={0,0,0,0}
@@ -162,14 +187,25 @@ local U={sheet={0,0},offset={0,0},res={0,0},step={0,0,0},
     centres={0,0,0,0},pose={0,0,0,0},focus={0,0},walker={0,0},centre={0,0},shadowCentre={0,0},
     mainBounds={minX=0,maxX=0,minZ=0,maxZ=0},shadowBounds={minX=0,maxX=0,minZ=0,maxZ=0},
     cutoutBounds={minX=0,maxX=0,minZ=0,maxZ=0},cam={0,0,0,0},actorBounds={}}
+-- The programs for solid art have no use for some of the shared inputs,
+-- and each compiler drops a different set of them.
+local function send(shader,name,...)
+    local inputs=known[shader]
+    if inputs then
+        if inputs[name]==nil then inputs[name]=shader:hasUniform(name) end
+        if not inputs[name] then return end
+    end
+    shader:send(name,...)
+end
 local function projection(shader,target,centre,slope,extent,time,shadowCentre,walker)
-    if not compact or shader==light then
-        if shader~=light then shader:send("centre",centre) end
-        shader:send("shadowCentre",shadowCentre)
+    local sun=shader==light or shader==castLight
+    if not compact or sun then
+        if not sun then send(shader,"centre",centre) end
+        send(shader,"shadowCentre",shadowCentre)
         -- The moving mask has no swaying foliage or grass deformation.
         if target~=moving then
-            shader:send("walkAt",walker)
-            shader:send("moment",time)
+            send(shader,"walkAt",walker)
+            send(shader,"moment",time)
         end
     end
     if compact then
@@ -179,18 +215,18 @@ local function projection(shader,target,centre,slope,extent,time,shadowCentre,wa
         if last and last.target==target and last.extent==extent and last.x==slope[1] and last.z==slope[2] then return end
         state[shader]={target=target,extent=extent,x=slope[1],z=slope[2]}
     end
-    shader:send("repeated",false)
-    shader:send("extent",extent)
-    if shader==scene or shader==plainScene or shader==light then
+    send(shader,"repeated",false)
+    send(shader,"extent",extent)
+    if not compact or shader==scene or sun then
         U.sheet[1],U.sheet[2]=grid.texture:getDimensions()
-        shader:send("sheetSize",U.sheet)
+        send(shader,"sheetSize",U.sheet)
     end
     U.offset[1],U.offset[2]=grid.originX,grid.originZ
-    shader:send("worldOffset",U.offset)
-    shader:send("datum",grid.datum or 0)
+    send(shader,"worldOffset",U.offset)
+    send(shader,"datum",grid.datum or 0)
     U.res[1],U.res[2]=target:getDimensions()
-    shader:send("resolution",U.res)
-    shader:send("sunSlope",slope)
+    send(shader,"resolution",U.res)
+    send(shader,"sunSlope",slope)
 end
 local function pass(shader,target,centre,slope,extent,time,shadowCentre,walker,depth)
     if depth then G.setCanvas({target,depthstencil=depth})
@@ -209,8 +245,18 @@ local function scenerySun(centre,slope,extent,now,shadowCentre,walker,across)
     U.shadowBounds.minZ,U.shadowBounds.maxZ=shadowCentre[2]-halfZ-padZ,shadowCentre[2]+halfZ+padZ
     lastSun=nil
     pass(light,environment,centre,slope,extent,now%7200,shadowCentre,walker)
-    Mesh.drawBounds(scenery,grid,U.shadowBounds.minX,U.shadowBounds.maxX,U.shadowBounds.minZ,U.shadowBounds.maxZ)
-    Instances.draw(grid,light,false,true,U.shadowBounds)
+    local bounds,rest=U.shadowBounds
+    if grid.chunks and not grid.manual then
+        -- Solid art needs no texture or alpha test to cast its shadow.
+        G.setShader(castLight)
+        projection(castLight,environment,centre,slope,extent,now%7200,shadowCentre,walker)
+        Mesh.drawBounds(scenery,grid,bounds.minX,bounds.maxX,bounds.minZ,bounds.maxZ,true,"casters")
+        Instances.draw(grid,castLight,false,true,bounds,true)
+        G.setShader(light)
+        rest=false
+    end
+    Mesh.drawBounds(scenery,grid,bounds.minX,bounds.maxX,bounds.minZ,bounds.maxZ,rest,"casters")
+    Instances.draw(grid,light,false,true,bounds,rest)
     G.discard(false,true)
     return {grid=grid,time=now,centre={shadowCentre[1],shadowCentre[2]},slope=slope,
         extent=extent,across=across,paintVersion=grid.paintVersion}
@@ -258,6 +304,13 @@ local function floorShadows(slope,extent)
     if wide then
         soften(softMask,scratch,wide,0)
         soften(scratch,softMask,0,wide)
+    end
+    if relief then
+        beginLighting(relief)
+        G.setShader(fine)
+        G.draw(shadow,0,0,0,1/3,1/3)
+        G.setShader(coarse)
+        G.draw(shadow,256,0,0,1/3,1/3)
     end
 end
 local function sunlight(centre,slope,extent,now,shadowCentre,walker,people,props,across,samePoses)
@@ -389,16 +442,16 @@ end
 -- Pools and glass use dusk directly. Reset both passes when leaving the outdoors.
 local noShade={0,0,0}
 local function sendTimeOfDay(shader)
-    shader:send("dusk",grid.outdoor and TimeOfDay.dusk() or 0)
-    shader:send("timeShade",grid.outdoor and TimeOfDay.shade() or noShade)
+    send(shader,"dusk",grid.outdoor and TimeOfDay.dusk() or 0)
+    send(shader,"timeShade",grid.outdoor and TimeOfDay.shade() or noShade)
 end
 local function applyMaterial(shader,ctx,cam,flash,radius)
     if not compact then
-        shader:send("eyeLevel",cam.lift)
-        shader:send("focus",U.focus)
+        send(shader,"eyeLevel",cam.lift)
+        send(shader,"focus",U.focus)
     else
-        shader:send("fieldCentres",U.centres)
-        shader:send("fieldPose",U.pose)
+        send(shader,"fieldCentres",U.centres)
+        send(shader,"fieldPose",U.pose)
         local last=grid.projected[shader]
         local stamp=grid.outdoor and TimeOfDay.stamp() or 0
         if last.level==ctx.level and last.scale==cam[3]
@@ -408,56 +461,67 @@ local function applyMaterial(shader,ctx,cam,flash,radius)
         last.flash,last.radius,last.vw,last.vh=flash,radius,ctx.vw,ctx.vh
         last.time=stamp
     end
-    shader:send("camera",cam)
-    shader:send("originY",cam.originY)
-    shader:send("cropOrigin",U.crop)
-    shader:send("ao",grid.mask)
-    if compact then shader:send("contactMask",receivers) end
+    send(shader,"camera",cam)
+    send(shader,"originY",cam.originY)
+    send(shader,"cropOrigin",U.crop)
+    send(shader,"ao",grid.mask)
+    if compact then send(shader,"contactMask",receivers) end
     if shader~=daylight then
-        shader:send("backgroundFlash",flash)
-        shader:send("radiance",grid.glowMap or grid.mask)
-        shader:send("lampPower",grid.glowMap and not grid.outdoor and 1 or 0)
+        send(shader,"backgroundFlash",flash)
+        send(shader,"radiance",grid.glowMap or grid.mask)
+        send(shader,"lampPower",grid.glowMap and not grid.outdoor and 1 or 0)
         if compact then
-            shader:send("flashRadius",radius)
+            send(shader,"flashRadius",radius)
             U.gameSize[1],U.gameSize[2]=ctx.vw,ctx.vh
-            shader:send("gameSize",U.gameSize)
+            send(shader,"gameSize",U.gameSize)
         end
     end
     U.gridBounds[1],U.gridBounds[2]=grid.x0,grid.z0
     U.gridBounds[3],U.gridBounds[4]=grid.x1-grid.x0+1,grid.z1-grid.z0+1
-    shader:send("gridBounds",U.gridBounds)
+    send(shader,"gridBounds",U.gridBounds)
     sendTimeOfDay(shader)
-    shader:send("streetDepth",grid.overlook and grid.overlook.depth or 0)
-    shader:send("indoors",grid.outdoor and 0 or 1)
-    shader:send("cave",grid.cave and 1 or 0)
+    send(shader,"streetDepth",grid.overlook and grid.overlook.depth or 0)
+    send(shader,"indoors",grid.outdoor and 0 or 1)
+    send(shader,"cave",grid.cave and 1 or 0)
 end
 local function drawSceneBounds(bounds,ctx,view,centre,slope,extent,t,shadowCentre,walker,flash,radius,
         mosaic,background,fieldDepth,gate,attached,marks,people,props)
+    local crop=bounds==U.cutoutBounds
+    local solid
+    if compact then solid=grid.outdoor and flash==0 and radius<0 and daylight or opaque
+    elseif not crop then solid=solidScene end
+    if not compact then
+        bounds.cam,bounds.centre,bounds.scale=U.cam,centre,U.cam[3]
+        bounds.w,bounds.h=view:getDimensions()
+        -- Triangles run from near to far. LEQUAL leaves equal depths to the
+        -- same one as LESS does in the original order.
+        G.setDepthMode("lequal",true)
+    end
     local remaining
-    if compact then
-        local solid=grid.outdoor and flash==0 and radius<0 and daylight or opaque
+    if solid then
         G.setShader(solid)
-        projection(solid,view,centre,slope,extent,t,shadowCentre,walker)
+        projection(solid,compact and view or background,centre,slope,extent,t,shadowCentre,walker)
         applyMaterial(solid,ctx,U.cam,flash,radius)
-        Mesh.drawBounds(scenery,grid,bounds.minX,bounds.maxX,bounds.minZ,bounds.maxZ,true)
+        if compact then Mesh.drawBounds(scenery,grid,bounds.minX,bounds.maxX,bounds.minZ,bounds.maxZ,true) end
         if not grid.manual then
             Instances.draw(grid,solid,false,false,bounds,true)
             remaining=false
         end
+        if not compact then Mesh.drawBounds(scenery,grid,bounds.minX,bounds.maxX,bounds.minZ,bounds.maxZ,true) end
         G.setShader(scene)
     end
-    local crop=bounds==U.cutoutBounds
-    local plain=mobile and grid.hasSpray and not crop and plainScene
+    local plain=not compact and grid.hasSpray and not crop and plainScene
     if plain then
         projection(plain,background,centre,slope,extent,t,shadowCentre,walker)
         applyMaterial(plain,ctx,U.cam,flash,radius)
     end
-    Mesh.drawBounds(scenery,grid,bounds.minX,bounds.maxX,bounds.minZ,bounds.maxZ,false,crop,plain)
-    if mobile then
-        bounds.cam,bounds.centre,bounds.scale=U.cam,centre,U.cam[3]
-        bounds.w,bounds.h=view:getDimensions()
-    end
-    Instances.draw(grid,scene,false,false,bounds,remaining)
+    if not compact then Instances.draw(grid,scene,false,false,bounds,remaining) end
+    -- The cutout draws every chunk here. Its program can hide the foreground.
+    local rest
+    if not crop then rest=false end
+    Mesh.drawBounds(scenery,grid,bounds.minX,bounds.maxX,bounds.minZ,bounds.maxZ,rest,crop,plain)
+    if compact then Instances.draw(grid,scene,false,false,bounds,remaining)
+    else G.setDepthMode("less",true) end
     if mosaic>0 and bounds==U.mainBounds then
         FieldFX.mosaic(ctx,mosaic,mosaicShader,background,view,fieldDepth)
         G.setShader(scene)
@@ -475,22 +539,24 @@ local function drawSceneBounds(bounds,ctx,view,centre,slope,extent,t,shadowCentr
     end
 end
 local function sceneMaps(shader,reflected,displayLight,trayLight)
-    shader:send("reflections",reflected or grid.mask)
-    shader:send("shoreline",grid.water and grid.water.distance or grid.mask)
-    shader:send("removeForeground",false)
-    shader:send("displayLight",displayLight or unlit)
-    shader:send("trayLight",trayLight or unlit)
-    shader:send("contactHeight",grid.contactHeight or 2)
-    shader:send("shadows",shadow)
-    shader:send("coverageTexel",1/contactMask:getWidth())
-    shader:send("contactMask",contactMask)
-    shader:send("softMask",softMask)
+    send(shader,"reflections",reflected or grid.mask)
+    send(shader,"shoreline",grid.water and grid.water.distance or grid.mask)
+    send(shader,"removeForeground",false)
+    send(shader,"displayLight",displayLight or unlit)
+    send(shader,"trayLight",trayLight or unlit)
+    send(shader,"contactHeight",grid.contactHeight or 2)
+    send(shader,"shadows",shadow)
+    send(shader,"coverageTexel",1/contactMask:getWidth())
+    send(shader,"contactMask",contactMask)
+    send(shader,"softMask",softMask)
+    if relief and (shader==solidScene or waterBounded~="") then send(shader,"relief",relief) end
 end
 local function selectScene(reflected,displayLight,trayLight)
     -- Unpartitioned meshes have no material summary. Keep all effects.
-    if mobile then scene=grid.hasSpray==false and plainScene or fullScene end
+    scene=grid.hasSpray==false and plainScene or fullScene
     sceneMaps(scene,reflected,displayLight,trayLight)
-    if mobile and grid.hasSpray then sceneMaps(plainScene,reflected,displayLight,trayLight) end
+    sceneMaps(solidScene,reflected,displayLight,trayLight)
+    if grid.hasSpray then sceneMaps(plainScene,reflected,displayLight,trayLight) end
 end
 local function render(ctx)
     local sess=Runtime.getSession()
@@ -712,6 +778,14 @@ local function render(ctx)
         air:send("sunSlope",slope)
         air:send("moment",t)
         G.draw(view,0,0,0,volume:getWidth()/w,volume:getHeight()/h)
+        if buffers.resolved then
+            beginLighting(buffers.resolved)
+            U.viewSize[1],U.viewSize[2]=volume:getDimensions()
+            air:send("viewSize",U.viewSize)
+            air:send("outdoors",-1)
+            G.draw(volume)
+            volume=buffers.resolved
+        end
     end
     local lensScale=Camera.lensScale(height,indoors)
     local step=.00355*lensScale

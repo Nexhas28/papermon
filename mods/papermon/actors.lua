@@ -99,10 +99,20 @@ local function slot(w,h)
     return x,row
 end
 
+-- Mesh:quad copies all coordinates before returning. Share the four
+-- temporary corners between upright sprites and stamps on the floor.
+local a1,a2,a3,a4={},{},{},{}
+local function rectangle(m,l,r,top,base,far,near,u,v,w,h,kind)
+    a1[1],a1[2],a1[3]=l,top,far
+    a2[1],a2[2],a2[3]=r,top,far
+    a3[1],a3[2],a3[3]=r,base,near
+    a4[1],a4[2],a4[3]=l,base,near
+    m:quad(a1,a2,a3,a4,u,v,w,h,1,nil,kind or 8)
+end
 local function billboard(m,x,y,z,u,v,w,h,kind)
     local l,r=x-w*sx/2,x+w*sx/2
     local top=y+h*sy
-    m:quad({l,top,z},{r,top,z},{r,y,z},{l,y,z},u,v,w,h,1,nil,kind or 4)
+    rectangle(m,l,r,top,y,z,z,u,v,w,h,kind or 4)
 end
 
 -- Kind 26 keeps the live pose and sun shadow, excluding only the
@@ -169,7 +179,7 @@ local function sailing(m,g,x,z)
             lg.setColor(1,1,1,1)
             lg.draw(Voyage._wakeImage,q,u,v)
             local a=x+3.27+(wash.x2 or 0)*.018
-            g:quad({a,.012,z-1},{a+1.54,.012,z-1},{a+1.54,.012,z+1},{a,.012,z+1},u,v,16,32,1,nil,8)
+            rectangle(g,a,a+1.54,.012,.012,z-1,z+1,u,v,16,32)
         end
     end
     if not Voyage._smokeImage or not Voyage._smokeQuads then return end
@@ -456,7 +466,7 @@ local function groundMarks(m,grid)
                     lg.draw(sheet.image,q,u+(1-sx0)*8,v+(1-sz0)*8,0,sx0,sz0)
                     local x,z=a.cx,a.cy+(track and 0 or .375)
                     local y=(track and grid:surface(a.cx,a.cy) or 0)+.009
-                    m:quad({x,y,z},{x+1,y,z},{x+1,y,z+1},{x,y,z+1},u,v,16,16,1,nil,8)
+                    rectangle(m,x,x+1,y,y,z,z+1,u,v,16,16)
                 end
             end
         end
@@ -503,7 +513,7 @@ local function groundEffects(m,g,cx,cy,grid,motion)
         Effects.drawFront(x,y,Player.py)
         lg.setScissor()
         local l,t=x/16,y/16
-        g:quad({l,.007,t},{l+24,.007,t},{l+24,.007,t+15},{l,.007,t+15},0,0,384,240,1,nil,8)
+        rectangle(g,l,l+24,.007,.007,t,t+15,0,0,384,240)
     end
     -- The mount and the fly sprite are part of the actor. A scripted
     -- hide must remove their reflections and shadows along with the rider.
@@ -587,9 +597,27 @@ function A.walking(bounds)
     return false
 end
 
-local function pack(ctx,grid,bounds,reset,motion)
+-- Only Mesh's vertex writer takes a row from here. Stationary events
+-- append their own shared rows directly, so they never enter the pool.
+local rows={__index=function(pool,i)
+    local v={}
+    pool[i]=v
+    return v
+end}
+local bodyRows,markRows=setmetatable({},rows),setmetatable({},rows)
+local nextBody,nextMarks=setmetatable({},rows),setmetatable({},rows)
+local function pack(ctx,grid,bounds,reset,motion,prior)
     prepare(frontActive(),reset,grid)
     local m,g=Mesh.new(atlas,0,0,1),Mesh.new(atlas,0,0,1)
+    -- Idle.poses still reads the last frame. A connected view also
+    -- marks its vertices as rebased, so keep those out of both pools.
+    if not grid.dx then
+        if prior and prior.body and prior.body.recycled==bodyRows then
+            bodyRows,nextBody=nextBody,bodyRows
+            markRows,nextMarks=nextMarks,markRows
+        end
+        m.recycled,g.recycled=bodyRows,markRows
+    end
     g.grid=grid
     m.props=Props.batch(atlas,grid.dx,grid.dz,grid)
     -- Compensate for camera tilt so indoor poses retain square pixels.
@@ -625,7 +653,7 @@ local function pack(ctx,grid,bounds,reset,motion)
 end
 
 function A.update(ctx,grid,bounds,reset,frame,prior,motion)
-    local ok,m,g,outline=pcall(pack,ctx,grid,bounds,reset,motion)
+    local ok,m,g,outline=pcall(pack,ctx,grid,bounds,reset,motion,prior)
     local painted=painting
     if painting then lg.pop();painting=false end
     if not ok then error(m) end

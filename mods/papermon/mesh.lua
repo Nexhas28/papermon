@@ -487,7 +487,30 @@ end
 -- Materials handled by flowing() in light.glsl. Currents (34-37)
 -- and swimmer rings (18) use the ordinary water path.
 local spray={[17]=true,[23]=true,[24]=true,[31]=true,[32]=true,[33]=true,[38]=true,[39]=true,[40]=true}
-function Mesh:partition(g,cellSize,separateOpaque,splitSpray)
+-- Flip the order of a list of triangles. Each keeps its own winding.
+local function flip(t)
+    local i,j=1,#t-2
+    while i<j do
+        t[i],t[i+1],t[i+2],t[j],t[j+1],t[j+2]=t[j],t[j+1],t[j+2],t[i],t[i+1],t[i+2]
+        i,j=i+3,j-3
+    end
+end
+-- Models and terrain are built from back to front. In reverse, and drawn
+-- with LEQUAL, near surfaces hide far ones before they are lit. Of several
+-- equally deep triangles the last one now wins, which is the one that LESS
+-- kept in the original order.
+function Mesh:reverse() flip(self.indices) end
+-- These materials fill their triangles with opaque art. Models made of the
+-- second set can use the same shader (instances.lua).
+function Mesh.opaque(kind) return kind==5 or kind<0 and kind~=Mesh.glass or kind==10 or kind==14 end
+function Mesh.opaqueModel(kind) return kind<0 and kind~=Mesh.glass or kind==1 or kind==3 or kind==11 or kind==12 end
+-- Floors and water, which light.glsl clips from shadows and reflections.
+local flat={[2]=true,[5]=true,[19]=true,[20]=true,[25]=true}
+for kind=31,40 do flat[kind]=true end
+-- Split the terrain into chunks of one material group each. The compact
+-- renderer keeps the original order. The others draw from near to far and
+-- need the ranges of flowing water, which use a separate program.
+function Mesh:partition(g,cellSize,compact)
     local V,I=self.vertices,self.indices
     local total=#I
     if total<3 then return end
@@ -500,11 +523,18 @@ function Mesh:partition(g,cellSize,separateOpaque,splitSpray)
         local a,b,c=V[i1],V[i2],V[i3]
         local cx=floor((a[1]+b[1]+c[1])/(3*cellSize))
         local cz=floor((a[3]+b[3]+c[3])/(3*cellSize))
-        -- Keep opaque materials contiguous for PowerVR hidden surface removal.
+        -- Keep opaque materials contiguous. They hide whatever is behind
+        -- them before it is lit, and need no alpha test.
         local kind=a[9]
-        local pass=separateOpaque and (kind==5 or kind<0 or kind==10 or kind==14) or false
+        local pass=Mesh.opaque(kind)
         if kind==Mesh.glass then pass="glass" end
-        local band=cz+(pass=="glass" and 65536 or pass and -65536 or 0)
+        -- Order: water, everything else with holes, solid floors, solid
+        -- walls, glass. The last of several equal depths wins, so a bank
+        -- still covers the waterline and a wall its floor. The sun and the
+        -- mirror skip floors and water. Compact has one group per program.
+        local level=not compact and flat[kind]
+        local group=pass=="glass" and 2 or compact and (pass and -1 or 0) or (pass and 0 or -2)+(level and 0 or 1)
+        local band=cz+65536*group
         local row=buckets[band]
         if not row then row={}; buckets[band]=row end
         local chunk=row[cx]
@@ -513,7 +543,7 @@ function Mesh:partition(g,cellSize,separateOpaque,splitSpray)
                 minX=min(a[1],b[1],c[1]),maxX=max(a[1],b[1],c[1]),
                 minZ=min(a[3],b[3],c[3]),maxZ=max(a[3],b[3],c[3]),
                 minY=min(a[2],b[2],c[2]),maxY=max(a[2],b[2],c[2]),
-                sortKey=band*65536+cx,band=band,pass=pass,
+                sortKey=band*65536+cx,band=band,pass=pass,flat=level,
                 tris={}
             }
             row[cx]=chunk
@@ -530,7 +560,7 @@ function Mesh:partition(g,cellSize,separateOpaque,splitSpray)
         local m=#t
         if spray[kind] then
             hasSpray=true
-            if splitSpray then
+            if not compact then
                 -- Keep the original depth order. A whole fountain, including
                 -- its interleaved stonework, costs at most two extra switches.
                 chunk.sprayFirst=chunk.sprayFirst or m+1
@@ -542,6 +572,32 @@ function Mesh:partition(g,cellSize,separateOpaque,splitSpray)
     if g and g.checkpoint then g.checkpoint(g) end
     if g then g.hasSpray=hasSpray end
     table.sort(order,function(u,v) return u.sortKey<v.sortKey end)
+    if not compact then
+        -- The bands run away from the camera. Start with the closest one so
+        -- hidden terrain fails the depth test instead of being lit first.
+        -- Glass sorts last and still blends in its original order.
+        local rest=#order
+        while rest>0 and order[rest].pass=="glass" do rest=rest-1 end
+        for k=1,rest do
+            local chunk=order[k]
+            local t=chunk.tris
+            flip(t)
+            if chunk.sprayFirst then
+                chunk.sprayFirst,chunk.sprayLast=#t-chunk.sprayLast+1,#t-chunk.sprayFirst+1
+            end
+        end
+        local first=1
+        while first<=rest do
+            local group,last=order[first],first
+            while last<rest and order[last+1].pass==group.pass and order[last+1].flat==group.flat do last=last+1 end
+            local i,j=first,last
+            while i<j do
+                order[i],order[j]=order[j],order[i]
+                i,j=i+1,j-1
+            end
+            first=last+1
+        end
+    end
     local list,bands={},{}
     local cursor,lastMark=0,0
     for _,chunk in ipairs(order) do
@@ -572,7 +628,7 @@ function Mesh:partition(g,cellSize,separateOpaque,splitSpray)
         list[#list+1]={
             minX=chunk.minX,maxX=chunk.maxX,
             minZ=chunk.minZ,maxZ=chunk.maxZ,minY=chunk.minY,maxY=chunk.maxY,
-            first=first,count=count,pass=chunk.pass,
+            first=first,count=count,pass=chunk.pass,flat=chunk.flat,
             sprayFirst=chunk.sprayFirst,sprayLast=chunk.sprayLast
         }
     end
@@ -636,6 +692,8 @@ function Mesh.cull(g,x,z,cam,width,height)
     end
 end
 
+-- A crop ignores the runs above, which only fit the main view. Set it to
+-- "casters" to leave out the floors and water.
 function Mesh.drawBounds(mesh,g,minX,maxX,minZ,maxZ,pass,crop,plain)
     local chunks=g and g.chunks
     if not chunks then
@@ -663,7 +721,7 @@ function Mesh.drawBounds(mesh,g,minX,maxX,minZ,maxZ,pass,crop,plain)
     end
     for i=1,#list do
         local c=list[i]
-        if (pass==nil and c.pass~="glass" or c.pass==pass)
+        if (pass==nil and c.pass~="glass" or c.pass==pass) and not (c.flat and crop=="casters")
             and c.maxX>=minX and c.minX<=maxX and c.maxZ>=minZ and c.minZ<=maxZ then
             if runStart and c.first==runStart+runCount then
                 runCount=runCount+c.count

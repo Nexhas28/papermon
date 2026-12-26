@@ -336,6 +336,20 @@ do
     end
 end
 
+do
+    local rows={"aaaaaa","aaaaaa","aaaaaa","aaaaaa","aaaaaa","aaaaaa"}
+    local function rock(x,z)
+        if z==0 then return x==2 and {0x7b,1,{0,-1,-1,-1}} or x>2 and {0x7c,1,{-1,-1,-1,-1}} end
+    end
+    -- Both corners look back to the same turn. Only the nearer corner
+    -- has enough range left to see it, unless the whole cave was surveyed.
+    for _,cave in ipairs({true,false}) do
+        local g=world(rows,-8,-8,13,13,{cave=cave,rock=rock})
+        local h=corners(g,9,-3)
+        assert(near(h[1],2*rise) and near(h[2],(cave and 2 or 1)*rise),"shared turn ignored the corner's sight limit")
+    end
+end
+
 -- A cave draws level rock out in the void as one bare tile. A cap that
 -- climbs is not level, whatever lies around it.
 do

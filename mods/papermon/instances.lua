@@ -37,6 +37,7 @@ end
 local function releaseModels(pool)
     for _,model in pairs(pool) do
         if model.mesh then model.mesh:release() end
+        if model.cast then model.cast.mesh:release() end
         if model.stream then model.stream:release() end
         if model.views then
             for _,view in pairs(model.views) do view.stream:release() end
@@ -55,6 +56,35 @@ function I.releasePrivate(g)
 end
 I.disposeField=I.discard
 
+-- Only the colour pass needs distinct normals and tints at a crease.
+-- Share the position, wind material and atlas samples in the sun pass
+-- without changing the triangles, their order or their alpha tests.
+local function shadowMesh(shape)
+    local cast=Mesh.new(unit)
+    cast.texture=shape.texture
+    local points,indices,byX,remap=cast.vertices,cast.indices,{},{}
+    for i,v in ipairs(shape.vertices) do
+        local list=byX[v[1]]
+        if not list then
+            list={}
+            byX[v[1]]=list
+        end
+        for _,id in ipairs(list) do
+            local q=points[id]
+            if v[2]==q[2] and v[3]==q[3] and v[4]==q[4] and v[5]==q[5] and v[9]==q[9]
+                and v[13]==q[13] and v[14]==q[14] and v[15]==q[15] and v[16]==q[16] then
+                remap[i]=id
+                break
+            end
+        end
+        if not remap[i] then
+            local id=#points+1
+            points[id],list[#list+1],remap[i]=v,id,id
+        end
+    end
+    for i,id in ipairs(shape.indices) do indices[i]=remap[id] end
+    return cast:upload()
+end
 local function buildModel(pool,build,g)
     local model=pool[build]
     if not model then
@@ -63,14 +93,15 @@ local function buildModel(pool,build,g)
         build(shape)
         shape:join()
         shape.texture=g.texture
+        if not g.compact then shape:reverse() end
         model={bounds=Mesh.bounds(shape),mesh=shape:upload()}
-        if I.mobile and shape.canopy then model.views={} end
-        if g.compact then
-            model.opaque=true
-            for _,v in ipairs(shape.vertices) do
-                local k=v[9]
-                if k>=0 and k~=1 and k~=3 and k~=11 and k~=12 then model.opaque=false;break end
-            end
+        if shape.canopy and not g.compact and pool==models and G.drawInstanced and G.getSupported().instancing~=false then
+            model.views={}
+            model.cast={mesh=shadowMesh(shape)}
+        end
+        model.opaque=true
+        for _,v in ipairs(shape.vertices) do
+            if not Mesh.opaqueModel(v[9]) then model.opaque=false;break end
         end
         pool[build]=model
     end
@@ -111,6 +142,15 @@ local function bind(model,stream)
     end
     model.bound=stream
 end
+-- Placements start at the back of the map. Reverse them together with the
+-- models and their triangles (Mesh.reverse), so nearby trees are drawn first.
+local function flip(list)
+    local i,j=1,#list
+    while i<j do
+        list[i],list[j]=list[j],list[i]
+        i,j=i+1,j-1
+    end
+end
 -- Drivers without per-instance attributes reuse the same GPU model.
 -- Submitting one placement at a time avoids expanding a forest into
 -- hundreds of thousands of temporary Lua vertex tables on a cache swap.
@@ -118,14 +158,19 @@ function I.upload(g,isolated)
     -- Interiors must preserve the outdoor placement streams.
     local pool=isolated and {} or models
     for build,model in pairs(pool) do
-        if model.mesh and not (g.instances and g.instances[build]) then model.mesh:setTexture(nil) end
+        if model.mesh and not (g.instances and g.instances[build]) then
+            model.mesh:setTexture(nil)
+            if model.cast then model.cast.mesh:setTexture(nil) end
+        end
     end
     if not g.instances then return end
     if isolated then g.privateModels=pool end
     local supported=G.drawInstanced and G.getSupported().instancing~=false
     g.draws={}
+    if not g.compact then flip(g.instanceOrder) end
     for _,build in ipairs(g.instanceOrder) do
         local rows=g.instances[build]
+        if not g.compact then flip(rows) end
         local model=buildModel(pool,build,g)
         local count=#rows
         local batch={model.mesh,count,nil,measureBatch(rows,model.bounds),opaque=model.opaque}
@@ -140,9 +185,17 @@ function I.upload(g,isolated)
                 if previous then previous:release() end
             end
             bind(model,model.stream)
+            if model.cast then
+                batch.cast=model.cast.mesh
+                batch.cast:setTexture(g.texture)
+                bind(model.cast,model.stream)
+            end
             if batch.rows then
                 batch.stream=model.stream
-                if model.views then batch.canopy=model end
+                if model.views then
+                    batch.canopy=model
+                    g.hasCanopy=true
+                end
             else
                 model.stream:setVertices(rows)
             end
@@ -345,7 +398,9 @@ local function selectCanopy(batch,view,reflection)
         if dx+b[1]*row[5]-wind<=math.max(right*k0,right*k1)
             and dx+b[4]*row[5]+wind>=math.min(left*k0,left*k1)
             and far*s-high*c<=math.max(bottom*k0,bottom*k1)
-            and near*s-low*c>=math.min(top*k0,top*k1) then
+            and near*s-low*c>=math.min(top*k0,top*k1)
+            and (not reflection or not view.wet or view.wet:reaches(view,dx+b[1]*row[5]-wind,
+                dx+b[4]*row[5]+wind,far*s-high*c,near*s-low*c,k0,k1)) then
             count=count+1
             if rows[count]~=row then rows[count],changed=row,true end
         end
@@ -390,15 +445,16 @@ function I.draw(g,shader,reflection,sun,bounds,opaque)
             if count>0 and (opaque==nil or pair.opaque==opaque)
                 and not (reflection and pair.hideReflection) and intersects(pair[4],bounds) then
                 if not started then
-                    shader:send("tileSize",g.tileSize)
+                    -- The shadow of a solid model never reads its art.
+                    if not (sun and opaque) then shader:send("tileSize",g.tileSize) end
                     shader:send("repeated",true)
                     started=true
                 end
-                if pair.canopy then
-                    if not sun and bounds and bounds.cam then count=selectCanopy(pair,bounds,reflection)
+                if pair.canopy and not sun then
+                    if bounds and bounds.cam then count=selectCanopy(pair,bounds,reflection)
                     else bind(pair.canopy,pair.stream) end
                 end
-                if count>0 then G.drawInstanced(pair[1],count) end
+                if count>0 then G.drawInstanced(sun and pair.cast or pair[1],count) end
             end
         end
         if not started then return end

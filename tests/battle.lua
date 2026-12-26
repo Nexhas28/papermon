@@ -303,7 +303,7 @@ end
 -- Returning from a room must preserve the outdoor instance streams.
 do
     local function mesh()
-        return {join=noop,upload=function() return {setTexture=function(self,t) self.texture=t end} end}
+        return {join=noop,reverse=noop,vertices={},upload=function() return {setTexture=function(self,t) self.texture=t end} end}
     end
     local parts={mesh={new=mesh,bounds=function() return {-1,0,-1,1,3,1} end}}
     local instances=setfenv(assert(loadfile('mods/papermon/instances.lua')),env)({},function(name) return parts[name] end)

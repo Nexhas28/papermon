@@ -43,7 +43,7 @@ local function newHost()
         else
             loaded[name]=setmetatable({
                 new=function()
-                    return {indices={},vertices={},recycle=noop,
+                    return {indices={},vertices={},recycle=noop,reverse=noop,
                         upload=function() return {setTexture=noop,release=noop} end}
                 end,
                 view=function() return 20,8 end,

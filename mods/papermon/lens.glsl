@@ -131,8 +131,9 @@ vec3 resolveEdge(Image tex,vec2 uv,vec3 here,float visible) {
     if (max(most.x,most.y)<least) return here;
     bool up=d.x>d.y,west=d.z>d.w;
     vec3 v=up ? n : s,h=west ? w : e;
-    float a=most.x<least ? 0. : overlap(tex,uv,up ? -dy : dy,dx,here,v,up ? s : n,most.x);
-    float b=most.y<least ? 0. : overlap(tex,uv,west ? -dx : dx,dy,here,h,west ? e : w,most.y);
+    float a=0.,b=0.;
+    if (most.x>=least) a=overlap(tex,uv,up ? -dy : dy,dx,here,v,up ? s : n,most.x);
+    if (most.y>=least) b=overlap(tex,uv,west ? -dx : dx,dy,here,h,west ? e : w,most.y);
     return a>b ? mix(here,v,a) : mix(here,h,b);
 }
 #endif
@@ -147,24 +148,26 @@ vec4 effect(vec4 color, Image tex, vec2 uv, vec2 here) {
         if (visibility==0.) return vec4(0.,0.,0.,1.);
     }
     vec2 delta=uv-vec2(.5,.53);
-    vec3 sharp=Texel(tex,uv).rgb;
-    vec3 blur=Texel(haze,uv).rgb;
-    vec2 offset=(uv/pixel-subject.xy)/subject.z;
-    float radius=length(offset*vec2(1.09,.94));
     highp float z=hasDepth ? distanceAt(uv)-subject.w : delta.y*14.;
     // The fallback already measures screen distance. Keep lighting and
     // occlusion in world units even when the focus band widens.
     float focusDistance=abs(z)*(hasDepth ? lensScale : 1.);
     float coc=smoothstep(1.86,6.65,focusDistance)*(.46+.47*outdoors);
     float defocus=min(1.,coc*strength);
+    // Finish the depth gather before loading scene colour and haze. The
+    // outline search also needs several colours live at once.
+    vec2 light=lightingAt(uv,z+subject.w,defocus);
+    vec3 sharp=Texel(tex,uv).rgb;
 #ifdef RESOLVE_EDGES
     // Below two screen pixels per map pixel, art and steps look the same.
     if (subject.z>=32.) sharp=resolveEdge(tex,uv,sharp,1.-defocus);
 #endif
-    vec2 light=lightingAt(uv,z+subject.w,defocus);
     sharp*=1.-light.y*vec3(1.,.945,.84);
+    vec3 blur=Texel(haze,uv).rgb;
     vec3 c=mix(sharp,blur,defocus);
 
+    vec2 offset=(uv/pixel-subject.xy)/subject.z;
+    float radius=length(offset*vec2(1.09,.94));
     // Keep the entire footprint visible when an object masks the actor.
     // Composite the small alternate view only where the depth probes
     // actually detect a foreground obstruction. Avoid alpha stippling.

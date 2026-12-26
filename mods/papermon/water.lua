@@ -491,6 +491,55 @@ function Water.visible(runs,cam,centre,w,h,low,high)
     return false
 end
 local uSheet,uCam,uRes,uBounds={0,0},{0,0,0,0},{0,0},{minX=0,maxX=0,minZ=0,maxZ=0}
+-- Bound every possible reflectedUV lookup, including the clamped edges
+-- of the mirror and the two texels spanning each filtered sample. Runs
+-- include polished stone. Reflection coordinates use the ground plane
+-- even on raised terrain. Keep the camera lift in the projection.
+local bands={left={},right={}}
+-- The reflected crown need only reach a band sampled by water or ice.
+-- Include both ends of each perspective interval and a raster pixel.
+function bands:reaches(view,left,right,top,bottom,k0,k1)
+    local x,y,p=view.w*.5,view.h*view.cam.originY,view.scale
+    local a=x+math.min(left/k0,left/k1)*p-1
+    local b=x+math.max(right/k0,right/k1)*p+1
+    local first=math.floor((y+math.min(top/k0,top/k1)*p-1)/8)
+    local last=math.floor((y+math.max(bottom/k0,bottom/k1)*p+1)/8)
+    for i=math.max(0,first),math.min(self.last,last) do
+        if a<=self.right[i] and b>=self.left[i] then return true end
+    end
+    return false
+end
+
+function Water.mirrorBands(runs,cam,centre,w,h,W,H)
+    if not runs or not runs[1] then return end
+    local s,c,scale,inv=cam[1],cam[2],cam[3],cam[4]
+    local sx,sy=scale*W/w,scale*H/h
+    local x,y=W*.5,H*cam.originY
+    local dx,dz=centre[1],centre[2]
+    local lift=cam.lift
+    local left,right=bands.left,bands.right
+    bands.last=math.floor((H-1)/8)
+    for i=0,bands.last do left[i],right[i]=math.huge,-math.huge end
+    -- pool() offsets at most .043 and .076 cells in the two axes.
+    local padX,padY=2+.044*sx,2+.077*sy
+    for _,run in ipairs(runs) do
+        local z=run.z-dz
+        local k0=math.max(.25,1-inv*(z*c-lift*s))
+        local k1=math.max(.25,1-inv*((z+1)*c-lift*s))
+        local l,r=run.x-dx,run.right-dx
+        local a=math.min(W-1,x+math.min(l/k0,l/k1)*sx-padX)
+        local b=math.max(0,x+math.max(r/k0,r/k1)*sx+padX)
+        local lo,hi=z*s+lift*c,(z+1)*s+lift*c
+        local top=y+math.min(lo/k0,lo/k1)*sy-padY
+        local bottom=y+math.max(hi/k0,hi/k1)*sy+padY
+        local first=math.max(0,math.min(bands.last,math.floor(top/8)))
+        local last=math.max(0,math.min(bands.last,math.floor(bottom/8)))
+        for i=first,last do
+            left[i],right[i]=math.min(left[i],a),math.max(right[i],b)
+        end
+    end
+    return bands
+end
 local uOffset={0,0}
 function Water.warmup(source,language)
     if not mirror then mirror=G.newShader((language or "").."#define MIRROR_PASS\n"..source) end
@@ -507,7 +556,7 @@ function Water.render(g,mesh,actors,gate,cam,centre,w,h,t,source,walker,props)
     reflected=Targets.fit(reflected,W,H)
     G.setCanvas({reflected,depth=true})
     G.clear(0,0,0,0,0,1)
-    G.setDepthMode("less",true)
+    G.setDepthMode("lequal",true)
     G.setBlendMode("replace","premultiplied")
     G.setShader(mirror)
     mirror:send("repeated",false)
@@ -527,9 +576,12 @@ function Water.render(g,mesh,actors,gate,cam,centre,w,h,t,source,walker,props)
     local minX,maxX=math.max(wt.x-3,centre[1]-dx),math.min(wt.X+4,centre[1]+dx)
     local minZ,maxZ=math.max(wt.z-4,centre[2]-dz),math.min(wt.Z+4,centre[2]+dz)
     uBounds.minX,uBounds.maxX,uBounds.minZ,uBounds.maxZ=minX,maxX,minZ,maxZ
-    Mesh.drawBounds(mesh,g,minX,maxX,minZ,maxZ)
+    -- The same near to far order as the main view (renderer.lua).
     uBounds.cam,uBounds.centre,uBounds.scale,uBounds.w,uBounds.h=cam,centre,uCam[3],W,H
+    uBounds.wet=g.hasCanopy and Water.mirrorBands(wt.runs,cam,centre,w,h,W,H)
     Instances.draw(g,mirror,true,false,uBounds)
+    Mesh.drawBounds(mesh,g,minX,maxX,minZ,maxZ,nil,"casters")
+    G.setDepthMode("less",true)
     if gate then G.draw(gate) end
     if actors then G.draw(actors) end
     Instances.draw(props,mirror,true,false,uBounds)
