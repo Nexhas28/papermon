@@ -872,6 +872,23 @@ do
         for _,s in ipairs(scissors) do assert(not layerOf[s.canvas],"cleared a doll with the bounds of an earlier sprite") end
         host.ui.sidePic=ask
 
+        -- The add-on's own buttons take the place of the game's text in its menu,
+        -- but not of what the game writes once the menu is done.
+        local saveCursor,saveFrames,saveFont=host.window.cursorPx,host.ui.drawMenuFrames,host.frlg_font.draw
+        local wrote=0
+        host.window.cursorPx,host.ui.drawMenuFrames=noop,noop
+        host.frlg_font.draw=function() wrote=wrote+1 end
+        assert(Battle.prepare(bst))
+        host.bg.draw()
+        host.battle_chrome.drawPanel("menu")
+        host.frlg_font.draw("FIGHT",0,0)
+        assert(wrote==0,"drew the game's own menu under the buttons")
+        host.ui.voiceoverDim()
+        host.frlg_font.draw("BAG",0,0)
+        assert(wrote==1,"hid what the game wrote after its menu")
+        Battle.leave()
+        host.window.cursorPx,host.ui.drawMenuFrames,host.frlg_font.draw=saveCursor,saveFrames,saveFont
+
         sprites.own.update,sprites.foe.update,gate.animated=saveOwn,saveFoe,saveAnimated
         for _,sprite in ipairs({sprites.own,sprites.foe}) do sprite.box,sprite.spanW,sprite.spanH,sprite.full=nil,nil,nil,nil end
 
