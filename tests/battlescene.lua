@@ -678,6 +678,36 @@ do
         assert(drawnTextures[foeCanvas],"working counter dropped foe layer")
         assert(not drawnTextures[uiCanvas],"untouched uiCanvas was not skipped")
 
+        -- 4) Another mod's wrapper installed on Anim.drawParticles BEFORE
+        -- battle.lua loads must still run when no move is playing, and a
+        -- leftover VM backdrop/fade must still paint when vm.active is false.
+        local saveDrawParticles,saveVm=host.anim.drawParticles,host.anim._vm
+        local wrapperCalls=0
+        host.anim.drawParticles=function() wrapperCalls=wrapperCalls+1 end
+        host.anim._vm={active=false}
+        Battle.leave()
+        Battle.dispose()
+        loaded.battle=nil
+        Battle=module("battle")
+        runBattleFrame(0,1)
+        assert(wrapperCalls==3,"pre-loaded drawParticles wrapper was skipped when idle")
+
+        local hostCalls,bgDraws=0,0
+        local makeHost=assert(load("return function(cb) return function(lo,hi) cb(lo,hi) end end",
+            "@src/core/game3/battle/anim.lua"))()
+        host.anim.drawParticles=makeHost(function() hostCalls=hostCalls+1 end)
+        host.anim._vm={active=false,_animBgId=2,draw=function(_,lo,hi)
+            if lo==0 and hi==-1 then bgDraws=bgDraws+1 end
+        end}
+        runBattleFrame(0,1)
+        assert(bgDraws==1,"inactive VM with _animBgId skipped backdrop")
+
+        hostCalls=0
+        host.anim._vm={active=false}
+        runBattleFrame(0,1)
+        assert(hostCalls==0,"idle host drawParticles was not skipped")
+
+        host.anim.drawParticles,host.anim._vm=saveDrawParticles,saveVm
         Battle.leave()
         Battle.dispose()
         g.newCanvas,g.setCanvas,g.getCanvas=saveNewCanvas,saveSetCanvas,saveGetCanvas

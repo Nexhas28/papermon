@@ -58,7 +58,24 @@ local saved,savedCount={},0
 local pending,target,used,shake,speaking
 local targetPool,usedPool,shakePool,posePool={},{},{0,0},{}
 local pushed,band,direct=false,0,false
-local stockParticles=Anim.drawParticles
+local stockFn,stockOk
+local function isHostParticles(fn)
+    if fn==stockFn then return stockOk end
+    stockFn=fn
+    if type(fn)~="function" or not (debug and debug.getinfo) then
+        stockOk=false
+        return false
+    end
+    local info=debug.getinfo(fn,"S")
+    local src=info and info.source or ""
+    stockOk=src:gsub("\\","/"):find("core/game3/battle/anim%.lua$")~=nil
+    return stockOk
+end
+local function vmHasBackdrop(vm)
+    if not vm then return false end
+    local fade=vm._bgFade
+    return (vm._animBgId or -1)>=0 or fade and (fade.y or 0)>0
+end
 local fullSheet={lw,lh,mx,my}
 local clearInk={0,0,0,0}
 local shadowInk={.03,.03,.09,0}
@@ -394,13 +411,13 @@ local function drawParticles(original)
         if pushed then G.pop();pushed=false end
         band=lo<=0 and 1 or lo<200 and 2 or 3
         local vm=Anim._vm
-        local activeVm=vm and vm.active
+        local hasBg=vmHasBackdrop(vm)
         local stage=Anim.stage()
-        if activeVm or original~=stockParticles then
+        if (vm and vm.active) or hasBg or not isHostParticles(original) then
             capture(band==1 and "back" or band==2 and "mid" or "front")
-            local fade=band==1 and activeVm and vm._bgFade
-            if band==1 and activeVm and ((vm._animBgId or -1)>=0 or fade and (fade.y or 0)>0) then
+            if band==1 and hasBg then
                 -- Bands with nothing in them still paint the move's backdrop.
+                local fade=vm._bgFade
                 fill(function() vm:draw(0,-1) end)
                 local id=vm._animBgId
                 vm._animBgId,vm._bgFade=nil,nil
@@ -500,7 +517,8 @@ local function sidePic(original)
             drawing=drawing and band==1 and target.layer=="foe"
         end
         local sprite=back and target.own or not back and target.foe
-        local activeVm=Anim._vm and Anim._vm.active
+        local vm=Anim._vm
+        local activeVm=vm and (vm.active or vmHasBackdrop(vm))
         if not sprite then
             local entry=original(back,ignore,sp,form,shiny,pid,mon)
             if target.open and entry and entry.image then
