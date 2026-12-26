@@ -65,7 +65,7 @@ local function shadowMask()
     mask:setFilter("linear","linear")
     return mask
 end
-local bounded=""
+local bounded,waterBounded="",""
 local casters,moving,receivers,lastSun
 local districtSpan=124
 local district,localPatch={span=districtSpan},{span=48}
@@ -101,14 +101,17 @@ local function initialize()
         fine:send("texel",1/768)
         coarse:send("texel",1/768)
         bounded="#define RELIEF\n"
+        -- OpenGL ES 2 promises only eight textures per program. The water
+        -- maps already take the last of them, and solid art has no water.
+        waterBounded=mobile and language=="" and "" or bounded
     end
-    scene=own(G.newShader(compact and "#define COMPACT\n"..sceneShader or language..bounded..sceneShader))
+    scene=own(G.newShader(compact and "#define COMPACT\n"..sceneShader or language..waterBounded..sceneShader))
     if not compact then
         -- The spray branch slows every fragment on Adreno, even on dry land.
         -- Most of the field is solid and needs neither spray, water nor an
         -- alpha test. Its own program lets the GPU skip hidden pixels.
         fullScene=scene
-        plainScene=own(G.newShader(language..bounded.."#define NO_SPRAY\n"..sceneShader))
+        plainScene=own(G.newShader(language..waterBounded.."#define NO_SPRAY\n"..sceneShader))
         solidScene=own(G.newShader(language..bounded.."#define NO_SPRAY\n#define SOLID\n"..sceneShader))
         known[solidScene]={}
     end
@@ -400,8 +403,7 @@ local function present(ctx,final,empty,frame,mask,tags,cam,centre)
         final=output
         if share then frame.scaled=output end
     end
-    -- Masked overlays still need their own pass even on an empty field.
-    if mask or not mobile and not empty and (not compact or hasOverlay(ctx)) then
+    if mask or not mobile and (not compact or hasOverlay(ctx)) then
         G.setBlendMode("alpha","premultiplied")
         G.setShader(mask)
         G.draw(ctx.worldCanvas,0,0,0,w/ctx.worldCanvas:getWidth(),h/ctx.worldCanvas:getHeight())
@@ -547,7 +549,7 @@ local function sceneMaps(shader,reflected,displayLight,trayLight)
     send(shader,"coverageTexel",1/contactMask:getWidth())
     send(shader,"contactMask",contactMask)
     send(shader,"softMask",softMask)
-    if relief then send(shader,"relief",relief) end
+    if relief and (shader==solidScene or waterBounded~="") then send(shader,"relief",relief) end
 end
 local function selectScene(reflected,displayLight,trayLight)
     -- Unpartitioned meshes have no material summary. Keep all effects.
@@ -569,7 +571,7 @@ local function render(ctx)
     G.setDepthMode()
     G.setMeshCullMode("none")
     FieldFX.prepare(ctx)
-    local empty=not compact and FieldFX.emptyOverlay(ctx)
+    local empty=mobile and FieldFX.emptyOverlay(ctx)
     local mosaic=FieldFX.mosaicLevel()
     local budget,movement=pacing(ctx,now)
     local frame,prior

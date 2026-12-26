@@ -718,7 +718,8 @@ highp float above(highp vec2 block,highp vec2 toward,highp vec2 rise,highp float
 }
 // True only if the filter below finds nothing above the receiver, where it
 // always returns zero. Four blocks cover its sixteen taps. The caller stays
-// .002 under the filter's threshold to allow for half-float rounding.
+// .01 under the filter's threshold. Half floats round the greatest heights
+// by up to .004, both in the map of planes and in the filter on phones.
 bool sunlit(highp vec2 cell,highp vec2 start,bool wide,highp vec2 rise,highp float level) {
     highp vec2 block=start,middle=cell-start-.5;
     highp vec4 size=vec4(2.,2.,.5,256.);
@@ -753,7 +754,7 @@ float surfaceShadow(highp vec2 uv,highp vec3 p,vec3 n) {
     // On a slope, compare each sample at the plane's local height.
     vec2 rise=incidence>.25 ? -n.xz*(spacing*extent/incidence) : vec2(0.);
 #ifdef RELIEF
-    if (sunlit(cell,start,n.y>.85,rise,p.y-datum+bias+.022)) return 0.;
+    if (sunlit(cell,start,n.y>.85,rise,p.y-datum+bias+.014)) return 0.;
 #endif
     vec2 total=vec2(0.);
     vec2 weight=vec2(0.);
@@ -830,7 +831,7 @@ vec4 effect(vec4 col, Image tex, vec2 uv, vec2 screen) {
 #ifdef SOLID
     // Only materials without holes, water or moving parts (Mesh.opaque).
     // With no discard, the GPU can skip every hidden pixel.
-    const bool polished=false,ledgeFace=false,offshore=false,wet=false,actor=false,decal=false;
+    const bool wet=false,actor=false,decal=false;
 #else
     if (k==27.) k=0.;
     bool polished=k==25.;
@@ -883,7 +884,6 @@ vec4 effect(vec4 col, Image tex, vec2 uv, vec2 screen) {
 #endif
 #ifdef SOLID
     vec4 px=k<-.5 ? vec4(1.) : Texel(tex,coord);
-    const vec4 shoreGuide=vec4(0.);
 #else
     // Contact shadows use local ellipse coordinates, independent of the atlas.
     if (k==7.) {
@@ -1062,6 +1062,7 @@ vec4 effect(vec4 col, Image tex, vec2 uv, vec2 screen) {
     vec3 excess=max(color-.70,vec3(0.));
     color=min(color,vec3(.70))+.32*(1.-exp(-excess*3.13));
     if (below) color=mix(color,vec3(.55,.69,.84)*dayLeft,.32*smoothstep(0.,streetDepth,-p.y));
+#ifndef SOLID
     else if (wet) color=pool(color,p,px.rgb,visibility,clouds,shoreGuide,offshore);
     if (polished) {
         vec4 mirror=Texel(reflections,reflectedUV(p));
@@ -1069,6 +1070,7 @@ vec4 effect(vec4 col, Image tex, vec2 uv, vec2 screen) {
         vec3 reflection=mirror.rgb*mix(vec3(.79,.88,.84),vec3(.74,.87,1.),cave);
         color=mix(color,reflection,finish*mirror.a);
     }
+#endif
     if (!actor && !decal && indoors<.5) {
         // Sun through leaves, with an aerial tint in the distance.
         float veil=smoothstep(3.,13.,centre.y-p.z)*.158;

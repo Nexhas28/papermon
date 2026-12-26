@@ -124,8 +124,9 @@ do
     _G.love=saved
 end
 
--- Solid walls come first, then floors, then everything with holes or water.
--- Each group runs from near to far, and so do the triangles in a chunk.
+-- Each group of materials runs from near to far, and so do the triangles in
+-- a chunk. With LEQUAL a wall has to come after its floor, and a bank after
+-- its water, to win where both are equally deep.
 do
     local function build(compact)
         local m,g=Mesh.new(tex),{}
@@ -147,9 +148,10 @@ do
         return g,table.concat(seen," ")
     end
     local g,order=build()
-    assert(order=="10:9 10:1 10:0 5:9 5:1 5:0 0:9 0:1 0:0 2:9 2:1 2:0","terrain is not drawn from near to far: "..order)
+    assert(order=="2:9 2:1 2:0 0:9 0:1 0:0 5:9 5:1 5:0 10:9 10:1 10:0","terrain is not drawn from near to far: "..order)
     local _,original=build(true)
-    assert(original=="10:0 10:1 10:9 5:0 5:1 5:9 0:0 0:1 0:9 2:0 2:1 2:9","compact terrain lost its order: "..original)
+    -- PowerVR phones use LESS and keep the order in which art was built.
+    assert(original=="5:0 10:0 5:1 10:1 5:9 10:9 0:0 2:0 0:1 2:1 0:9 2:9","compact terrain lost its order: "..original)
     -- Floors and water cast no shadow and never show in a reflection.
     local saved,range,seen=love,nil,{}
     local mesh={setDrawRange=function(_,first,count) range=first.."+"..count end}
@@ -159,7 +161,7 @@ do
     Mesh.drawBounds(mesh,g,-1,10,-1,12,false,"casters")
     Mesh.drawBounds(mesh,g,-1,10,-1,12)
     _G.love=saved
-    assert(table.concat(seen," ")=="1+18 37+18 1+18 37+18 1+72","wrong shadow casters: "..table.concat(seen," "))
+    assert(table.concat(seen," ")=="19+18 55+18 55+18 19+18 1+72","wrong shadow casters: "..table.concat(seen," "))
 end
 
 -- 2. Spatial chunk partitioning & frustum culling conservation.

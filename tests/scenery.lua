@@ -202,7 +202,7 @@ do
                 live=live-1
             end}
     end
-    local graphics={newCanvas=create,getCanvasFormats=function() return {} end}
+    local graphics={newCanvas=create,getCanvasFormats=function() return {rgba16f=true} end}
     local env=setmetatable({love={graphics=graphics},require=function() return {measure=step} end},{__index=_G})
     local targets=setfenv(assert(loadfile("mods/papermon/targets.lua")),env)()
     local loadRenderer=setfenv(assert(loadfile("mods/papermon/renderer.lua")),env)
@@ -216,10 +216,17 @@ do
         function graphics.newShader(source)
             -- The mock mod returns the filename as the shader body.
             local name=source:match("[^\n]+$")
-            local precise=name=="air.glsl" or name=="lens.glsl" or name=="light.glsl" or name=="coverage.glsl"
+            local precise=name=="air.glsl" or name=="lens.glsl" or name=="light.glsl" or name=="coverage.glsl" or name=="relief.glsl"
             local glsl3=source:find("#pragma language glsl3",1,true)==1
             assert(glsl3==(mobile and profile.glsl3 and precise),"wrong shader profile for "..name)
             shaders[name]=source
+            if name=="light.glsl" and not source:find("SUN_PASS",1,true) then
+                local solid,bounded=source:find("#define SOLID",1,true),source:find("#define RELIEF",1,true)
+                -- With the water maps this would need a ninth texture, more
+                -- than OpenGL ES 2 promises.
+                local wanted=not compact and (solid or not mobile or profile.glsl3)
+                assert(not bounded==not wanted,"wrong shadow bounds in a scene program")
+            end
             return create()
         end
         local parts={targets=targets,scenery={},camera={compact=function() return compact end}}

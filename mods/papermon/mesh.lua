@@ -502,8 +502,8 @@ end
 function Mesh:reverse() flip(self.indices) end
 -- These materials fill their triangles with opaque art. Models made of the
 -- second set can use the same shader (instances.lua).
-function Mesh.opaque(kind) return kind==5 or kind<0 or kind==10 or kind==14 end
-function Mesh.opaqueModel(kind) return kind<0 or kind==1 or kind==3 or kind==11 or kind==12 end
+function Mesh.opaque(kind) return kind==5 or kind<0 and kind~=Mesh.glass or kind==10 or kind==14 end
+function Mesh.opaqueModel(kind) return kind<0 and kind~=Mesh.glass or kind==1 or kind==3 or kind==11 or kind==12 end
 -- Floors and water, which light.glsl clips from shadows and reflections.
 local flat={[2]=true,[5]=true,[19]=true,[20]=true,[25]=true}
 for kind=31,40 do flat[kind]=true end
@@ -528,9 +528,13 @@ function Mesh:partition(g,cellSize,compact)
         local kind=a[9]
         local pass=Mesh.opaque(kind)
         if kind==Mesh.glass then pass="glass" end
-        -- Order: solid walls, solid floors, the rest, its floors and water,
-        -- glass. The sun and the mirror skip both groups of floors.
-        local band=cz+65536*(pass=="glass" and 2 or (pass and -2 or 0)+(flat[kind] and 1 or 0))
+        -- Order: water, everything else with holes, solid floors, solid
+        -- walls, glass. The last of several equal depths wins, so a bank
+        -- still covers the waterline and a wall its floor. The sun and the
+        -- mirror skip floors and water. Compact has one group per program.
+        local level=not compact and flat[kind]
+        local group=pass=="glass" and 2 or compact and (pass and -1 or 0) or (pass and 0 or -2)+(level and 0 or 1)
+        local band=cz+65536*group
         local row=buckets[band]
         if not row then row={}; buckets[band]=row end
         local chunk=row[cx]
@@ -539,7 +543,7 @@ function Mesh:partition(g,cellSize,compact)
                 minX=min(a[1],b[1],c[1]),maxX=max(a[1],b[1],c[1]),
                 minZ=min(a[3],b[3],c[3]),maxZ=max(a[3],b[3],c[3]),
                 minY=min(a[2],b[2],c[2]),maxY=max(a[2],b[2],c[2]),
-                sortKey=band*65536+cx,band=band,pass=pass,flat=flat[kind],
+                sortKey=band*65536+cx,band=band,pass=pass,flat=level,
                 tris={}
             }
             row[cx]=chunk
@@ -571,8 +575,7 @@ function Mesh:partition(g,cellSize,compact)
     if not compact then
         -- The bands run away from the camera. Start with the closest one so
         -- hidden terrain fails the depth test instead of being lit first.
-        -- Opaque chunks still come first. Glass sorts last and still blends
-        -- in its original order.
+        -- Glass sorts last and still blends in its original order.
         local rest=#order
         while rest>0 and order[rest].pass=="glass" do rest=rest-1 end
         for k=1,rest do

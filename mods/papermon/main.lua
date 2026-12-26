@@ -37,22 +37,11 @@ local function dispose(imported)
     end
 end
 local failed={}
-local depthQuery,depthWidth,depthHeight
 local function active()
-    if love and love.graphics and love.graphics.isActive() then return true end
-    depthQuery=nil
-    return false
+    return love and love.graphics and love.graphics.isActive()
 end
--- getCanvasFormats builds a table for every query. Remember a successful
--- probe only while the same display is active. Always retry a missing depth
--- buffer and recheck during transitions, when the host may resize the field.
-local function hasDepth(ctx)
-    local query=love.graphics.getCanvasFormats
-    if ctx and not ctx.transition and query==depthQuery and ctx.width==depthWidth and ctx.height==depthHeight then return true end
-    depthQuery=nil
-    if query().depth24~=true then return false end
-    if ctx then depthQuery,depthWidth,depthHeight=query,ctx.width,ctx.height end
-    return true
+local function hasDepth()
+    return love.graphics.getCanvasFormats().depth24 == true
 end
 local ownsField=not gen2 and not not (active() and hasDepth())
 local function available()
@@ -91,13 +80,10 @@ local function report(what,err)
 end
 local function draw(ctx)
     local fx=module("fieldfx")
-    if ownsField and not hasDepth(ctx) then return fx.orient(fx.native(ctx)) end
+    if ownsField and not hasDepth() then return fx.orient(fx.native(ctx)) end
     local ok,result=pcall(scene,ctx)
     if ok and result then return fx.orient(result) end
-    if not ok then
-        depthQuery=nil
-        report("Native field fallback",result)
-    end
+    if not ok then report("Native field fallback",result) end
     return fx.orient(fx.native(ctx))
 end
 -- The host saves the position in this list, not the name.
@@ -106,7 +92,6 @@ local Pipelines = require("src.render.Pipelines")
 local lastLevel, toastText, toastUntil
 
 local function invalidate()
-    depthQuery=nil
     destination=nil
     local discarded=imports
     field,imports,failed=nil,{timeofday=imports.timeofday},{}

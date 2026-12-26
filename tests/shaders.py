@@ -4,6 +4,7 @@ from math import floor
 from pathlib import Path
 import re
 import shutil
+import struct
 import subprocess
 from tempfile import TemporaryDirectory
 
@@ -45,6 +46,17 @@ def check_air_contact():
             for step in (1, 2, 4, 8):
                 lo, mid, hi = taps(size, pixel, step)
                 assert lo == mid - step and hi == mid + step, (size, pixel, step, lo, mid, hi)
+
+
+def check_lit_shortcut(source):
+    # Surfaces proved lit skip the shadow filter. The proof reads rounded
+    # heights, and phones round the receiver in the filter as well. Both
+    # errors together must not hide a shadow that the filter would draw.
+    limit = float(re.search(r"float covered=smoothstep\((\.\d+),", source)[1])
+    proof = float(re.search(r"if \(sunlit\(.*,p\.y-datum\+bias\+(\.\d+)\)\) return 0\.;", source)[1])
+    assert "clamp((p.y-datum)*.1,0.,1.)" in source, "Sun map heights must end at ten tiles"
+    worst = max(abs(h - struct.unpack("<e", struct.pack("<e", h))[0]) for h in (i / 4096 for i in range(40961)))
+    assert limit - proof > 2 * worst, (limit, proof, worst)
 
 
 def check_water_lighting(source):
@@ -303,6 +315,7 @@ def check_arenalens_disk(source):
 check_lighting_targets()
 check_air_contact()
 check_lens((ROOT / "mods/papermon/lens.glsl").read_text(encoding="utf-8"))
+check_lit_shortcut((ROOT / "mods/papermon/light.glsl").read_text(encoding="utf-8"))
 check_water_lighting((ROOT / "mods/papermon/light.glsl").read_text(encoding="utf-8"))
 check_datum(ROOT / "mods/papermon")
 check_arenalens_disk((ROOT / "mods/papermon_battles/arenalens.glsl").read_text(encoding="utf-8"))
@@ -333,12 +346,18 @@ vec4 effect(vec4, Image, vec2, vec2);
 """
 
 
+# Every program the renderer builds for the main view without COMPACT.
+SCENES = [relief + flags for relief in ("", "#define RELIEF\n")
+          for flags in ("", "#define NO_SPRAY\n", "#define NO_SPRAY\n#define SOLID\n")]
+
+
 def check_es2(folder, shader, variant):
     # LÖVE uses GLSL ES 1.00 on older devices without GLSL 3.
     prefix = """#version 100
 #define extern uniform
 #define Image sampler2D
 #define Texel texture2D
+#extension GL_OES_standard_derivatives : enable
 """ + variant
     source = shader.read_text(encoding="utf-8")
     frag = folder / (shader.stem + ".frag")
@@ -356,6 +375,12 @@ void main() { gl_Position=position(mat4(1.),vec4(0.,0.,0.,1.)); }
     result = subprocess.run(args, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     if result.returncode:
         raise SystemExit(variant + result.stdout)
+
+    # Vertex stages read no textures. ES 2 promises a fragment stage eight.
+    result = subprocess.run([compiler, "-l", "-q", frag], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    textures = re.findall(r"^(\w+): .*type 8b5e", result.stdout, re.M)
+    if result.returncode or not 1 <= len(textures) <= 8:
+        raise SystemExit(f"{shader.name} {variant!r} needs {len(textures)} textures on ES 2: {textures}\n{result.stdout}")
 
 
 def check(folder, shader, variant=""):
@@ -380,8 +405,7 @@ def check(folder, shader, variant=""):
 
     # Linking alone accepts silent demotions to mediump between the world
     # varying and the shadow taps or wave phase. Check inferred ES types.
-    if variant and variant not in ("#define COMPACT\n", "#define NO_SPRAY\n", "#define RELIEF\n",
-                                   "#define RELIEF\n#define NO_SPRAY\n#define SOLID\n"):
+    if variant and variant != "#define COMPACT\n" and variant not in SCENES:
         return
     coordinates = {
         "light": {"waterPixel": ("p", "uv", "edge"), "currentColor": ("q", "t", "u"),
@@ -423,12 +447,15 @@ with TemporaryDirectory() as folder:
     for path in sorted((ROOT / "mods").glob("*/*.glsl")):
         check(run, path)
         if path.name == "light.glsl":
-            check(run, path, "#define NO_SPRAY\n")
-            for flags in ("", "#define NO_SPRAY\n", "#define NO_SPRAY\n#define SOLID\n"):
-                check(run, path, "#define RELIEF\n" + flags)
+            for flags in SCENES[1:]:
+                check(run, path, flags)
             check(run, path, "#define SUN_PASS\n")
             check(run, path, "#define SUN_PASS\n#define SOLID\n")
             check_es2(run, path, "#define SUN_PASS\n#define SOLID\n")
+            for flags in SCENES:
+                # The renderer leaves RELIEF out of these two on ES 2.
+                if "SOLID" in flags or "RELIEF" not in flags:
+                    check_es2(run, path, flags)
             check(run, path, "#define MIRROR_PASS\n")
             for flags in ("", "#define OPAQUE_PASS\n", "#define OPAQUE_PASS\n#define DAYLIGHT\n"):
                 variant = "#define COMPACT\n" + flags
