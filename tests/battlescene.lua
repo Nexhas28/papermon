@@ -562,6 +562,163 @@ do
     host.ui._st=st
     assert(frame()==true,"a failed venue outlasted its battle")
     Battle.leave()
+
+    -- Regression tests for scissored DPI clears, neutral-colour shakes and
+    -- drivers whose draw-call counter always reports zero.
+    do
+        local saveNewCanvas,saveSetCanvas,saveGetCanvas=g.newCanvas,g.setCanvas,g.getCanvas
+        local saveSetScissor,saveDraw,saveNewMesh=g.setScissor,g.draw,g.newMesh
+        local saveGetColor,saveGetShader,saveSetShader=g.getColor,g.getShader,g.setShader
+        local saveTransformPoint,saveGetStats=g.transformPoint,g.getStats
+        local saveNewTransform=env.love.math.newTransform
+        local saveSidePic,savePresent,saveDisplayHp=host.ui.sidePic,host.anim.present,host.anim.displayHpRatio
+        local saveStage,saveBallDraw=host.anim.stage,host.ball_open.draw
+        local curCanvas,swatchCanvas,foeCanvas,curShader
+        local scissors,swatchDraws,drawnTextures,sceneShaderUsed={},0,{},false
+        local shiftX,fakeDraws=0,1
+        local spriteImg={getDimensions=function() return 64,64 end}
+        local uiCanvas={getFilter=noop,setFilter=noop,getDPIScale=function() return 1 end}
+        g.newCanvas=function(w,h,opts)
+            local dpi=opts and opts.dpiscale or 1
+            local c={w=w,h=h,dpi=dpi,setFilter=noop,getDPIScale=function() return dpi end,release=noop}
+            if w==4 and h==1 then swatchCanvas=c end
+            if dpi>1 and not foeCanvas then foeCanvas=c end
+            return c
+        end
+        g.setCanvas=function(c) curCanvas=c end
+        g.getCanvas=function() return curCanvas end
+        g.setScissor=function(x,y,w,h)
+            if x then scissors[#scissors+1]={canvas=curCanvas,x=x,y=y,w=w,h=h} end
+        end
+        g.draw=function(obj)
+            if curCanvas==swatchCanvas then swatchDraws=swatchDraws+1 end
+            if obj and obj._tex then drawnTextures[obj._tex]=true end
+            if curShader and curShader._scene then sceneShaderUsed=true end
+        end
+        local saveNewShader=g.newShader
+        g.newShader=function(src)
+            return {send=noop,release=noop,_scene=src and src:find("#define SCENE",1,true)~=nil}
+        end
+        g.newMesh=function()
+            local m={}
+            function m:setTexture(tex) self._tex=tex end
+            function m:setVertexMap() end
+            function m:release() end
+            return m
+        end
+        g.getColor=function() return 1,1,1,1 end
+        g.getShader=function() return nil end
+        g.setShader=function(sh) curShader=sh end
+        g.transformPoint=function() return shiftX,0 end
+        g.getStats=function(out) out=out or {};out.drawcalls=fakeDraws;return out end
+        env.love.math.newTransform=function() return {setMatrix=noop} end
+        host.ui.sidePic=function() return {image=spriteImg} end
+        host.anim.present=function() return {visible=true} end
+        host.anim.displayHpRatio=function() return 1 end
+        host.anim.stage=function() return {} end
+        host.ball_open.draw=noop
+        local battleCtx={ww=1280,wh=720,uiCanvas=uiCanvas}
+
+        loaded.battle=nil
+        Battle=module("battle")
+        Battle.dispose()
+        local bst={player={mon={},species=1},enemy={mon={},species=1}}
+        host.ui._st=bst
+
+        local function runBattleFrame(shakeOffset,drawsValue)
+            curCanvas,scissors,swatchDraws,drawnTextures,sceneShaderUsed=uiCanvas,{},0,{},false
+            fakeDraws=drawsValue
+            shiftX=0
+            assert(Battle.prepare(bst))
+            shiftX=shakeOffset
+            host.bg.draw()
+            host.anim.beginParticleFrame()
+            host.anim.drawParticles(0,99)
+            host.ui.sidePic(false,false,1,0,false,0,bst.enemy.mon)
+            if drawsValue>0 then fakeDraws=fakeDraws+1 end
+            host.anim.drawParticles(101,199)
+            host.ui.sidePic(true,false,1,0,false,0,bst.player.mon)
+            if drawsValue>0 then fakeDraws=fakeDraws+1 end
+            host.anim.drawParticles(201,999)
+            host.ball_open.draw()
+            host.ui.voiceoverDim()
+            assert(present(noop,nil,battleCtx)==true)
+        end
+
+        -- 1) DPI-scaled scissor clear on a 4x layer must use unscaled canvas
+        -- units and cover the recorded sprite bounds without double-scaling.
+        runBattleFrame(0,1)
+        runBattleFrame(0,1)
+        local foeScissor
+        for _,s in ipairs(scissors) do
+            if s.canvas==foeCanvas then foeScissor=s;break end
+        end
+        assert(foeCanvas and foeCanvas.dpi==4,"expected 4x foe layer")
+        assert(foeScissor,"expected scissored clear on foe layer")
+        assert(foeScissor.x<=304 and foeScissor.x+foeScissor.w>=368
+            and foeScissor.y<=120 and foeScissor.y+foeScissor.h>=184
+            and foeScissor.x+foeScissor.w<=560 and foeScissor.y+foeScissor.h<=312,
+            ("scissor double-scaled by DPI: %d,%d %dx%d"):format(
+                foeScissor.x,foeScissor.y,foeScissor.w,foeScissor.h))
+
+        -- 2) Earthquake (shake ~= 0) with neutral colour and no active shader
+        -- still uses sceneShader and must refresh swatch.
+        runBattleFrame(6,1)
+        assert(sceneShaderUsed,"expected sceneShader during shake")
+        assert(swatchDraws==1,"shake skipped refreshing swatch")
+
+        -- 3) When getStats().drawcalls always reads 0, both captured layers
+        -- and the UI canvas must still be treated as drawn. When the counter
+        -- works (even starting from 0 before foe draws), an untouched UI
+        -- canvas is still skipped.
+        runBattleFrame(0,0)
+        assert(drawnTextures[foeCanvas],"zero drawcall counter dropped foe layer")
+        assert(drawnTextures[uiCanvas],"zero drawcall counter dropped uiCanvas")
+        runBattleFrame(0,1)
+        assert(drawnTextures[foeCanvas],"working counter dropped foe layer")
+        assert(not drawnTextures[uiCanvas],"untouched uiCanvas was not skipped")
+
+        -- 4) Another mod's wrapper installed on Anim.drawParticles BEFORE
+        -- battle.lua loads must still run when no move is playing, and a
+        -- leftover VM backdrop/fade must still paint when vm.active is false.
+        local saveDrawParticles,saveVm=host.anim.drawParticles,host.anim._vm
+        local wrapperCalls=0
+        host.anim.drawParticles=function() wrapperCalls=wrapperCalls+1 end
+        host.anim._vm={active=false}
+        Battle.leave()
+        Battle.dispose()
+        loaded.battle=nil
+        Battle=module("battle")
+        runBattleFrame(0,1)
+        assert(wrapperCalls==3,"pre-loaded drawParticles wrapper was skipped when idle")
+
+        local hostCalls,bgDraws=0,0
+        local makeHost=assert(load("return function(cb) return function(lo,hi) cb(lo,hi) end end",
+            "@src/core/game3/battle/anim.lua"))()
+        host.anim.drawParticles=makeHost(function() hostCalls=hostCalls+1 end)
+        host.anim._vm={active=false,_animBgId=2,draw=function(_,lo,hi)
+            if lo==0 and hi==-1 then bgDraws=bgDraws+1 end
+        end}
+        runBattleFrame(0,1)
+        assert(bgDraws==1,"inactive VM with _animBgId skipped backdrop")
+
+        hostCalls=0
+        host.anim._vm={active=false}
+        runBattleFrame(0,1)
+        assert(hostCalls==0,"idle host drawParticles was not skipped")
+
+        host.anim.drawParticles,host.anim._vm=saveDrawParticles,saveVm
+        Battle.leave()
+        Battle.dispose()
+        g.newCanvas,g.setCanvas,g.getCanvas=saveNewCanvas,saveSetCanvas,saveGetCanvas
+        g.setScissor,g.draw,g.newMesh,g.newShader=saveSetScissor,saveDraw,saveNewMesh,saveNewShader
+        g.getColor,g.getShader,g.setShader=saveGetColor,saveGetShader,saveSetShader
+        g.transformPoint,g.getStats=saveTransformPoint,saveGetStats
+        env.love.math.newTransform=saveNewTransform
+        host.ui.sidePic,host.anim.present,host.anim.displayHpRatio=saveSidePic,savePresent,saveDisplayHp
+        host.anim.stage,host.ball_open.draw=saveStage,saveBallDraw
+    end
+
     Arena.dispose=dispose
     env.print,loaded.battle=nil,kept
     Battle.leave()

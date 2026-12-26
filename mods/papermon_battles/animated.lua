@@ -341,10 +341,18 @@ local function side(name)
         solve,releaseSolve,busy=nil,nil,nil
     end
 
-    local function drop()
-        if current then
-            for _,key in ipairs({"image","inks","quad"}) do releaseObj(current[key]) end
-        end
+    -- Keep a small LRU of decoded sprites so repeat wild encounters skip
+    -- PNG decoding, pixel scanning and GPU readbacks.
+    local cache,cacheLimit={},4
+    local function releaseSprite(s)
+        if not s then return end
+        for _,key in ipairs({"image","inks","quad"}) do releaseObj(s[key]) end
+    end
+    local function clearCache()
+        for i=1,#cache do releaseSprite(cache[i].data) end
+        cache={}
+    end
+    local function detach()
         current,lastId,lastDex,lastShiny,lastFemale,drawn=nil,nil,nil,nil,nil,nil
         if full then full.pose=nil end
         if small then small.pose=nil end
@@ -352,9 +360,36 @@ local function side(name)
         for _,move in ipairs(moves) do move.from,move.work=nil,nil end
         busy=nil
     end
+    local function evictCurrent()
+        if not current then return end
+        for i=#cache,1,-1 do
+            if cache[i].data==current then table.remove(cache,i);break end
+        end
+        releaseSprite(current)
+        current,drawn=nil,nil
+    end
+    local function fetch(id,fallback)
+        for i=1,#cache do
+            if cache[i].id==id then
+                local hit=table.remove(cache,i)
+                cache[#cache+1]=hit
+                return hit.data
+            end
+        end
+        local data=load(id,fallback)
+        if data then
+            if #cache>=cacheLimit then
+                local old=table.remove(cache,1)
+                releaseSprite(old.data)
+            end
+            cache[#cache+1]={id=id,data=data}
+        end
+        return data
+    end
 
     function B.dispose()
-        drop()
+        detach()
+        clearCache()
         releaseTween()
         if full then releaseObj(full.image);full=nil end
         if small then releaseObj(small.image);small=nil end
@@ -379,10 +414,7 @@ local function side(name)
             entry.pose=key
             return true
         end
-        if current then
-            for _,keyName in ipairs({"image","inks","quad"}) do releaseObj(current[keyName]) end
-        end
-        current,drawn=nil,nil
+        evictCurrent()
     end
 
     -- Keep consecutive passes on the GPU. Restore the host's target
@@ -503,10 +535,11 @@ local function side(name)
             -- the requested variant even when it falls back to the base sprite.
             local base=(isShiny and "shiny/" or "normal/")..string.format("%03d/",dex)..name
             local id=isFemale and base.."/female" or base
-            drop()
+            detach()
             lastId,lastDex,lastShiny,lastFemale=id,dex,isShiny,isFemale
-            local ok,result=pcall(load,id,id~=base and base or nil)
+            local ok,result=pcall(fetch,id,id~=base and base or nil)
             if ok then current=result else print("[papermon_battles] Sprite "..id..": "..tostring(result)) end
+            if current then current.started=nil end
         end
         if not current then return false end
         -- Check for a switch or a changed form even within a single frame.
@@ -543,6 +576,8 @@ local function side(name)
             current.box,current.sized=box,box
             if current.ground then box.foot=current.ground*size(current,2)*2 end
         end
+        local sc=size(current,2)
+        B.spanW,B.spanH=current.width*sc,current.height*sc
         B.full,B.box,drawn=full,box,frame
         return true
     end

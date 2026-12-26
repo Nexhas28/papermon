@@ -95,9 +95,11 @@ float lit(highp vec3 p) {
 vec3 sky(highp vec2 q) {
     // q: screen fractions, 0 at the horizon and 1 at the top of the safe area.
     vec3 c=mix(hazeColor,zenith,smoothstep(-.05,.95,q.y));
+    if (q.y<=-.02) return c;
     highp vec2 p=vec2(q.x*2.1/(.42+.75*max(q.y,0.)),2.3/(.36+max(q.y,0.)))+vec2(moment*.006,0.);
     float n=noise(p*1.3)*.52+noise(p*2.9+7.)*.27+noise(p*6.1+3.)*.14+noise(p*12.7)*.07;
     float shape=smoothstep(.47,.66,n);
+    if (shape<=0.) return c;
     float glow=smoothstep(.45,.85,n+.12*noise(p*4.+vec2(.3,-.4)));
     shape*=smoothstep(-.02,.22,q.y)*(1.-.75*smoothstep(.62,1.05,q.y));
     return mix(c,cloudColor*mix(.92,1.06,glow),shape*.92);
