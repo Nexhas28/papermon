@@ -128,7 +128,11 @@ if compact then
     targets={{"view"}}
 elseif formats.depth24 then
     targets[#targets+1]={"depth",1,"nearest","depth24",true}
-    targets[#targets+1]={"volume",4,"linear",formats.rgba16f and "rgba16f" or "normal"}
+    -- lightingAt performs its own interpolation after the depth test.
+    -- Desktop coordinates already hit the centres. On ES, preserve the
+    -- driver's rounded linear samples before gathering them by index.
+    targets[#targets+1]={"volume",4,mobile and "linear" or "nearest",formats.rgba16f and "rgba16f" or "normal"}
+    if mobile and formats.rgba16f then targets[#targets+1]={"resolved",4,"nearest","rgba16f"} end
 end
 local grid,scenery
 local unlit={0,0,0,0}
@@ -349,7 +353,8 @@ local function present(ctx,final,empty,frame,mask,tags,cam,centre)
         final=output
         if share then frame.scaled=output end
     end
-    if mask or not mobile and (not compact or hasOverlay(ctx)) then
+    -- Masked overlays still need their own pass even on an empty field.
+    if mask or not mobile and not empty and (not compact or hasOverlay(ctx)) then
         G.setBlendMode("alpha","premultiplied")
         G.setShader(mask)
         G.draw(ctx.worldCanvas,0,0,0,w/ctx.worldCanvas:getWidth(),h/ctx.worldCanvas:getHeight())
@@ -711,6 +716,14 @@ local function render(ctx)
         air:send("sunSlope",slope)
         air:send("moment",t)
         G.draw(view,0,0,0,volume:getWidth()/w,volume:getHeight()/h)
+        if buffers.resolved then
+            beginLighting(buffers.resolved)
+            U.viewSize[1],U.viewSize[2]=volume:getDimensions()
+            air:send("viewSize",U.viewSize)
+            air:send("outdoors",-1)
+            G.draw(volume)
+            volume=buffers.resolved
+        end
     end
     local lensScale=Camera.lensScale(height,indoors)
     local step=.00355*lensScale

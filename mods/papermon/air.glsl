@@ -67,6 +67,11 @@ float contact(highp vec2 uv,highp float depth,vec2 screen,float rayY) {
 vec4 effect(vec4 tint, Image depthImage, vec2 uv, vec2 screen) {
     // Keep the centre and each opposing tap on the same texel phase.
     highp vec2 sampleUV=(floor(uv*viewSize)+.5)/viewSize;
+#ifdef GL_ES
+    // On ES, sample a volume texel once with the same coordinate
+    // conversion as lightingAt. All sixteen depth comparisons stay live.
+    if (outdoors<0.) return Texel(depthImage,sampleUV);
+#endif
     highp vec2 plane=(sampleUV-vec2(.5,originY))*viewSize/camera.z;
     // Inverse of the field camera. The unit of t is positive view depth.
     highp vec3 ray=vec3(-plane.x*camera.w,camera.x+plane.y*camera.y*camera.w,
