@@ -404,3 +404,39 @@ Actors.warmup()
 Actors.warmup()
 assert(#canvases==made+1 and canvases[#canvases].w==512 and canvases[#canvases].h==544,"wrong warm-up canvas")
 assert(strips==erased+1 and depth==0,"repeated or leaking warm-up")
+
+-- Use the real mesh writer: a previous pose still participates in
+-- Idle.poses and a stationary event can outlive both stream buffers.
+do
+    local real=assert(loadfile("mods/papermon/mesh.lua"))()
+    function real:upload() return self end
+    modules.mesh=real
+    local canvas=graphics.newCanvas
+    function graphics.newCanvas(w,h)
+        local c=canvas(w,h)
+        function c:getDimensions() return w,h end
+        return c
+    end
+    reset()
+    local event={cellX=4,cellY=2,graphicsId=1}
+    host.list={event}
+    local function pack(prior)
+        local frame={}
+        Actors.update(ctx,shaded,nil,false,frame,prior)
+        return frame
+    end
+    local one=pack()
+    local idle=one.body.vertices[5]
+    Player.px=48
+    event.moving=true
+    event.cellX=7
+    local two=pack(one)
+    assert(not two.matched and one.body.vertices[1][1]==2 and two.body.vertices[1][1]==3,"overwrote the prior pose")
+    assert(one.marks.vertices[1]~=two.marks.vertices[1],"overwrote the prior contact shadow")
+    local three=pack(two)
+    assert(three.matched and three.body.vertices[1]==one.body.vertices[1],"failed to reuse the older stream")
+    assert(three.marks.vertices[1]==one.marks.vertices[1],"failed to reuse the older contact shadow")
+    event.cellX,event.moving=4,false
+    local four=pack(three)
+    assert(four.body.vertices[5]==idle and idle[1]==4,"recycled a stationary event")
+end

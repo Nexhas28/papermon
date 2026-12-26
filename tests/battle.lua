@@ -63,6 +63,31 @@ do
     assert(unsupported.available(),"late depth support ignored")
 end
 
+-- A stable display needs one format table. Resize, suspend and
+-- invalidation must all recheck the same backend, including recovery.
+do
+    local formats,active=graphics.getCanvasFormats,graphics.isActive
+    local probes,depth=0,true
+    graphics.getCanvasFormats=function() probes=probes+1;return {depth24=depth} end
+    local ctx={generation=3,level=1,width=480,height=360,worldCanvas={}}
+    for _=1,8 do assert(drawWorld(ctx)[4]>0) end
+    assert(probes==1,"queried canvas formats on a stable display")
+    ctx.width,depth=640,false
+    assert(drawWorld(ctx)==ctx.worldCanvas,"depth probe survived a resize")
+    depth=true
+    assert(drawWorld(ctx)[4]>0,"cached a failed depth probe")
+    graphics.isActive=function() return false end
+    assert(not definition.available())
+    graphics.isActive,depth=active,false
+    assert(drawWorld(ctx)==ctx.worldCanvas,"depth probe survived suspension")
+    depth=true
+    assert(drawWorld(ctx)[4]>0)
+    definition.invalidate()
+    depth=false
+    assert(drawWorld(ctx)==ctx.worldCanvas,"depth probe survived invalidation")
+    graphics.getCanvasFormats=formats
+end
+
 -- A claimed frame has already ticked FieldView.prepareFrame. Use the
 -- native afterPrepare path when falling back, including in an encounter.
 do

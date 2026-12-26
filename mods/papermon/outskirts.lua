@@ -127,7 +127,7 @@ function O.plan(g,cells,rise,shapes,wet)
         if p then return p end
         p={}
         known[k]=p
-        local votes,rank={},0
+        local votes,rank=nil,0
         for i=1,4 do
             local n=g:at(x-cx[i],z-cz[i])
             local under=n and i>2 and n.bankEnd and g:at(x-cx[i],z)
@@ -151,7 +151,10 @@ function O.plan(g,cells,rise,shapes,wet)
                 if r==rank then votes[#votes+1]={h,h-pressed} end
             end
         end
-        p.level,p.painted=agree(votes,1),agree(votes,2)
+        if votes then
+            if #votes==1 then p.level,p.painted=votes[1][1],votes[1][2]
+            else p.level,p.painted=agree(votes,1),agree(votes,2) end
+        end
         return p
     end
     -- Rock closes in behind a wood or a beach that runs off the map, as
@@ -181,24 +184,34 @@ function O.plan(g,cells,rise,shapes,wet)
     -- Easing can press a turn flat just where it leaves the map, and its
     -- contour would stop dead there. Along the rock pressed down with it,
     -- this is the course that the ground beyond has to win back.
-    local function hidden(x,z,dx,dz,room)
-        local p=ground(x,z)
+    -- Many corners project onto the same edge with different sight limits.
+    -- Remember the nearest turn on each axis, not the result at one limit.
+    local all=g.cave and math.huge or along
+    local function hidden(p,x,z,dx,dz,room)
+        if room<1 then return 0 end
+        local axis=dx==1 and "turnX" or "turnZ"
+        local distance=p[axis]
+        if distance~=nil then return distance and distance<=room and p.painted-p.level or 0 end
         local d=p.rock and p.painted-p.level or 0
-        if math.abs(math.abs(d)-rise)>eps then return 0 end
+        if math.abs(math.abs(d)-rise)>eps then
+            p.turnX,p.turnZ=false,false
+            return 0
+        end
         for sign=-1,1,2 do
             local a,b,last=x,z,p
-            for _=1,room do
+            for step=1,distance and distance-1 or all do
                 a,b=a+sign*dx,b+sign*dz
                 if a<s.x0 or a>s.x1+1 or b<s.z0 or b>s.z1+1 then break end
                 local n=ground(a,b)
                 if not n.rock then break end
                 local e=n.painted-n.level
-                if math.abs(e)<eps and math.abs(last.painted-n.painted-d)<eps then return d end
+                if math.abs(e)<eps and math.abs(last.painted-n.painted-d)<eps then distance=step;break end
                 if math.abs(e-d)>eps then break end
                 last=n
             end
         end
-        return 0
+        p[axis]=distance or false
+        return distance and distance<=room and d or 0
     end
     -- The level at the point of the edge a corner lies straight out from.
     -- The patch follows the player. An edge it could lose sight of while
@@ -207,17 +220,25 @@ function O.plan(g,cells,rise,shapes,wet)
     local settled=(g.grounds and g.grounds[g.layout] or 0)+rise
     local far=g.cave and {x=math.huge,z=math.huge} or g.sight or {x=sight,z=sight}
     -- Tiers that end at an apron come down past their end, a course a row.
-    local function fall(u,v,b)
-        local h=0
-        for sign=-1,1,2 do
-            local row=v
-            local p=ground(u,row)
-            while not p.rock and (p.real or p.apron) do
-                row=row+sign
-                p=ground(u,row)
+    local function fall(p,u,v,b)
+        if p.rock then return math.max(0,p.level-math.abs(v-b)*rise) end
+        if not (p.real or p.apron) then return 0 end
+        -- The two rims are fixed for this column. Only the distance from
+        -- the target row changes as the apron continues beyond the edge.
+        if not p.rims then
+            local rims={}
+            for sign=-1,1,2 do
+                local row,n=v
+                repeat
+                    row=row+sign
+                    n=ground(u,row)
+                until n.rock or not (n.real or n.apron)
+                if n.rock then rims[#rims+1],rims[#rims+2]=row,n.level end
             end
-            if p.rock then h=math.max(h,p.level-math.abs(row-b)*rise) end
+            p.rims=rims
         end
+        local h,rims=0,p.rims
+        for i=1,#rims,2 do h=math.max(h,rims[i+1]-math.abs(rims[i]-b)*rise) end
         return h
     end
     local function water(x,z)
@@ -235,29 +256,32 @@ function O.plan(g,cells,rise,shapes,wet)
         local n,m=x<ex and u-1 or u,z<ez and v-1 or v
         if x~=ex and (water(n,v-1) or water(n,v)) or z~=ez and (water(u-1,m) or water(u,m)) then return settled,false end
         local p=ground(u,v)
-        if p.apron and not p.rock or z~=ez and aprons[z<ez] then return fall(u,v,b),true end
+        if p.apron and not p.rock or z~=ez and aprons[z<ez] then return fall(p,u,v,b),true end
         if not p.real then return end
         local flank=u~=a
         local room=g.cave and sight or math.max(0,along-(flank and off or out))
         local key=(flank and 1 or -1)*(room+1)
         if not p[key] then p[key]=behind(u,v,flank and 0 or 1,flank and 1 or 0,room) end
         -- Out past a corner of the map, a turn may leave by either edge.
-        local all=g.cave and math.huge or along
-        local lift,axis=v~=b and hidden(u,v,1,0,all-out) or 0,"x"
-        if lift==0 and flank then lift,axis=hidden(u,v,0,1,all-off),"z" end
+        local lift,axis=v~=b and hidden(p,u,v,1,0,all-out) or 0,"x"
+        if lift==0 and flank then lift,axis=hidden(p,u,v,0,1,all-off),"z" end
         return p[key]+lift,p.rock or false,lift~=0 and axis or nil
     end
-    local level,fixed,list,lifted={},{},{},{}
+    local level,fixed,near,lifted={},{},{},{}
+    local first,last=math.huge,-math.huge
+    local bits={1,2,4,8}
     for idx,q in ipairs(banks) do
         pause(idx)
-        local c,x,z=unpack(q)
+        local c,x,z=q[1],q[2],q[3]
+        local start=at(x,z)
+        first,last=math.min(first,start),math.max(last,start+w+1)
         for i=1,4 do
             local a,b=x+cx[i],z+cz[i]
             local k=at(a,b)
+            near[k]=(near[k] or 0)+bits[i]
             if level[k]==nil then
                 local p=ground(a,b)
                 level[k],fixed[k]=p.level or false,p.level
-                list[#list+1]=k
             end
             if not fixed[k] then
                 local h,rock,axis=facing(c.edgeX or x,c.edgeZ or z,x,z,a,b)
@@ -291,34 +315,21 @@ function O.plan(g,cells,rise,shapes,wet)
         table.sort(l,function(p,q) return p[1]<q[1] end)
         return l
     end
-    local near={}
-    for idx,q in ipairs(banks) do
-        pause(idx)
-        local k=at(q[2],q[3])
-        for i=1,4 do near[k+box[i]]=(near[k+box[i]] or 0)+2^(i-1) end
-    end
     -- Reading order, row by row.
-    local first,last=math.huge,-math.huge
-    for idx,k in ipairs(list) do
-        pause(idx)
-        first,last=math.min(first,k),math.max(last,k)
-        local mask=near[k]
-        around[mask]=around[mask] or steps(mask)
-        near[k]=around[mask]
-    end
-    list={}
+    local list,queue={},{}
     for k=first,last do
         pause(k)
-        if near[k] then list[#list+1]=k end
+        local mask=near[k]
+        if mask then
+            around[mask]=around[mask] or steps(mask)
+            near[k]=around[mask]
+            list[#list+1]=k
+            if level[k] then queue[#queue+1]=k end
+        end
     end
     -- Beyond the reach of any edge, the rock keeps the last level it had.
-    local queue={}
-    for _,k in ipairs(list) do if level[k] then queue[#queue+1]=k end end
-    if #queue==0 then
-        for _,k in ipairs(list) do level[k]=rise end
-    end
     local head=1
-    while head<=#queue do
+    while #queue<#list and head<=#queue do
         pause(head)
         local k=queue[head]
         for _,p in ipairs(near[k]) do
@@ -327,8 +338,10 @@ function O.plan(g,cells,rise,shapes,wet)
         end
         head=head+1
     end
-    for _,k in ipairs(list) do
-        if not level[k] then level[k]=rise end
+    if #queue<#list then
+        for _,k in ipairs(list) do
+            if not level[k] then level[k]=rise end
+        end
     end
     -- Where the edge of the map is already a sheer wall, the slope turning
     -- off its end has to be as steep.
@@ -361,9 +374,11 @@ function O.plan(g,cells,rise,shapes,wet)
         end
     end
     local low,high={},{}
+    local bottomLevel,topLevel=math.huge,-math.huge
     for idx,k in ipairs(list) do
         pause(idx)
         low[k],high[k]=fixed[k],fixed[k]
+        bottomLevel,topLevel=math.min(bottomLevel,level[k]),math.max(topLevel,level[k])
     end
     -- Beside the rock of a map that it does not continue, the ground keeps
     -- level for a cell. Climbing at once would leave a slot at the foot of
@@ -375,9 +390,10 @@ function O.plan(g,cells,rise,shapes,wet)
         end
         return true
     end
+    local constrain=topLevel-bottomLevel>rise
     for idx,q in ipairs(banks) do
         pause(idx)
-        local c,x,z=unpack(q)
+        local c,x,z=q[1],q[2],q[3]
         local k=at(x,z)
         for i=1,4 do
             local a,b=x+(i==2 and 1 or i==4 and -1 or 0),z+(i==1 and -1 or i==3 and 1 or 0)
@@ -388,37 +404,41 @@ function O.plan(g,cells,rise,shapes,wet)
                     local foot,out=fixed[k+box[m]],k+box[o]
                     if foot and not fixed[out] and solid(x+cx[m],z+cz[m]) then
                         high[out]=math.min(high[out] or foot,foot)
+                        constrain=true
                     end
                 end
             end
         end
     end
-    limit(high,1)
-    limit(low,-1)
-    -- The rock on the edge holds up the ground next to it. Without that,
-    -- one low corner would draw down everything around it.
-    for idx,k in ipairs(list) do
-        pause(idx)
-        if low[k] then level[k]=math.max(level[k],math.min(low[k],high[k])) end
-    end
-    limit(level,1)
-    for idx,k in ipairs(list) do
-        pause(idx)
-        local a,b=low[k],high[k]
-        if fixed[k] then level[k]=fixed[k]
-        elseif a and a>b+eps then level[k]=math.floor((a+b)/2/rise+.5)*rise
-        elseif a then level[k]=math.max(a,math.min(b,level[k])) end
+    -- If the entire patch fits within one course, even the steepest
+    -- neighbour already meets the limit. A forced flat foot still needs it.
+    if constrain then
+        limit(high,1)
+        limit(low,-1)
+        -- The rock on the edge holds up the ground next to it. Without that,
+        -- one low corner would draw down everything around it.
+        for idx,k in ipairs(list) do
+            pause(idx)
+            if low[k] then level[k]=math.max(level[k],math.min(low[k],high[k])) end
+        end
+        limit(level,1)
+        for idx,k in ipairs(list) do
+            pause(idx)
+            local a,b=low[k],high[k]
+            if fixed[k] then level[k]=fixed[k]
+            elseif a and a>b+eps then level[k]=math.floor((a+b)/2/rise+.5)*rise
+            elseif a then level[k]=math.max(a,math.min(b,level[k])) end
+        end
     end
     -- The far side of a cell next to an edge that a pressed turn leaves by.
-    local function resumed(c,x,z)
+    local function won(k,i,axis) return lifted[k+box[i]]==axis or lifted[k+box[i%4+1]]==axis end
+    local function resumed(c,x,z,k)
         if flat[c] then return end
         local ex,ez=c.edgeX or x,c.edgeZ or z
-        local k=at(x,z)
-        local function won(i,axis) return lifted[k+box[i]]==axis or lifted[k+box[i%4+1]]==axis end
         local i=z==ez-1 and 1 or z==ez+1 and 3
-        if i and won(i,"x") then return i end
+        if i and won(k,i,"x") then return i end
         i=x==ex+1 and 2 or x==ex-1 and 4
-        if i and won(i,"z") then return i end
+        if i and won(k,i,"z") then return i end
     end
     for idx,q in ipairs(cells) do
         pause(idx)
@@ -427,7 +447,7 @@ function O.plan(g,cells,rise,shapes,wet)
         local h=flat[c] and {0,0,0,0} or {level[k],level[k+1],level[k+w+1],level[k+w]}
         -- Where a pressed turn runs on, the first cell off the edge takes the
         -- shape of its far side. The climb back is no rim of its own.
-        local shape,side=h,resumed(c,x,z)
+        local shape,side=h,resumed(c,x,z,k)
         if side then
             local n=side%4+1
             shape={}
