@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.12.10
+
+- The 3D field now does less graphics work each frame by skipping hidden surfaces and unnecessary shadow and reflection work, so exploring should run more smoothly on Switch, desktop and phones. (@Nexhas28)
+- Drawing characters and planning map borders in the 3D field now does less repeated work. (@Nexhas28)
+- Battle Scenes now does less work each frame by skipping empty layers and limiting sprite redraws to the area around each Pokémon, so 3D battles should run more smoothly on Switch and slower devices. (@Nexhas28)
+
 ## 1.12.9
 
 - Added a **BATTLE SPRITES** option under **Options → PAPERMON**. Choosing **ORIGINAL** brings back the game’s own sprites in 3D battles without needing a Pokémon Black or White import; **ANIMATED** stays the default and still needs the import on Windows, macOS, Linux, Android and Xbox. Changes apply from the next battle. (@Nexhas28)
