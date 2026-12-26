@@ -681,6 +681,7 @@ do
                 end} end}
             end
             if name=="src.ui.game3.option_rows" then return {GROUPS=h.groups} end
+            if name=="src.ui.game3.option_menu" then return h.page and {_pages={h.page}} or {} end
             assert(name=="src.render.Pipelines")
             return {level=function() return set.level or 1 end}
         end
@@ -749,9 +750,11 @@ do
         function h.menu(value)
             h.groups={{members={"other"}},{members={"papermon_battles:battle_scenes"}}}
             local rows=hooks["ui.options.rows"](function() return {{id="other",value=function() return "ON" end},
-                {id="papermon_battles:battle_scenes",value=function() return value or "ON" end},{id="last"}} end,{})
+                {id="papermon_battles:battle_scenes",value=function() return value or "ON" end,
+                    step=function() value=value=="OFF" and "ON" or "OFF" return true end},{id="last"}} end,{})
             assert(rows[1].value()=="ON" and rows[#rows].id=="last" and #h.groups[1].members==1)
-            assert(#h.groups[2].members==#rows-2,"a row is outside the PAPERMON group")
+            local members=table.concat(h.groups[2].members," ")
+            for i=2,#rows-1 do assert(members:find(rows[i].id,1,true),"a row is outside the PAPERMON group") end
             return rows
         end
         function h.option(value) return h.menu(value)[2].value() end
@@ -880,17 +883,44 @@ do
             assert(#rows==4 and rows[2].value()=="ON" and rows[3].value()=="ORIGINAL")
             assert(h.looked==0,"looked for an import it doesn't use")
             h=start(os,installed)
-            assert(h.schema.default=="animated" and h.menu()[os~="iOS" and not installed and 4 or 3].value()=="ANIMATED")
+            assert(h.schema.default=="animated" and h.menu()[3].value()=="ANIMATED")
         end
     end
 
     -- The menu offers them while battles wait for the import.
     h=start("Linux",false)
     local rows=h.menu()
-    assert(#rows==5 and rows[2].value()=="NEEDS IMPORT" and rows[3].label:find("ORIGINAL",1,true) and not rows[3].value)
-    assert(rows[3].step() and h.sprites=="original" and rows[2].value()=="ON" and rows[4].value()=="ORIGINAL")
-    assert(rows[4].step() and h.sprites=="animated" and rows[2].value()=="NEEDS IMPORT" and rows[4].value()=="ANIMATED")
-    assert(rows[4].step() and h.sprites=="original" and h.menu("OFF")[2].value()=="OFF")
+    assert(#rows==5 and rows[2].value()=="NEEDS IMPORT" and rows[4].label:find("ORIGINAL",1,true) and not rows[4].value)
+    assert(#h.menu("OFF")==4,"offered original sprites with the scenes off")
+    -- The offer follows both settings on the open page. The cursor stays on its
+    -- row, or goes to BATTLE SPRITES when the offer it was on is taken.
+    for _,first in ipairs({"animated","original"}) do
+        h=start("Linux",false,{sprites=first})
+        rows=h.menu()
+        h.page={rows=rows,index=3}
+        local function is(count,index,state,choice)
+            assert(#rows==count and rows[#rows].id=="last" and h.page.index==index and rows[2].value()==state
+                and rows[3].value()==choice,"the open page is out of step")
+        end
+        if first=="original" then
+            is(4,3,"ON","ORIGINAL")
+            assert(rows[3].step())
+        end
+        is(5,3,"NEEDS IMPORT","ANIMATED")
+        h.page.index=4
+        assert(rows[4].step() and h.sprites=="original")
+        is(4,3,"ON","ORIGINAL")
+        assert(rows[3].step() and h.sprites=="animated")
+        is(5,3,"NEEDS IMPORT","ANIMATED")
+        assert(rows[3].step())
+        is(4,3,"ON","ORIGINAL")
+        assert(rows[3].step())
+        h.page.index=2
+        assert(rows[2].step())
+        is(4,2,"OFF","ANIMATED")
+        assert(rows[2].step())
+        is(5,2,"NEEDS IMPORT","ANIMATED")
+    end
 
     -- A change counts from the next battle, in both directions.
     h=start("Linux",false)

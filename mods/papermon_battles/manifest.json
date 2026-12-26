@@ -12,5 +12,5 @@
   "permissions": ["engine_internals"],
   "dependencies": [{ "id": "papermon", "range": ">=1.10.7 <2.0.0", "github": "Nexhas28/papermon" }],
   "optional_assets": [{ "importer": "gen5_bw", "pack": "battle_sprites", "version": ">=1.0.0" }],
-  "description": "An add-on for Papermon. Single battles in FireRed and LeafGreen take place inside 3D scenes that match the place: forests, routes, caves, the sea, every gym, the Elite Four and the Champion. Needs Papermon. Animated sprites need an import of your own Pokémon Black or White. To play without it, set BATTLE SPRITES to ORIGINAL for the game's own sprites. On iOS, Switch and PS4, where that import isn't available, battles always use those."
+  "description": "An add-on for Papermon. Single battles in FireRed and LeafGreen take place inside 3D scenes that match the place: forests, routes, caves, the sea, every gym, the Elite Four and the Champion. Needs Papermon. Animated sprites need an import of your own Pokémon Black or White. To play without it, set BATTLE SPRITES to ORIGINAL for the game's own sprites. The launcher can't make that import on iOS, Switch or PS4. Without it, battles there use the game's own sprites with either setting."
 }

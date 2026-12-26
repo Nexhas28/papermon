@@ -89,7 +89,12 @@ for _,version in ipairs({false,"0.9.0"}) do
     local blocked=find(rows,"papermon_battles:battle_scenes")
     assert(blocked.value(ctx)=="NEEDS IMPORT" and blocked.step(ctx,1) and blocked.value(ctx)=="OFF")
     assert(blocked.step(ctx,1))
-    assert(find(rows,"papermon_battles:use_original").step(ctx,1) and blocked.value(ctx)=="ON")
+    local hint=find(rows,"papermon_battles:use_original")
+    local menu=require("src.ui.game3.option_menu")
+    menu._pages={{rows=rows,index=4}}
+    assert(hint.step(ctx,1) and blocked.value(ctx)=="ON" and #rows==4 and menu._pages[1].index==3)
+    assert(rows[3].id=="papermon_battles:battle_sprites" and rows[3].step(ctx,1) and #rows==5 and rows[4].step(ctx,1))
+    menu._pages=nil
     assert(options.modOptions.papermon_battles.battle_sprites=="original")
     local sprites=find(submenu(4),"papermon_battles:battle_sprites")
     assert(sprites.value(ctx)=="ORIGINAL" and sprites.step(ctx,-1) and sprites.value(ctx)=="ANIMATED")

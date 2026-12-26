@@ -75,32 +75,57 @@ mod.hooks:wrap("ui.options.rows",function(nextRows,game,...)
     end
     if not at then return rows end
     local Sprites=module("blackwhite")
+    local shown,flip=scenes.value,scenes.step
     local missing
     local function blocked()
-        if not Sprites.wanted() then return false end
+        if shown(game)~="ON" or not Sprites.wanted() then return false end
         if missing==nil then missing=Sprites.missing() end
         return missing
     end
-    local shown=scenes.value
-    scenes.value=function(...)
-        local value=shown(...)
-        return value=="ON" and blocked() and "NEEDS IMPORT" or value
-    end
     local manager=require("src.mods.ManagerState").new({mods=game.mods,save={options=game.options}})
-    local function choose(value) return manager:setOption(addon,"battle_sprites",value)~=false end
-    local added={{
+    local hint
+    -- The host builds a page once, when it opens. Keep the hint on the open
+    -- page in step with the settings, and the cursor on the row it was on.
+    local function refresh()
+        local menu=require("src.ui.game3.option_menu")
+        local page=menu._pages and menu._pages[#menu._pages]
+        local sprites,hinted
+        for i,row in ipairs(page and page.rows or {}) do
+            if row.id==spritesId then sprites=i elseif row.id==hintId then hinted=i end
+        end
+        if not sprites or blocked()==(hinted~=nil) then return end
+        if hinted then
+            table.remove(page.rows,hinted)
+            if page.index>=hinted then page.index=page.index-1 end
+        else
+            table.insert(page.rows,sprites+1,hint)
+            if page.index>sprites then page.index=page.index+1 end
+        end
+        menu.cursor=page.index
+    end
+    local function choose(value)
+        local ok=manager:setOption(addon,"battle_sprites",value)~=false
+        refresh()
+        return ok
+    end
+    hint={id=hintId,label="OR USE ORIGINAL SPRITES",step=function() return choose("original") end}
+    scenes.value=function(...) return blocked() and "NEEDS IMPORT" or shown(...) end
+    scenes.step=function(...)
+        local ok=flip(...)
+        refresh()
+        return ok
+    end
+    table.insert(rows,at+1,{
         id=spritesId,label="BATTLE SPRITES",
         value=function() return Sprites.wanted() and "ANIMATED" or "ORIGINAL" end,
         step=function() return choose(Sprites.wanted() and "original" or "animated") end,
-    }}
-    if blocked() then
-        table.insert(added,1,{id=hintId,label="OR USE ORIGINAL SPRITES",step=function() return choose("original") end})
-    end
-    for i,row in ipairs(added) do table.insert(rows,at+i,row) end
+    })
+    if blocked() then table.insert(rows,at+2,hint) end
     for _,group in ipairs(require("src.ui.game3.option_rows").GROUPS) do
         for _,id in ipairs(group.members) do
             if id==scenesId then
-                for _,row in ipairs(added) do group.members[#group.members+1]=row.id end
+                group.members[#group.members+1]=spritesId
+                group.members[#group.members+1]=hintId
                 break
             end
         end
