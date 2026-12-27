@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.12.11
+
+- Short grass now stands upright and sways in the wind in FireRed and LeafGreen on supported desktops. Tall grass and wild encounters work as before. (@Nexhas28)
+- **Options → PAPERMON → STANDING GRASS** starts **ON**. If the game slows down, turn it **OFF** to restore flat lawns. The game remembers your choice. (@Nexhas28)
+
 ## 1.12.10
 
 - The 3D field now does less graphics work each frame by skipping hidden surfaces and unnecessary shadow and reflection work, so exploring should run more smoothly on Switch, desktop and phones. (@Nexhas28)
