@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.13.1
+
+- The missing **Standing Grass** option is now available in FireRed and LeafGreen on mobile devices that support instanced drawing, including in compact mode. Turn it on under **Options → Papermon → Standing Grass**. (@Nexhas28)
+- Standing grass starts **OFF** on mobile and uses fewer blades to reduce the load on your device. It still starts **ON** on supported desktops. The game remembers your choice. (@Nexhas28)
+
 ## 1.13.0
 
 - Added full 3D support for Pokémon Crystal across Johto and Kanto, covering towns, routes, buildings, furnished interiors, caves, ruins, animated water and flowers, real-time shadows, Flash lighting in dark caves, and glowing night windows. Press **F7** to cycle 3D, HGSS and Off. (@Nexhas28)
