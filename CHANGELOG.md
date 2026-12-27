@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.13.0
+
+- Added full 3D support for Pokémon Crystal across Johto and Kanto, covering towns, routes, buildings, furnished interiors, caves, ruins, animated water and flowers, real-time shadows, Flash lighting in dark caves, and glowing night windows. Press **F7** to cycle 3D, HGSS and Off. (@Nexhas28)
+- Exploring FireRed and LeafGreen now streams terrain more smoothly at normal speed and during fast travel, especially across Route 22 and town entrances, while using less texture memory. (@Nexhas28)
+
 ## 1.12.11
 
 - Short grass now stands upright and sways in the wind in FireRed and LeafGreen on supported desktops. Tall grass and wild encounters work as before. (@Nexhas28)
