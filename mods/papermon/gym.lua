@@ -1,7 +1,7 @@
--- Cinnabar's terminals straddle a wall and a single blocked floor row.
--- Keep the dial upright on both the tall wall and the low dividers.
+-- Gym and dojo fixtures that cross the boundary between wall and floor.
 local _,module=...
 local P,G,Mesh=module("parts"),module("geometry"),module("mesh")
+local Relief,Mask=module("relief"),module("crystal_mask")
 local Gym={}
 local ink,shadow,lilac=0x52526b,0x9484b5,0xcebde6
 local rise,depth=Mesh.indoorRise,Mesh.indoorDepth
@@ -74,10 +74,64 @@ local function shutter(p,side)
     end
 end
 
+-- The first 62 rows are a single cream lid. The red end panel spans
+-- the last two stamps. Continue its timber courses around both sides,
+-- stopping the last board at the back wall.
+local function partition(p,art)
+    local length,height=art[4]-24,24/rise
+    local fold=art[2]+length
+    p:top(0,16,0,length,height,0,art[2],16,length,1.05)
+    p:front(0,16,0,height,length,0,fold,16,24,1.12)
+    for z=length,1,-16 do
+        local back=math.max(0,z-16)
+        local w=z-back
+        p:plane(p:pt(0,height,back),p:pt(0,height,z),p:pt(0,0,z),p:pt(0,0,back),16-w,fold,w,24)
+        p:plane(p:pt(16,height,z),p:pt(16,height,back),p:pt(16,0,back),p:pt(16,0,z),0,fold,w,24)
+        p:foot(8,(back+z)/2,18,w+3,.42)
+    end
+end
+
+local function scroll(p)
+    local hem,bar=(6+depth)/rise,(22+depth)/rise
+    p:box(2,hem,0,14,bar,.96,ink)
+    p:front(2,14,hem,bar,1,2,10,12,16,1.12)
+    p:foldedBox(1,0,14,1/depth,bar+2/rise,1,7,8,10,ink,nil,bar)
+end
+
+-- The flower crosses the skirting onto a walkable board. Keep the
+-- whole spray together above a turned blue pot against the wall.
+local vase=G.lathe({{0,0,"ink"},{1.6,0,"ink"},{3,1.8,"blue"},{3,3.8,"shade"},
+    {1.6,5.6,"ink"},{2,6,"blue"},{2,7,"ink"},{0,7}},10)
+local glaze={ink=G.art(5,20,1,1),blue=G.art(7,21,1,1),shade=G.art(8,20,1,1)}
+local function flower(p,obj)
+    p:foot(8,6,6,5,.55)
+    p:shape(vase,glaze,{8,0,6})
+    local top=(8+7*depth)/rise
+    local mask=Mask.new(obj)
+    -- The lower leaf hangs beside the neck. Omit the printed pot.
+    local leafEnd={[8]=8,[9]=6,[10]=6,[11]=3}
+    Relief.carve(p,{1,8,12,12},{1,top-12/rise,6,13,top,7},function(x,y)
+        return x<(leafEnd[y] or mask.w) and Mask.contains(mask,x,y)
+    end,0)
+end
+
 function Gym.draw(m,g,obj,fill)
     local x,z,key=obj.x,obj.z,obj.key
     local p=P.at(m,g,x,z,obj.left,obj.top)
-    if key=="gym_pillar" then
+    if key=="dojo_partition" or key=="dojo_scroll" then
+        g.panel[g.key(x,z)],g.panel[g.key(x,z+1)]=0x2c1,0x2c9
+        local wall=P.at(m,g,x,z+2,x,z)
+        if key=="dojo_partition" then
+            fill(x,z+2,1,4,0x2c0)
+            partition(wall,obj.art)
+        else
+            scroll(wall)
+        end
+    elseif key=="dojo_vase" then
+        g.panel[g.key(x,z)]=0x2c9
+        fill(x,z+1,1,1,0x2c0)
+        flower(P.at(m,g,x,z+1,x,z),obj)
+    elseif key=="gym_pillar" then
         -- Only the foot overlaps the walkable strip. Keep both solid
         -- courses available to the wall planner until the fold is known.
         fill(x,z+2,1,1,0x289)

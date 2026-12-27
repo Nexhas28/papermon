@@ -3,6 +3,7 @@
 -- parts together, leaving movement and script coordinates unchanged.
 local _,module=...
 local Art,P,R=module("art"),module("parts"),module("relief")
+local G,Mesh=module("geometry"),module("mesh")
 local Instances=module("instances")
 local Rubble=module("rubble")
 local Cargo=module("cargo")
@@ -33,6 +34,23 @@ function E.crate(p)
     Cargo.crate(p)
 end
 
+-- The dojo's upper stamp includes the square stone cap itself. Only
+-- the ten-pixel round finial rises above it. Keep the plaque below.
+local finial=G.lathe({{0,0,"rim"},{4,0,"rim"},{5,1.5,"shade"},{5,3,"stone"},
+    {4.5,5,"stone"},{3,6.5,"stone"},{0,7}},16)
+local finish={rim=G.art(7,11,1,1),shade=G.art(4,9,1,1),stone=G.art(7,7,1,1,21,1.08)}
+local function dojoStand(p)
+    local row=1/Mesh.indoorRise
+    p:case(0,0,1,16,2*row,15,2,ink,steel)
+    p:case(1,2*row,2,15,11*row,14,1,0x7b7b7b)
+    p:box(3,3*row,14,13,10*row,15,ink)
+    p:front(4,12,4*row,10*row,15.04,4,22,8,6,1.2)
+    p:case(0,11*row,1,16,12*row,15,1,ink)
+    p:case(0,12*row,1,16,17*row,15,1,0x7b7b7b,0xb5b5a5)
+    p:case(1,17*row,2,15,18*row,14,1,paper)
+    p:shape(finial,finish,{8,18*row,8})
+end
+
 function E.statue(p,variant)
     p:foot(8,9,13,11,.65)
     local base=p.g:at(p.x,p.z)
@@ -43,7 +61,11 @@ function E.statue(p,variant)
         return
     end
 
-    -- The dojo shares the pedestal but carries a different sculpture.
+    if p.g.primary=="pewter_gym" and base and base.mid==0x2de and p.g:mid(p.x,p.z-1)==0x2d6 then
+        return dojoStand(p)
+    end
+
+    -- Uncatalogued carvings share the pedestal with different sculptures.
     p:case(.22,0,1.25,15.78,1.57,14.9,1.1,ink,steel)
     p:case(1.13,1.35,2.35,14.87,11.1,13.69,1.04,0x827f87)
     p:front(1.88,14.12,9.24,10.7,13.73,2,20,12,2,1.15)
@@ -139,7 +161,6 @@ function E.bicycle(p,id)
 end
 -- The toolbox sits diagonally on the floor, with its lid propped
 -- open behind a recessed tray. Keep the dark well visible from above.
-local G=module("geometry")
 local tray=G.cutBox(9,8,4,{{1,1,7,6,3}})
 local lid=G.cutBox(9,5,1.3,{{1,1,7,3,.6}})
 function E.toolbox(p)

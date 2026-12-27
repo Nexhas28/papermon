@@ -376,6 +376,96 @@ do
     assert(near(base,5) and near(shaft,4) and near(cap,5),"flat wall pillar")
 end
 
+-- The dojo borrows Pewter's atlas. A single partition crosses the
+-- two wall courses, four solid floor cells and a metatile seam on its face.
+do
+    local catalogue,gym,mask=module("catalogue"),module("gym"),module("crystal_mask")
+    local g={primary="pewter_gym",x0=0,x1=2,z0=0,z1=5,panel={},contact=noop,cells={}}
+    function g.key(x,z) return z*4+x end
+    function g:at(x,z) return self.cells[self.key(x,z)] end
+    function g:mid(x,z) return self:at(x,z).mid end
+    local function column(x,ids)
+        for i,mid in ipairs(ids) do
+            g.cells[g.key(x,i-1)]={pair=g.primary,mid=mid,coll=(x==0 or i<=2) and 7 or 0,beh=0}
+        end
+    end
+    column(0,{0x2c5,0x2cd,0x2cd,0x2cd,0x2d5,0x2dd})
+    column(1,{0x2c7,0x2cf})
+    column(2,{0x2c1,0x2e3,0x2e4})
+    assert(#catalogue.scan(g)==3)
+    local floor={}
+    local function draw(x,z,key)
+        local obj=assert(catalogue.anchor(g,x,z))
+        assert(obj.key==key and obj.owner=="gym.lua")
+        local m=Mesh.new({getDimensions=function() return 16,16 end})
+        gym.draw(m,g,obj,function(i,j,w,h,mid)
+            assert(i==x and w==1 and mid==0x2c0)
+            for k=j,j+h-1 do floor[g.key(i,k)]=true end
+        end)
+        local painted=Mesh.new(m.texture)
+        for _,v in ipairs(m.vertices) do
+            if v[9]>=0 then painted.vertices[#painted.vertices+1]=v end
+        end
+        assert(mask.validUV(mask.new(obj),painted),key.." samples outside its artwork")
+        return m.vertices
+    end
+    local lid,face,sides=0,0,0
+    for _,v in ipairs(draw(0,0,"dojo_partition")) do
+        local y,z=v[2]*16*rise,(v[3]-2)*16
+        assert(z>=0 and z<=62 and (near(y,0) or near(y,24)))
+        if v[7]>.99 then
+            assert(near(y,24) and near(v[5]*16,8+z))
+            lid=lid+1
+        else
+            assert(near(v[5]*16,94-y),"wood or floor wrapped over the end panel")
+            if v[8]>.99 then assert(z==62); face=face+1
+            elseif math.abs(v[6])>.99 then sides=sides+1 end
+        end
+    end
+    assert(lid==4 and face==4 and sides>0)
+    for z=0,5 do assert((floor[g.key(0,z)] or false)==(z>=2)) end
+    local bar=false
+    for _,v in ipairs(draw(1,0,"dojo_scroll")) do
+        assert(v[2]*16*rise>=6 and v[3]>=2,"scroll below the wall")
+        if v[7]>.99 and v[9]>=0 then
+            assert(v[2]*16*rise>24,"rod below the scroll")
+            bar=true
+        end
+    end
+    assert(bar)
+    local foot,bloom=false,false
+    for _,v in ipairs(draw(2,1,"dojo_vase")) do
+        assert(v[1]>=2 and v[1]<=3 and v[3]>2 and v[3]<3)
+        foot=foot or v[2]==0
+        bloom=bloom or near(v[5],1.5)
+    end
+    assert(foot and bloom and floor[g.key(2,2)] and not floor[g.key(2,1)])
+    for x=0,2 do assert(g.panel[g.key(x,1)]==0x2c9) end
+    g:at(0,3).mid=0x2c0
+    g:at(1,1).pair="house"
+    g:at(2,2).mid=0x2c0
+    assert(#catalogue.scan(g)==0,"incomplete dojo fixture")
+
+    -- Above the square cap only the round stone should remain. The
+    -- inscription belongs on the front of the plinth exactly once.
+    column(0,{0x2d6,0x2de})
+    local m=Mesh.new({getDimensions=function() return 16,16 end})
+    module("exhibits").statue(module("parts").at(m,g,0,1,0,0))
+    local front,side,plaque=false,false,0
+    for _,v in ipairs(m.vertices) do
+        local x,y,z=v[1]*16-8,v[2]*16*rise,(v[3]-1)*16-8
+        if y>18.001 then
+            assert(x*x+z*z<=25.001,"square cap repeated on finial")
+            front=front or near(z,5)
+            side=side or near(x,5)
+        elseif v[9]>=0 and near(v[14]*16,22) then
+            assert(v[8]>.99 and z>6 and near(v[16]*16,28))
+            plaque=plaque+1
+        end
+    end
+    assert(front and side and plaque==4,"dojo pedestal")
+end
+
 -- A raised pool deck must translate the whole carving and its contact
 -- shadow together. Only the front panel should sample live map artwork.
 do
