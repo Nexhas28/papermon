@@ -143,6 +143,77 @@ function Art.substrate(ts,t,planter)
     return ground
 end
 
+Art.lawn={[1]=true,[8]=true,[9]=true,[16]=true,[17]=true}
+local outdoor={general=true,pallet_outdoor=true,viridian_outdoor=true,pewter_outdoor=true,sevii_outdoor=true}
+function Art.lawnPair(pair)
+    return outdoor[pair] or pair:sub(1,9)=="general__"
+end
+-- Paths are painted into the same cell as their lawn margins. Only
+-- inspect ground tiles, never a sprite, wall, animated tile or sample.
+local function set(ids)
+    local result={}
+    for _,id in ipairs(ids) do result[id]=true end
+    return result
+end
+local paths=set({0xbd,0xbe,0xbf,0xc2,0xc5,0xc7,0xcd,0xce,0xcf,
+    0xd0,0xd1,0xd2,0xd3,0xd4,0xd5,0xd8,0xda,0xdb,0xdd,0xe0,0xe1,0xe2,0xe3,0xe4,0xe5,
+    0x132,0x133,0x134,0x1d5,0x1d6,0x1d7,0x1dd,0x1df,0x1e5,0x1e6,0x1e7})
+-- Static map cells with a lawn margin. Secondary IDs are sheet-specific.
+local margins={
+    general__rom_082d4af4=set({0xdb,0xdd,0x162,0x163,0x164,0x16a,0x16c,0x172,0x174,0x178,0x17a,0x288,0x289,
+        0x291,0x2a0}),
+    general__rom_082d4b0c=set({0xdb,0xdd,0x162,0x163,0x164,0x172,0x174,0x284,0x2d0}),
+    general__rom_082d4b24=set({0x8,0x10,0xdb,0xdd,0x1b8,0x1b9,0x1ba,0x1c0,0x1c2,0x326,0x327}),
+    general__rom_082d4b3c=set({0xdb,0xdd,0x2a5,0x2a6,0x2a7,0x2a8,0x2ae,0x2c3,0x2c5,0x2c6,0x30e,0x30f,0x320,
+        0x322,0x323,0x325,0x32b,0x32d,0x330,0x332,0x333,0x334,0x335,0x338,0x33a,0x33e,
+        0x33f,0x346,0x347,0x348,0x34e}),
+    general__rom_082d4b54=set({0xdb,0xdd,0x2d4,0x2d5,0x32e}),
+    general__rom_082d4b84=set({0x281,0x282,0x283,0x289,0x28b,0x291,0x293,0x2e5,0x2e7}),
+    general__rom_082d4b9c=set({0xdb,0xdd,0x178,0x17a,0x18d,0x2e1,0x2e8,0x2ea,0x316,0x317}),
+    general__rom_082d4dc4=set({0xdb,0xdd,0x282,0x294,0x295,0x29c,0x29d,0x2a8,0x2a9,0x2aa}),
+    general__rom_082d5004=set({0xdb,0xdd,0x282}),
+    general__rom_082d5064=set({0xdd,0x2fb,0x2fc}),
+    general__rom_082d507c=set({0xdb,0xdd,0x306,0x30e,0x30f,0x35f}),
+    pallet_outdoor=set({0xdb,0xdd,0x288,0x28d,0x28e,0x28f,0x290,0x295,0x297,0x29d,0x29e,0x29f,0x2a6,
+        0x2a7,0x2ae,0x2af,0x2b2,0x2b6,0x2b7,0x2be,0x2bf,0x2c6,0x2c7,0x2ce}),
+    pewter_outdoor=set({0xdb,0xdd,0x1b8,0x1b9,0x1ba,0x1c0,0x1c2,0x1c8,0x1c9,0x1ca}),
+    sevii_outdoor=set({0xdb,0xdd,0x2d1,0x397,0x39c}),
+    viridian_outdoor=set({0xce,0xdb,0xdd,0x162,0x163,0x164,0x16a,0x16c,0x172,0x174,0x178,0x17a}),
+}
+local function lawnPixel(ts,t,x,y)
+    local c=Art.pixel(ts,t,x,y)
+    if c==0x73cea5 then return true end
+    -- A light pixel can also be the pale lip of a path. Only absorb
+    -- flecks in the interior of a patch of native grass.
+    if c~=0x42b58c and c~=0x8cdebd then return false end
+    for j=math.max(y-1,0),math.min(y+1,15) do
+        for i=math.max(x-1,0),math.min(x+1,15) do
+            local q=Art.pixel(ts,t,i,j)
+            if q~=0x73cea5 and q~=0x42b58c and q~=0x8cdebd then return false end
+        end
+    end
+    return true
+end
+function Art.lawnMask(g,c)
+    local pair,id=c.pair,c.mid
+    if not (paths[id] or margins[pair] and margins[pair][id]) then return end
+    local ts=g.sources[pair]
+    local t=Art.tile(ts,id)
+    if not t then return end
+    if not t.green then
+        local green={}
+        for y=0,15 do for x=0,15 do
+            if lawnPixel(ts,t,x,y) then green[y*16+x]=true end
+        end end
+        t.green=green
+    end
+    if c.sillGreen then
+        for i in pairs(t.green) do if type(i)=="number" then c.sillGreen[i]=true end end
+        return c.sillGreen
+    end
+    return t.green
+end
+
 function Art.groundSample(g,x,z,id,pair)
     local u,v
     if id and id~=1 then u,v=g:sample(id,pair) end
@@ -551,6 +622,10 @@ function Art.bayFeet(g,b)
                         and ground or g:pixel(pair,c.mid,x,y+8)
                     if ink and ink>=0 and not bayInk(ink) then
                         Art.extend(g,(b.x-g.x0)*16+i,(z-g.z0)*16+y,ink)
+                        if g.sward and pair=="general__rom_082d4b3c" and ink==0x73cea5 then
+                            c.sillGreen=c.sillGreen or {}
+                            c.sillGreen[y*16+x]=true
+                        end
                     end
                 end
             end
@@ -564,7 +639,10 @@ function Art.cladding(g,b)
         local l,r=unpack(b.model.apron)
         for i=math.floor(l/16),math.ceil(r/16)-1 do
             local c=g:at(b.x+i,b.z+b.d)
-            if c then c.unpaint=true end
+            if c then
+                c.unpaint=true
+                if g.sward then c.landing=true end
+            end
         end
         return
     end

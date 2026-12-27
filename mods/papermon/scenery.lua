@@ -1,7 +1,7 @@
 -- Single-writer patch builder. Keep the current patch visible while a
 -- neighboring one is assembled over several frames. Never suspend inside
 -- a draw pass or with a modified graphics state. Swaps are atomic.
-local _,module=...
+local mod,module=...
 local Grid,Mesh,Terrain=module("grid"),module("mesh"),module("terrain")
 local Camera=module("camera")
 local Idle=module("idle")
@@ -17,6 +17,7 @@ local officeDepth
 local recycled,held,indices
 -- Rock this far beyond a streamed patch still supports the ridges in it.
 local S={footing=8}
+S.standingGrass=not mod or not mod.options or mod.options:get("standing_grass")~=false
 -- How far the rock beyond a map follows its edge in the current view, and
 -- how much its patches survey for that.
 local sight,survey
@@ -335,6 +336,9 @@ local function construct(def,x,z,rx,rz,checkpoint,interior,maps,window)
     end
     local g=Grid.new(def,x,z,rx+extraX-inset,rz+extraZ-inset,checkpoint,S.compact,fringe,inset>0,maps,nil,wide)
     if not g then return end
+    if S.standingGrass and desktop and not interior and g.outdoor and love.graphics and love.graphics.drawInstanced then
+        g.sward=module("lawn").select(g,love.graphics)
+    end
     g.officeDepth=officeDepth
     g.sight=far
     g.window=window

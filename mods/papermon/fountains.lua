@@ -79,6 +79,24 @@ end
 local glaze={dark=0x52526a,stone=0x7b7b83,brass=0x9b8168,edge=0xcbac73,
     rim=0xe7d59d,inner=0x6b7896,water=G.art(5.024,27.84,5.952,4.032,24,1.08)}
 
+-- Keep the lawn outside the garden basin, including its brass rim.
+local edges={}
+function F.verge(g,x,z,c)
+    for dz=-2,1 do for dx=-1,1 do
+        if g:mid(x+dx,z+dz)==0x2d1 then
+            local key=dz*3+dx
+            if not edges[key] then
+                local mask={}
+                for j=0,15 do for i=0,15 do
+                    if (i-7.5-dx*16)^2+(j-15.66-dz*16)^2>22^2 then mask[j*16+i]=true end
+                end end
+                edges[key]=mask
+            end
+            return g:sward(x,z,c,edges[key])
+        end
+    end end
+end
+
 function F.garden(m,g,x,z)
     local p=P.at(m,g,x+.5,z+1.01,x,z)
     p:foot(0,0,30,27,.73)

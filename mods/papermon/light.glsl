@@ -110,6 +110,26 @@ vec4 position(mat4 tp,vec4 vertex) {
         surface.xyz=normalize(surface.xyz/size);
         tileUV=(tileUV+uv0)*tileSize;
         clampArea=(clampArea+uv0.xyxy)*tileSize.xyxy;
+#if !defined(COMPACT) && !defined(SUN_PASS) && !defined(MIRROR_PASS)
+        if (Surface.w==41.) {
+            // Two exact 24-bit words in the material slot select standing blades.
+            // Every vertex in a blade tests the same bit and shares the same root.
+            if (fract(dot(uv0,VertexTexCoord.xy))<.5) return vec4(2.,2.,2.,1.);
+            float root=fract(SampleRect.x+site.w*SampleRect.y);
+            p.x+=root-SampleRect.x;
+            vec2 field=vec2(site.x+root,p.z)+worldOffset;
+            float wave=dot(field,vec2(1.7,.72))+mod(moment,8.)*1.57079633;
+            p.x+=SampleRect.z*(sin(wave)+.25*sin(2.*wave+field.y));
+            // One pigment per standing fan. Keep the same warm daylight and
+            // shadow treatment as the native mint underneath.
+            float tone=fract(SampleRect.w+site.w*.618034);
+            float light=tone<.125 ? .80 : tone<.20833 ? 1.21 : tone<.25 ? 1.35 : 1.035;
+            tint=vec3(light*1.032);
+            surface.w=5.;
+            tileUV=vec2(1.,0.)+vec2(-5.46875,.53125)*tileSize;
+            clampArea=tileUV.xyxy;
+        } else
+#endif
         tint*=site.w;
     }
     // Ripple quads use a local radial coordinate. The texture atlas
@@ -176,6 +196,10 @@ vec4 position(mat4 tp,vec4 vertex) {
         p.x+=motion * (Surface.w==3.0 ? aboveRoot*.085 : Surface.w>=11.0 ? aboveRoot*.042 : max(0.,aboveRoot-.8)*.010);
     }
     worldPos=p;
+#if !defined(COMPACT) && !defined(SUN_PASS) && !defined(MIRROR_PASS)
+    // Shade the fan at its roots while retaining real blade depth.
+    if (Surface.w==41.) worldPos.y-=aboveRoot;
+#endif
     // Translate before interpolation. A long route can have its local
     // origin moved by over 100 cells on the frame of a crossing. Rounding
     // the two results separately can flip an entire row of wave pixels.

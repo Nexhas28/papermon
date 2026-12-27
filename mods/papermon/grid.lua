@@ -259,6 +259,10 @@ function Grid:sample(mid, pair)
     if v>self.z1 then return nil end
     self.sampleCount = slot+1
     bank[mid] = {u,v}
+    if self.sward and Art.lawn[mid] then
+        self.lawnSlots=self.lawnSlots or {}
+        self.lawnSlots[slot]=true
+    end
     add(self,tile,mid,u,v)
     return u,v
 end
