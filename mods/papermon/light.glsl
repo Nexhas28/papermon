@@ -563,6 +563,11 @@ extern float lampPower;
 
 extern float flashRadius;
 extern vec2 gameSize;
+#ifdef LIT_WINDOWS
+extern vec3 windowInk;
+extern vec3 windowLight;
+extern float windowPower;
+#endif
 vec4 effect(vec4 col, Image tex, vec2 uv, vec2 screen) {
 #ifdef OPAQUE_PASS
 #ifndef DAYLIGHT
@@ -575,7 +580,12 @@ vec4 effect(vec4 col, Image tex, vec2 uv, vec2 screen) {
     return vec4(base*light,1.);
 #else
     if (lampPower>0.) light+=Texel(radiance,continuousXZ).rgb*lampPower*(1.-surface.y);
+#ifdef LIT_WINDOWS
+    vec3 lit=mix(base*light+surface.y,windowLight,windowPower*(1.-smoothstep(.03,.14,distance(base,windowInk))));
+    return vec4(lit,1.);
+#else
     return vec4(base*light+surface.y,1.);
+#endif
 #endif
 #else
     float k=floor(surface.w+.5);
@@ -639,6 +649,12 @@ extern bool removeForeground;
 extern vec4 displayLight;
 extern float backgroundFlash;
 extern vec4 trayLight;
+#ifdef LIT_WINDOWS
+// Crystal's night palette leaves one ink bright, for lit windows only.
+extern vec3 windowInk;
+extern vec3 windowLight;
+extern float windowPower;
+#endif
 // Preserve flat texels at native scale. Integrate just the fraction of a
 // display pixel crossing a texel boundary, and fence it inside this face's
 // source rectangle so a neighbouring atlas cell cannot tint the silhouette.
@@ -1100,6 +1116,9 @@ vec4 effect(vec4 col, Image tex, vec2 uv, vec2 screen) {
         float veil=smoothstep(3.,13.,centre.y-p.z)*.158;
         color=mix(color,mix(vec3(.70,.832,.855),vec3(.882,.62,.585),dusk)*dayLeft,veil);
     }
+#ifdef LIT_WINDOWS
+    color=mix(color,windowLight,windowPower*(1.-smoothstep(.03,.14,distance(px.rgb,windowInk))));
+#endif
     if (!actor && !decal && k!=16.) color=mix(color,vec3(1.),backgroundFlash);
     return vec4(color,k==-4. ? .52 : px.a);
 #endif

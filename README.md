@@ -6,7 +6,7 @@
 
 Papermon is an HD-2D field renderer for FireRed or LeafGreen in [Gen1Recomp](https://github.com/bryanthaboi/gen1recomp). It turns the maps, tiles and sprites from your own import into a 3D field with connected streets, furnished interiors, animated water, shadows and depth of field. Press **F7** to cycle the views: 3D, Original, HGSS and Off.
 
-It also includes a Crystal preview covering the upstairs bedroom in New Bark Town and Route 29.
+It also supports Pokémon Crystal across Johto and Kanto — towns, routes, furnished interiors, caves, ruins, real-time shadows, and glowing night windows (F7 cycles 3D, HGSS and Off).
 
 ## Screenshots
 

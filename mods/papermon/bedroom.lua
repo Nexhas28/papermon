@@ -196,54 +196,65 @@ local function plant(p)
     p:front(2,14,8,16,13,2,8,12,8,1)
 end
 
+-- The room and the offline catalogue use the same placement and swatches.
+-- The desk's wood comes from the low table, away from the equipment.
+local fixtures={}
+function fixtures.poster(m)
+    local room=Parts.at(m,nil,0,0)
+    room:box(96,4.5,16,111,22.5,17,ink)
+    room:front(96,111,4.5,22.5,17.05,96,1,15,12,1)
+end
+function fixtures.workstation(m)
+    tableFrame(Parts.at(m,nil,2,1,4,4),12)
+    local equipment=Parts.at(m,nil,2,1,2,0)
+    computer(equipment)
+    radio(equipment)
+end
+function fixtures.television(m) television(Parts.at(m,nil,4,1,4,0)) end
+function fixtures.bookcase(m) bookcase(Parts.at(m,nil,5,1,5,0)) end
+function fixtures.stairs(m) stairs(Parts.at(m,nil,7,0)) end
+function fixtures.table(m) tableFrame(Parts.at(m,nil,4,4.25,4,4),9) end
+function fixtures.bed(m) bed(Parts.at(m,nil,0,4)) end
+function fixtures.plant(m) plant(Parts.at(m,nil,7,4)) end
+B.fixtures,B.finish=fixtures,finish
+
 function B.build(image,hasBed,hasPlant,hasPoster)
     local m=Mesh.new(image)
     m.solids={}
-    local function at(x,z,u,v) return Parts.at(m,nil,x,z,u,v) end
-    local room=at(0,0)
+    local room=Parts.at(m,nil,0,0)
     -- Recover clean boards from the same horizontal band. Keep the
     -- carpet and untouched floor bands outside the replaced areas.
     room:front(0,32,0,24,16,0,0,32,16,1)
     for x=32,80,16 do room:front(x,x+16,0,24,16,0,0,16,16,1) end
     room:front(96,112,0,24,16,0,0,16,16,1)
-    if hasPoster then
-        room:box(96,4.5,16,111,22.5,17,ink)
-        room:front(96,111,4.5,22.5,17.05,96,1,15,12,1)
-    end
-    local function floor(x,X,z,Z,u,light)
-        room:top(x,X,z,Z,0,u,z,X-x,Z-z,light or 1)
+    if hasPoster then fixtures.poster(m) end
+    local function floor(x,X,z,Z,u)
+        room:top(x,X,z,Z,0,u,z,X-x,Z-z,1)
     end
     floor(0,32,16,32,0)
-    for x=32,80,16 do floor(x,x+16,16,32,96,.72) end
+    for x=32,80,16 do floor(x,x+16,16,32,96) end
     floor(96,112,16,32,96)
     floor(112,128,16,32,112)
     floor(0,32,32,64,0)
-    floor(32,64,32,34,64,.8)
-    floor(32,64,34,40,64)
+    floor(32,64,32,40,64)
     floor(32,64,40,64,32)
     floor(64,128,32,64,64)
-    floor(0,16,64,96,hasBed and 16 or 0,hasBed and .7 or 1)
+    floor(0,16,64,96,hasBed and 16 or 0)
     floor(16,64,64,96,16)
-    floor(64,96,64,68,32)
-    floor(64,96,68,85,32,.78)
-    floor(64,96,85,88,32)
+    floor(64,96,64,88,32)
     floor(64,96,88,96,64)
     floor(96,112,64,96,96)
     floor(112,128,64,96,hasPlant and 96 or 112)
-    local desk=at(2,1,4,4)
-    tableFrame(desk,12)
-    local equipment=at(2,1,2,0)
-    computer(equipment)
-    radio(equipment)
-    television(at(4,1,4,0))
-    bookcase(at(5,1,5,0))
-    stairs(at(7,0))
+    fixtures.workstation(m)
+    fixtures.television(m)
+    fixtures.bookcase(m)
+    fixtures.stairs(m)
     local rear=finish(m)
     m=Mesh.new(image)
     m.solids={}
-    tableFrame(at(4,4.25,4,4),9)
-    if hasBed then bed(at(0,4)) end
-    if hasPlant then plant(at(7,4)) end
+    fixtures.table(m)
+    if hasBed then fixtures.bed(m) end
+    if hasPlant then fixtures.plant(m) end
     return rear,finish(m)
 end
 return B

@@ -28,8 +28,8 @@ local function cap(p,tip)
 end
 -- Four points across each of six rounded sprays. Keep the valleys full
 -- enough that the next tier can emerge from beneath the previous one.
-local segments=24
-local function tree(p,tall)
+local function tree(p,tall,segments)
+    segments=segments or 24
     local z=tall and 23 or 8
     local h=tall and 36 or 22
     local phase=(p.x*7+p.z*3)%5
@@ -157,8 +157,8 @@ end
 
 -- Project each stone's eight rows once across the crest and sloping
 -- face. Keep the original bed visible in the gaps and around bends.
-local function ledge(p,u,v,stone)
-    p:top(u,u+8,v,v+8,0,u,v,8,8,.64)
+local function ledge(p,u,v,stone,bare)
+    if not bare then p:top(u,u+8,v,v+8,0,u,v,8,8,.64) end
     local phase=(p.x*2+u/8+3*(p.z*2+v/8))%5
     local h=3.7+phase*.34
     local left=stone and stone[1] or p.u+u/16
@@ -206,9 +206,9 @@ local function gate(p)
     case(p,-1,65,49,51,14,18,3,0,1,1)
 end
 
-local function grass(p,x,z)
+local function grass(p,x,z,light)
     -- Raise the two banks of leaves, keeping the centre cleft on the ground.
-    p:top(x,x+8,z,z+8,0,x,z,8,8,.75)
+    p:top(x,x+8,z,z+8,0,x,z,8,8,light or .75)
     for i=0,1 do
         local a=x+4*i
         local b=a+4
@@ -217,6 +217,9 @@ local function grass(p,x,z)
         p:plane(p:pt(peak,1.75,z),p:pt(b,0,z),p:pt(b,0,z+8),p:pt(peak,1.75,z+8),peak,z,2,8,1)
     end
 end
+
+-- Also used to isolate real field geometry in the Crystal catalogue.
+R.fixtures={tree=tree,sign=sign,sapling=sapling,gate=gate,grass=grass,ledge=ledge}
 
 function R.build(image,map)
     local m=Mesh.new(image)
@@ -269,7 +272,21 @@ function R.build(image,map)
                     recover(x,z,16,tall and 32 or 16,.87)
                     if tall then key=z+2; covered[(z+1)*w+x]=true end
                     add(math.min(h,key),p,tree,tall)
+                elseif id==16 and map.id=="NEW_BARK_TOWN" then
+                    -- Roof runs vary in width. Include the full facade so its
+                    -- left edge (also tile 26) cannot spawn a Route 29 gate.
+                    local right=x+1
+                    while right<w and tile(right,z)==17 do right=right+1 end
+                    local depth=z+1<h and tile(x,z+1)==13 and 4 or 2
+                    if right==x+1 or z+depth>h or tile(x,z+depth/2)~=26 then return end
+                    local width=(right-x)*16
+                    recover(x,z,width,depth*16,.85)
+                    add(z+depth,p,module("crystal").building,{width=width,height=depth*16})
+                    for j=z,z+depth-1 do
+                        for i=x,right-1 do covered[j*w+i]=true end
+                    end
                 elseif id==26 then
+                    if map.id~="ROUTE_29" then return end
                     recover(x,z,64,32,.72)
                     add(math.min(h,z+2),p,gate)
                     for j=0,1 do
