@@ -11,5 +11,5 @@
   "category": "GRAPHICS",
   "permissions": ["engine_internals"],
   "conflicts": ["supervoxel69", "voxel_world_gen3", "gmarcs_gen2_voxel_mod"],
-  "description": "Builds a 3D field for FireRed and LeafGreen from your imported tiles and sprites, with connected streets, furnished interiors, animated water, shadows and depth of field. F7 cycles 3D, Original, HGSS and Off. Includes a Crystal preview of the player’s upstairs bedroom and Route 29, where F7 cycles 3D, HGSS and Off."
+  "description": "Builds a 3D field for FireRed, LeafGreen and Crystal from your imported tiles and sprites, with connected streets, furnished interiors, caves, animated water, real-time shadows, night window glow and depth of field. F7 cycles 3D, Original, HGSS and Off in Gen 3, and 3D, HGSS and Off in Crystal."
 }

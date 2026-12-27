@@ -480,6 +480,12 @@ with TemporaryDirectory() as folder:
                 # The renderer leaves RELIEF out of these two on ES 2.
                 if "SOLID" in flags or "RELIEF" not in flags:
                     check_es2(run, path, flags)
+            # Crystal's lit windows, with the lens and on compact phones.
+            for flags in ("#define RELIEF\n", ""):
+                check(run, path, flags + "#define NO_SPRAY\n#define SOLID\n#define LIT_WINDOWS\n")
+            check_es2(run, path, "#define NO_SPRAY\n#define SOLID\n#define LIT_WINDOWS\n")
+            for scan in (check, check_es2):
+                scan(run, path, "#define COMPACT\n#define OPAQUE_PASS\n#define LIT_WINDOWS\n")
             check(run, path, "#define MIRROR_PASS\n")
             for flags in ("", "#define OPAQUE_PASS\n", "#define OPAQUE_PASS\n#define DAYLIGHT\n"):
                 variant = "#define COMPACT\n" + flags
@@ -489,6 +495,9 @@ with TemporaryDirectory() as folder:
             check(run, path, "#define WIDE\n")
         if path.name == "lens.glsl":
             check(run, path, "#define RESOLVE_EDGES\n")
+            # Crystal keeps tall fronts in focus, with and without the outlines.
+            check(run, path, "#define UPRIGHT_FOCUS\n")
+            check(run, path, "#define UPRIGHT_FOCUS\n#define RESOLVE_EDGES\n")
         if path.name == "arenalens.glsl":
             check(run, path, "#define GATHER\n")
             check_es2(run, path, "")

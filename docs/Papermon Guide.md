@@ -49,6 +49,6 @@ Papermon keeps no clock of its own. When another mod keeps one, such as WoobleDe
 
 Gen1Recomp still runs the story, movement rules, menus, dialogue, battles and saving. The mod leaves battles in the host’s original presentation. The separate [Battle Scenes add-on](Battle%20Scenes.md) shows them in 3D scenes. Other ROM revisions, custom tilesets, different graphics drivers and combinations with other renderers have not been verified.
 
-## Crystal preview
+## Crystal support
 
-With imported Crystal data, enable Papermon and visit the upstairs bedroom in New Bark Town or head west to Route 29. F7 cycles 3D, HGSS and Off. The preview covers only these two maps. The host draws everything else and still handles NPCs, pickups, movement and encounters.
+With imported Crystal data, enable Papermon for **Crystal** to explore Johto and Kanto in 3D — including towns, routes, buildings, furnished interiors, caves, ruins, animated water and flowers, real-time shadows, Flash lighting in dark caves, and glowing night windows. Press **F7** to cycle 3D, HGSS and Off. The host still handles NPCs, pickups, movement, encounters and battles.

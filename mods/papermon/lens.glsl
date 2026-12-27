@@ -152,6 +152,12 @@ vec4 effect(vec4 color, Image tex, vec2 uv, vec2 here) {
     // The fallback already measures screen distance. Keep lighting and
     // occlusion in world units even when the focus band widens.
     float focusDistance=abs(z)*(hasDepth ? lensScale : 1.);
+#ifdef UPRIGHT_FOCUS
+    // A tall front rises towards the camera, far out of the focus band.
+    // Blur it no more than the ground on the same row of the screen,
+    // which is .879 (cot 48.7) further away for each map pixel up.
+    if (hasDepth) focusDistance=min(focusDistance,.879*lensScale*abs(uv.y/pixel.y-subject.y)/subject.z);
+#endif
     float coc=smoothstep(1.86,6.65,focusDistance)*(.46+.47*outdoors);
     float defocus=min(1.,coc*strength);
     // Finish the depth gather before loading scene colour and haze. The
