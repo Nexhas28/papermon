@@ -1150,9 +1150,11 @@ function Mesh:upload(previous,grid)
     return mesh
 end
 local modules={grid=Grid,mesh=Mesh,terrain={draw=draw},instances={upload=noop},water={prepare=noop}}
+local function smallGrass() end
+modules.lawn={select=function(_,_,small) return small and smallGrass or noop end}
 local host={["src.core.game3.tileset_native"]=Tiles,["src.core.game3.map"]=World}
 local source=assert(loadfile("mods/papermon/scenery.lua"))
-setfenv(source,setmetatable({love={timer={getTime=function() return clock end}},
+setfenv(source,setmetatable({love={timer={getTime=function() return clock end},graphics={drawInstanced=noop}},
     require=function(name) return assert(host[name]) end},{__index=_G}))
 modules.gates=assert(loadfile("mods/papermon/gates.lua"))()
 modules.outskirts=assert(loadfile("mods/papermon/outskirts.lua"))({},function() return {} end)
@@ -1180,6 +1182,7 @@ end
 
 World.world={{def=b,ox=6,oy=0}}
 local first=frame(a,0,0,true)
+assert(first.sward==noop,"desktop grass layout")
 assert(Scenery.canReuse(a) and not Scenery.canReuse(b),"idle cache crossed maps")
 for i=1,16 do frame(a,i/4,0) end
 assert(not Scenery.canReuse(a),"idle cache stalled streaming")
@@ -1413,6 +1416,7 @@ do
             g,visibleMesh=Scenery.acquire(b,x,z,17,36.5,false,maps)
             assert(clock-start<(limit or .0083),"mobile movement stalled at "..x..","..z)
             assert(g.painted and visibleMesh.x==g.x0 and visibleMesh.z==g.z0,"partial mobile patch")
+            assert(g.sward==smallGrass,"streamed field lost mobile grass")
             -- The actor and shadow guard must still fit at the furthest
             -- point, with a border for geometry that reads adjoining tiles.
             local bounds=modules.camera.actorBounds(g,x,z,17,36.5)
@@ -1499,6 +1503,7 @@ do
     local city=frame(a,10,10,true)
     local original=visibleMesh
     local room=frame(shop,5,5,true)
+    assert(city.sward==smallGrass and not room.sward,"indoor grass isolation")
     local count=builds
     assert(room.isolated and Scenery.canReuse(shop) and not Scenery.canReuse(a))
     for _=1,3 do
@@ -1747,6 +1752,7 @@ do
         return g
     end
     local town=visit(city,1,19)
+    assert(town.sward==smallGrass,"compact grass layout")
     local count=builds
     assert(town.resident and town.cx==24 and town.cz==20)
     for i=0,48*8 do assert(visit(city,i/8,19)==town) end

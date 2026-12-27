@@ -76,6 +76,33 @@ assert(loadfile("mods/papermon_battles/main.lua"))({
 })
 ctx.game.mods={events=events,modOptions={},optionSchemas={papermon=fieldSchema,papermon_battles=schema}}
 local grassId="papermon:standing_grass"
+-- Load the real schema with a simulated active graphics context, without
+-- registering a second set of game hooks or changing the headless runtime.
+local function deviceSchema(renderer,instancing,generation)
+    local graphics={
+        isActive=function() return true end,getCanvasFormats=function() return {depth24=true} end,
+        getRendererInfo=function() return renderer end,drawInstanced=function() end,
+        getSupported=function() return {instancing=instancing} end,
+    }
+    local main=assert(loadfile("mods/papermon/main.lua"))
+    setfenv(main,setmetatable({love={graphics=graphics}},{__index=_G}))
+    local result
+    main({generation=generation,hooks=require("src.mods.Hooks").new(),
+        content={render_pipelines={register=function() end}},
+        options={define=function(_,rows) result=rows end}})
+    return result
+end
+assert(not deviceSchema("OpenGL ES",false,3))
+assert(not deviceSchema("OpenGL ES",true,2))
+assert(deviceSchema("OpenGL",true,3)[1].default==true)
+ctx.game.mods.optionSchemas.papermon=deviceSchema("OpenGL ES",true,3)
+local mobile=find(submenu(2),grassId)
+assert(mobile.value(ctx)=="OFF" and not options.modOptions)
+assert(mobile.step(ctx,1) and options.modOptions.papermon.standing_grass==true)
+assert(find(submenu(2),grassId).value(ctx)=="ON")
+assert(mobile.step(ctx,-1) and options.modOptions.papermon.standing_grass==false)
+ctx.game.mods.optionSchemas.papermon=fieldSchema
+ctx.game.mods.modOptions,options.modOptions={},nil
 local grass=find(submenu(2),grassId)
 assert(grass.label=="STANDING GRASS" and grass.value(ctx)=="ON" and not options.modOptions)
 local previous=Runtime.safeMode

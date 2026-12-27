@@ -397,8 +397,8 @@ local function construct(def,x,z,rx,rz,checkpoint,interior,maps,window,preview,l
     local g=Grid.new(def,x,z,rx+extraX-inset,rz+extraZ-inset,checkpoint,S.compact,fringe,inset>0,maps,nil,wide,
         checkpoint and active,preview)
     if not g then return end
-    if S.standingGrass and desktop and not interior and g.outdoor and love.graphics and love.graphics.drawInstanced then
-        g.sward=module("lawn").select(g,love.graphics)
+    if S.standingGrass and not interior and g.outdoor and love.graphics and love.graphics.drawInstanced then
+        g.sward=module("lawn").select(g,love.graphics,not desktop)
     end
     g.officeDepth=officeDepth
     g.sight=far
