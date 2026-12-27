@@ -79,7 +79,7 @@ end
 
 -- Use the same silhouette builder for floor artwork and for event
 -- sprites. The caller supplies the mask in unscaled source pixels.
-function R.carve(p,source,bounds,inside)
+function R.carve(p,source,bounds,inside,maxInset)
     local u,v,w,h=unpack(source)
     local x,y,z,X,Y,Z=unpack(bounds)
     local dx,dy=(X-x)/w,(Y-y)/h
@@ -109,10 +109,11 @@ function R.carve(p,source,bounds,inside)
         end)
         -- Turn the surface colour over the top of the solid while the
         -- one-pixel silhouette stays on its vertical face. Stretching
-        -- an outline across the whole cap creates dark patches.
+        -- an outline across the whole cap creates dark patches. Thin
+        -- petals use zero inset to keep the flower centre off the rim.
         run(row,1,w,-stride,function(a,b)
             local inset=0
-            for k=1,2 do
+            for k=1,maxInset or 2 do
                 local full=true
                 for i=a,b-1 do
                     if not mask[row+k*stride+i] then full=false; break end

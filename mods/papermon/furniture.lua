@@ -22,6 +22,16 @@ return function(pattern)
     pattern(gym,"gym_mat","Floor rug",{{0x2a9,0x2aa,0x2ab},{0x2b1,0x2b2,0x2b3},{0x2b9,0x2ba,0x2bb}},
         {owner="interior.lua",art={3,11,42,27,{{0,1,1,41},{26,27,1,41}}}})
 
+    -- The dojo shares Pewter Gym's tileset. Each partition starts on
+    -- the wallpaper and ends two pixels above the edge of the mat.
+    pattern("pewter_gym","dojo_partition","Wooden partition",{{0x2c5},{0x2cd},{0x2cd},{0x2cd},{0x2d5},{0x2dd}},
+        {owner="gym.lua",art={0,8,16,86}})
+    pattern("pewter_gym","dojo_scroll","Hanging scroll",{{0x2c7},{0x2cf}},
+        {owner="gym.lua",art={1,7,14,19,{{3,19,1,13}}}})
+    pattern("pewter_gym","dojo_vase","Flower vase",{{0x2e3},{0x2e4}},
+        {owner="gym.lua",art={1,8,12,16,{{0,1,4,6},{1,2,2,7},{2,4,1,7},{4,5,0,11},{6,7,1,11},
+            {7,8,3,10},{8,9,2,9},{9,11,1,10},{11,12,1,3},{11,12,5,9},{12,14,4,10},{14,15,5,9},{15,16,6,8}}}})
+
     -- The plaque also occurs below a different sculpture in the dojo.
     -- Require the matching stone figure as well as the plinth.
     local function statue(pair,head,base,finish,plinth)
