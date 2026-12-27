@@ -422,9 +422,12 @@ function Mesh:stitch(g)
     for i=1,#I,3 do
         if g and g.checkpoint and i%1536==1 then g.checkpoint(g) end
         local a,b,c=V[I[i]],V[I[i+1]],V[I[i+2]]
-        if abs(a[1]-b[1])<EPS and abs(a[3]-b[3])<EPS and abs(a[2]-b[2])>EPS then record(i,a,b)
-        elseif abs(b[1]-c[1])<EPS and abs(b[3]-c[3])<EPS and abs(b[2]-c[2])>EPS then record(i+1,b,c)
-        elseif abs(a[1]-c[1])<EPS and abs(a[3]-c[3])<EPS and abs(a[2]-c[2])>EPS then record(i+2,c,a) end
+        -- Flat terrain triangles cannot contain a vertical seam.
+        if a[2]~=b[2] or b[2]~=c[2] then
+            if abs(a[1]-b[1])<EPS and abs(a[3]-b[3])<EPS and abs(a[2]-b[2])>EPS then record(i,a,b)
+            elseif abs(b[1]-c[1])<EPS and abs(b[3]-c[3])<EPS and abs(b[2]-c[2])>EPS then record(i+1,b,c)
+            elseif abs(a[1]-c[1])<EPS and abs(a[3]-c[3])<EPS and abs(a[2]-c[2])>EPS then record(i+2,c,a) end
+        end
     end
     for j,at in ipairs(edges) do
         if g and g.checkpoint and j%256==0 then g.checkpoint(g) end

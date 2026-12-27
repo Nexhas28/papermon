@@ -1275,7 +1275,12 @@ end
 -- mask. The committed patch must repaint them instead of reusing them.
 do
     local staged
+    function modules.instances.stage(g)
+        g.propStart=uploads
+        g.checkpoint(g,true)
+    end
     function stageGrid(g)
+        assert(g.propStart==uploads-1,"cold prop build deferred until after terrain upload")
         g:paint()
         staged=g
         g.checkpoint(g,true)
@@ -1297,7 +1302,7 @@ do
         end
     end
     assert(committed and start.released,"pending patch never committed")
-    stageGrid=nil
+    stageGrid,modules.instances.stage=nil,nil
 end
 
 -- A dense patch can take 100 ms. Spread that over a fast approach,
@@ -1983,6 +1988,45 @@ do
     paint()
     paint(true)
     assert(table.concat(sequence," ")=="rgba clear r gb clear","unexpected contact channels")
+
+    -- A prepared outdoor field must not keep two large raised masks
+    -- alive across a crossing. First use still needs both shadow layers,
+    -- even when the atlas itself stays current.
+    local function stage()
+        local g=setmetatable({x0=0,x1=7,z0=0,z1=3,outdoor=true,resident=true,checkpoint=noop,
+            texture={release=noop},batches={},contactBatch={release=noop},upperBatch={release=noop}},Field)
+        g:glow(1,1,1,1,1,1,1)
+        g:stage()
+        assert(g.painted and not g.mask and not g.radiance and not g.glowMap)
+        return g
+    end
+    local allocate=graphics.newCanvas
+    local live=0
+    function graphics.newCanvas(w,h,options)
+        assert(w==96 and h==48 and options.format=="normal")
+        live=live+1
+        return {setFilter=noop,release=function() live=live-1 end}
+    end
+    local active=stage()
+    sequence={}
+    active:paint()
+    assert(live==1 and active.occlusionPainted and active.paintVersion==1)
+    assert(table.concat(sequence," ")=="r gb","missing first-frame shadows")
+    local abandoned=stage()
+    abandoned:release()
+    assert(live==1 and not abandoned.mask,"cancelled prediction allocated a shadow mask")
+    local nextGrid=stage()
+    assert(live==1)
+    active:release()
+    assert(live==0)
+    nextGrid:paint(true)
+    assert(live==1 and nextGrid.occlusionPainted and nextGrid.paintVersion==2)
+    nextGrid:release()
+    assert(live==0)
+    graphics.newCanvas=allocate
+    local room=setmetatable({},Field)
+    room:glow(1,1,1,1,1,1,1)
+    assert(#room.radiance==1,"lost indoor fixture lighting")
 end
 local function layout(pair)
     return {width=1,height=1,pair=pair,midAt=function() return 1 end,collAt=noop,elevAt=noop}
@@ -2247,12 +2291,12 @@ do
     local world=World.world
     World.world={{def=nextMap,ox=1,oy=0},{def={midLayout=layout("west")},ox=-1,oy=0},
         {def={midLayout=layout("distant")},ox=10,oy=0}}
-    local function expand()
+    local function expand(previous,preview)
         return coroutine.create(function()
             return Field.new(home,0,0,1,0,function(g,wait)
                 if wait then coroutine.yield(g) end
                 return true
-            end,false,nil,false,nil,nil,nil,{def=home})
+            end,false,nil,false,nil,nil,nil,previous or {def=home},preview)
         end)
     end
     local g=resume(expand())
@@ -2261,6 +2305,21 @@ do
     assert(not g.sampled and g:at(-1,0) and g:at(1,0),"stopped sampling while the sheets decoded")
     g:release()
     assert(west.cancelled and road.cancelled)
+    -- A town preview from a resident road can take the same head
+    -- start, including when both sheets are already in the host queue.
+    local previous={def=nextMap,resident=true}
+    local preview={id="TOWN",world=World.world,rush=true}
+    g=resume(expand(previous,preview))
+    west,road=g.loading,g.queued.road
+    assert(g.predicting and g:at(1,0) and not g.sampled and west and road)
+    g:release()
+    assert(west.cancelled and road.cancelled,"cancelled prediction retained sheet requests")
+    native.pending.west,native.pending.road={spec=true},{spec=true}
+    requested=nil
+    g=resume(expand(previous,preview))
+    assert(g:at(1,0) and not g.sampled and not requested,"blocked on or duplicated a native request")
+    g:release()
+    native.pending.west,native.pending.road=nil,nil
     local oldBatch,oldSlot,oldQuad=graphics.newSpriteBatch,Tiles.slotFor,Tiles.quad
     local stamps={}
     graphics.newSpriteBatch=function(image)
