@@ -99,6 +99,7 @@ local function buildModel(pool,build,g)
             model.views={}
             model.cast={mesh=shadowMesh(shape)}
         end
+        model.fieldOnly=shape.fieldOnly
         model.opaque=true
         for _,v in ipairs(shape.vertices) do
             if not Mesh.opaqueModel(v[9]) then model.opaque=false;break end
@@ -173,7 +174,7 @@ function I.upload(g,isolated)
         if not g.compact then flip(rows) end
         local model=buildModel(pool,build,g)
         local count=#rows
-        local batch={model.mesh,count,nil,measureBatch(rows,model.bounds),opaque=model.opaque}
+        local batch={model.mesh,count,nil,measureBatch(rows,model.bounds),opaque=model.opaque,fieldOnly=model.fieldOnly}
         if not supported or (not isolated and (count>=16 or g.compact)) then
             batch.rows,batch.bounds=rows,model.bounds
             g.filterInstances=true
@@ -247,7 +248,7 @@ local function selectRows(batch,x,z,cam,width,height,slope,extent,across,reflect
             and (far-1.5)*s-high*c<=bottom*k and (near+1.5)*s-low*c>=-top*k then
             count=count+1
             if visible[count]~=row then visible[count],changed=row,true end
-        elseif left-math.max(lo*sx,hi*sx)<=rx and right-math.min(lo*sx,hi*sx)>=-rx
+        elseif not batch.fieldOnly and left-math.max(lo*sx,hi*sx)<=rx and right-math.min(lo*sx,hi*sx)>=-rx
             and far-math.max(lo*sz,hi*sz)<=rz and near-math.min(lo*sz,hi*sz)>=-rz then
             extra=extra+1
             casters[extra]=row
@@ -421,7 +422,7 @@ function I.draw(g,shader,reflection,sun,bounds,opaque)
         shader:send("repeated",true)
         shader:send("manual",true)
         for _,pair in ipairs(g.draws) do
-            if not (reflection and pair.hideReflection) and intersects(pair[4],bounds) then
+            if not pair.fieldOnly and not (reflection and pair.hideReflection) and intersects(pair[4],bounds) then
                 local list=pair.visible or pair.rows or pair[3]
                 local count=sun and pair.sunCount or pair[2]
                 for i=1,count do
@@ -442,7 +443,7 @@ function I.draw(g,shader,reflection,sun,bounds,opaque)
         local started=false
         for _,pair in ipairs(g.draws) do
             local count=sun and pair.sunCount or pair[2]
-            if count>0 and (opaque==nil or pair.opaque==opaque)
+            if count>0 and (not pair.fieldOnly or not (sun or reflection)) and (opaque==nil or pair.opaque==opaque)
                 and not (reflection and pair.hideReflection) and intersects(pair[4],bounds) then
                 if not started then
                     -- The shadow of a solid model never reads its art.

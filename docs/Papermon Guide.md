@@ -27,6 +27,12 @@ The 3D camera tilts 41.32° from overhead and uses a 16.18° vertical field of v
 
 Use the host’s normal controls. Defaults include arrows or WASD to walk, Z to confirm, X to cancel and Escape for Start. Switch to **Off** to compare in place.
 
+### Standing grass
+
+On desktop systems that support instanced drawing, **Options → PAPERMON → STANDING GRASS** starts **ON** in FireRed and LeafGreen. Turn it **OFF** to keep the original flat lawn and reduce rendering work. The field may pause briefly as it rebuilds. Gen1Recomp remembers your choice.
+
+Tall grass and wild encounters work the same either way. Crystal and mobile renderers keep their original ground.
+
 ### Restore Papermon after changing Tilt in FireRed or LeafGreen
 
 Turning on **Options → Extras → Tilt** saves Papermon as **Off**. Turning Tilt back off or reinstalling the mod leaves that setting in place.

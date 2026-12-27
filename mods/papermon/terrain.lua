@@ -78,6 +78,7 @@ local function surface(m,g,x,z)
     if fence or id>=0x280 and Parks.tile(m,g,x,z,c) or Terrace.tile(m,g,x,z,c) or Masonry.tile(m,g,x,z,c)
         or Walkways.timber(m,g,x,z,c) or Street.sign(m,g,x,z,c) then return end
     if c.pair:find("4b3c",1,true) and id>=0x2cd and id<=0x2d8 then
+        if g.sward then c.basin=true; Fountains.verge(g,x,z,c) end
         grass(m,g,x,z,1)
         if id==0x2d1 then Fountains.garden(m,g,x,z) end
         return
@@ -201,6 +202,9 @@ local function build(m,g)
     if g.survey then g:crop() end
     if g.checkpoint then g.checkpoint(g) end
     g.distances=nil
+    -- Only the actual ground pass owns lawn. Model parts, material samples
+    -- and later overlays may also emit flat faces.
+    if g.sward then m.lawnGrid=g end
     for z=g.z0,g.z1 do
         for x=g.x0,g.x1 do
             if g.checkpoint and (x-g.x0)%8==0 then g.checkpoint(g) end
@@ -213,6 +217,7 @@ local function build(m,g)
             else surface(m,g,x,z) end
         end
     end
+    m.lawnGrid=nil
     Fences.join(g)
     if g.checkpoint then g.checkpoint(g) end
 end

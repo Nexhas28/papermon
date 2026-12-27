@@ -11,7 +11,10 @@ Runtime.hooks=require("src.mods.Hooks").new()
 local registry={}
 function registry:register(id,def) data.render_pipelines[id]=def end
 local active=false
+local fieldSchema
+local events=require("src.mods.Events").new()
 assert(loadfile("mods/papermon/main.lua"))({
+    events=events,options={define=function(_,rows) fieldSchema=rows end},
     find=function(id) return active and id=="papermon_battles" end,
     generation=3,hooks=Runtime.hooks,content={render_pipelines=registry},
 })
@@ -41,7 +44,7 @@ local function submenu(count)
         members=rows
     end)
     for _,row in ipairs(main) do
-        assert(row.id~="pipeline:papermon:hd" and not row.id:match("^papermon_battles:"))
+        assert(row.id~="pipeline:papermon:hd" and not row.id:match("^papermon[_:]"))
     end
     local group=find(main,"group.papermon")
     group.activate(ctx)
@@ -71,37 +74,47 @@ assert(loadfile("mods/papermon_battles/main.lua"))({
     end},read=read,
     packs=require("src.mods.AssetPacks").new({optional_assets={{importer=importer,pack=pack,version=range,required=false}}},files),
 })
-ctx.game.mods={modOptions={},optionSchemas={papermon_battles=schema}}
-submenu(1)
+ctx.game.mods={events=events,modOptions={},optionSchemas={papermon=fieldSchema,papermon_battles=schema}}
+local grassId="papermon:standing_grass"
+local grass=find(submenu(2),grassId)
+assert(grass.label=="STANDING GRASS" and grass.value(ctx)=="ON" and not options.modOptions)
+local previous=Runtime.safeMode
+Runtime.safeMode=true
+assert(not grass.step(ctx,1) and not options.modOptions and grass.value(ctx)=="ON")
+Runtime.safeMode=previous
+assert(grass.step(ctx,1) and options.modOptions.papermon.standing_grass==false)
+assert(find(submenu(2),grassId).value(ctx)=="OFF")
 active=true
-local members=submenu(4)
+local members=submenu(5)
+assert(members[1].id=="pipeline:papermon:hd" and members[2].id==grassId and members[2].value(ctx)=="OFF")
+assert(members[2].step(ctx,-1) and grass.value(ctx)=="ON" and options.modOptions.papermon.standing_grass)
 local sizes=find(members,"papermon_battles:pokedex_sizes")
 local scenes=find(members,"papermon_battles:battle_scenes")
 assert(sizes.value(ctx)=="ON" and sizes.step(ctx,1))
 assert(options.modOptions.papermon_battles.pokedex_sizes==false)
-assert(find(submenu(4),"papermon_battles:pokedex_sizes").value(ctx)=="OFF")
+assert(find(submenu(5),"papermon_battles:pokedex_sizes").value(ctx)=="OFF")
 assert(scenes.value(ctx)=="ON" and scenes.step(ctx,-1) and scenes.value(ctx)=="OFF")
 assert(sizes.step(ctx,1) and sizes.value(ctx)=="ON" and scenes.value(ctx)=="OFF")
 assert(scenes.step(ctx,1) and scenes.value(ctx)=="ON")
 for _,version in ipairs({false,"0.9.0"}) do
     installed=version
-    local rows=submenu(5)
+    local rows=submenu(6)
     local blocked=find(rows,"papermon_battles:battle_scenes")
     assert(blocked.value(ctx)=="NEEDS IMPORT" and blocked.step(ctx,1) and blocked.value(ctx)=="OFF")
     assert(blocked.step(ctx,1))
     local hint=find(rows,"papermon_battles:use_original")
     local menu=require("src.ui.game3.option_menu")
-    menu._pages={{rows=rows,index=4}}
-    assert(hint.step(ctx,1) and blocked.value(ctx)=="ON" and #rows==4 and menu._pages[1].index==3)
-    assert(rows[3].id=="papermon_battles:battle_sprites" and rows[3].step(ctx,1) and #rows==5 and rows[4].step(ctx,1))
+    menu._pages={{rows=rows,index=5}}
+    assert(hint.step(ctx,1) and blocked.value(ctx)=="ON" and #rows==5 and menu._pages[1].index==4)
+    assert(rows[4].id=="papermon_battles:battle_sprites" and rows[4].step(ctx,1) and #rows==6 and rows[5].step(ctx,1))
     menu._pages=nil
     assert(options.modOptions.papermon_battles.battle_sprites=="original")
-    local sprites=find(submenu(4),"papermon_battles:battle_sprites")
+    local sprites=find(submenu(5),"papermon_battles:battle_sprites")
     assert(sprites.value(ctx)=="ORIGINAL" and sprites.step(ctx,-1) and sprites.value(ctx)=="ANIMATED")
     assert(options.modOptions.papermon_battles.battle_sprites=="animated")
 end
 installed="1.1.0"
-assert(find(submenu(4),"papermon_battles:battle_scenes").value(ctx)=="ON")
+assert(find(submenu(5),"papermon_battles:battle_scenes").value(ctx)=="ON")
 assert(scenes.step(ctx,1))
 local view=find(members,"pipeline:papermon:hd")
 assert(view.value(ctx)=="3D")

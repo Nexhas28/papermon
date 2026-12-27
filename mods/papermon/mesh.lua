@@ -397,6 +397,20 @@ function Mesh:stitch(g)
     return #V-before
 end
 function Mesh:floor(x,z,w,d,y,u,v,l,kind)
+    local g=self.lawnGrid
+    if g and y==0 and w==1 and d==1 and x==floor(x) and z==floor(z) and (not kind or kind==5) then
+        local c=g:at(x,z)
+        if c and not c.basin and not c.landing and c.beh~=2 and not c.planted then
+            local col=u and u-g.x1-1
+            if not u or (u==x and v==z) then
+                g:sward(x,z,c)
+            elseif (v==g.z0 and col>=2 and col<=5) or (v==g.z0+1 and col==7)
+                or (v==g.z0+3 and (col==0 or col==7))
+                or (col>=0 and col<8 and g.lawnSlots and g.lawnSlots[(v-g.z0)*8+col]) then
+                g:sward(x,z,c,true)
+            end
+        end
+    end
     if self.ground and y==0 then
         self.ground[#self.ground+1]=#self.indices+1
         if w~=1 or d~=1 or x~=floor(x) or z~=floor(z) then
@@ -503,7 +517,7 @@ function Mesh:reverse() flip(self.indices) end
 -- These materials fill their triangles with opaque art. Models made of the
 -- second set can use the same shader (instances.lua).
 function Mesh.opaque(kind) return kind==5 or kind<0 and kind~=Mesh.glass or kind==10 or kind==14 end
-function Mesh.opaqueModel(kind) return kind<0 and kind~=Mesh.glass or kind==1 or kind==3 or kind==11 or kind==12 end
+function Mesh.opaqueModel(kind) return kind<0 and kind~=Mesh.glass or kind==1 or kind==3 or kind==11 or kind==12 or kind==41 end
 -- Floors and water, which light.glsl clips from shadows and reflections.
 local flat={[2]=true,[5]=true,[19]=true,[20]=true,[25]=true}
 for kind=31,40 do flat[kind]=true end

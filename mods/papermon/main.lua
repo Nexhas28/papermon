@@ -98,6 +98,27 @@ local function invalidate()
     dispose(discarded)
 end
 
+-- Only desktop instancing supports standing grass. Keep Crystal's menu separate.
+local function supportsGrass()
+    if not active() then return true end
+    local graphics=love.graphics
+    return graphics.drawInstanced and graphics.getRendererInfo()~="OpenGL ES"
+        and graphics.getSupported().instancing~=false
+end
+if not gen2 and mod.options and supportsGrass() then
+    mod.options:define({
+        {key="standing_grass",label="STANDING GRASS",type="toggle",default=true},
+    })
+    -- Profiles also emit this event for unchanged settings. Only discard
+    -- scenery built with a different value, including any streaming job.
+    if mod.events then
+        mod.events:on("mod.options_changed",function(event)
+            if event.mod=="papermon" and event.key=="standing_grass" and imports.scenery
+                and imports.scenery.standingGrass~=(event.value~=false) then invalidate() end
+        end)
+    end
+end
+
 local function johto(ctx) return module("johto").render(ctx) end
 -- An error that reaches the host retires the pipeline for the session.
 -- Leave a failed frame to the original view and try again on the next.
@@ -193,10 +214,11 @@ mod.hooks:wrap("ui.options.rows",function(nextRows,game)
 
     -- Use the same schema and setter as the in-game mod manager. The Options
     -- screen writes game.options after a successful step.
-    local addon="papermon_battles"
     local schemas=game and game.mods and game.mods.optionSchemas
-    if schemas and schemas[addon] and mod.find and mod.find(addon) then
-        local manager=require("src.mods.ManagerState").new({mods=game.mods,save={options=game.options}})
+    if not schemas then return rows end
+    local manager=require("src.mods.ManagerState").new({mods=game.mods,save={options=game.options}})
+    local function addToggles(addon)
+        if not schemas[addon] then return end
         for _,option in ipairs(schemas[addon]) do
             if option.type=="toggle" then
                 local id=addon..":"..option.key
@@ -211,6 +233,8 @@ mod.hooks:wrap("ui.options.rows",function(nextRows,game)
             end
         end
     end
+    addToggles("papermon")
+    if mod.find and mod.find("papermon_battles") then addToggles("papermon_battles") end
     return rows
 end)
 

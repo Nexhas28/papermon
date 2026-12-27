@@ -156,6 +156,7 @@ local function threshold(m,g,x,z,w,h,columns)
     for j=0,h-1 do for i=0,w-1 do
         local c=g:at(x+i,z+j)
         c.unpaint=true
+        if g.sward then c.landing=true end
         if (last[i] or 0)>=j*16+6 then g:stand(x+i,z+j,level/16) end
     end end
     g:contact(x+width/32,z+#rows*.54/16,width*.96/16,#rows*.91/16,.49)
