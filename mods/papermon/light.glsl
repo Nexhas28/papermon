@@ -110,13 +110,18 @@ vec4 position(mat4 tp,vec4 vertex) {
         surface.xyz=normalize(surface.xyz/size);
         tileUV=(tileUV+uv0)*tileSize;
         clampArea=(clampArea+uv0.xyxy)*tileSize.xyxy;
-#if !defined(COMPACT) && !defined(SUN_PASS) && !defined(MIRROR_PASS)
+#if !defined(SUN_PASS) && !defined(MIRROR_PASS)
         if (Surface.w==41.) {
             // Two exact 24-bit words in the material slot select standing blades.
             // Every vertex in a blade tests the same bit and shares the same root.
             if (fract(dot(uv0,VertexTexCoord.xy))<.5) return vec4(2.,2.,2.,1.);
             float root=fract(SampleRect.x+site.w*SampleRect.y);
             p.x+=root-SampleRect.x;
+#ifdef GL_ES
+            // Rotate the single band by whole mask rows, keeping roots
+            // at pixel centres and breaking up stripes on adjacent tiles.
+            p.z=site.z+fract(vertex.z+floor(site.w*16.)/16.);
+#endif
             vec2 field=vec2(site.x+root,p.z)+worldOffset;
             float wave=dot(field,vec2(1.7,.72))+mod(moment,8.)*1.57079633;
             p.x+=SampleRect.z*(sin(wave)+.25*sin(2.*wave+field.y));
@@ -196,7 +201,7 @@ vec4 position(mat4 tp,vec4 vertex) {
         p.x+=motion * (Surface.w==3.0 ? aboveRoot*.085 : Surface.w>=11.0 ? aboveRoot*.042 : max(0.,aboveRoot-.8)*.010);
     }
     worldPos=p;
-#if !defined(COMPACT) && !defined(SUN_PASS) && !defined(MIRROR_PASS)
+#if !defined(SUN_PASS) && !defined(MIRROR_PASS)
     // Shade the fan at its roots while retaining real blade depth.
     if (Surface.w==41.) worldPos.y-=aboveRoot;
 #endif
@@ -217,7 +222,7 @@ vec4 position(mat4 tp,vec4 vertex) {
     vec3 sky=mix(vec3(.58,.65,.73),vec3(.52,.46,.66),dusk);
     vec3 direct=mix(vec3(.58,.49,.34),vec3(.78,.39,.18),dusk);
     float incidence=max(dot(surface.xyz,normalize(vec3(sunSlope.x,1.,sunSlope.y))),0.);
-    sunCoord=vec3(.5+(p.xz-shadowCentre-p.y*sunSlope)/extent,p.y);
+    sunCoord=vec3(.5+(p.xz-shadowCentre-worldPos.y*sunSlope)/extent,worldPos.y);
     sunWeight=actor || kind==8. || kind==9. ? .15 : .24+.76*incidence;
     vec3 light=sky+direct*incidence;
     if (indoors>.5) {
@@ -231,8 +236,8 @@ vec4 position(mat4 tp,vec4 vertex) {
     if (actor || (kind>=7. && kind<=9.)) light=vec3(1.);
     if (indoors<.5) light*=1.-timeShade;
     tint*=light;
-    surface.x=clamp(1.-p.y*4.,0.,1.)*.78;
-    if (streetDepth>0. && p.y<-.05) {
+    surface.x=clamp(1.-worldPos.y*4.,0.,1.)*.78;
+    if (streetDepth>0. && worldPos.y<-.05) {
         sunWeight=0.;
         surface.x=0.;
     }

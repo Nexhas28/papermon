@@ -98,16 +98,16 @@ local function invalidate()
     dispose(discarded)
 end
 
--- Only desktop instancing supports standing grass. Keep Crystal's menu separate.
+-- ES can instance the smaller grass mesh too. Keep it opt-in on phones.
 local function supportsGrass()
     if not active() then return true end
     local graphics=love.graphics
-    return graphics.drawInstanced and graphics.getRendererInfo()~="OpenGL ES"
-        and graphics.getSupported().instancing~=false
+    return graphics.drawInstanced and graphics.getSupported().instancing~=false
 end
 if not gen2 and mod.options and supportsGrass() then
+    local desktop=not active() or love.graphics.getRendererInfo()~="OpenGL ES"
     mod.options:define({
-        {key="standing_grass",label="STANDING GRASS",type="toggle",default=true},
+        {key="standing_grass",label="STANDING GRASS",type="toggle",default=desktop},
     })
     -- Profiles also emit this event for unchanged settings. Only discard
     -- scenery built with a different value, including any streaming job.
