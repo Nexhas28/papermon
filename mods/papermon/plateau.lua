@@ -373,7 +373,7 @@ local function levels(g,l,pair,stairEdge,loose,bank,minimum)
     local Outcrops=g.outdoor and ts and module("outcrops")
     local CaveForms=g.cave and module("caveforms")
     for z=0,H-1 do
-        if checkpoint and z%4==0 then checkpoint(g) end
+        if checkpoint then checkpoint(g) end
         for x=0,W-1 do
             local coll=l:collAt(x,z)
             local k=z*stride+x+1

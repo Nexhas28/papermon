@@ -54,7 +54,7 @@ local function newHost()
         end
         return loaded[name]
     end
-    h.grid,h.scenery=module("grid"),module("scenery")
+    h.grid,h.scenery,h.terrain=module("grid"),module("scenery"),module("terrain")
     return h
 end
 
@@ -65,6 +65,299 @@ local function layout(width,height,pair)
 end
 local function map(mapType,width,height,pair)
     return {mapType=mapType,pair=pair,midLayout=layout(width,height,pair)}
+end
+
+-- Slide a five-column patch one tile, across a connection and along its
+-- decorative border. Only the new column needs to read the layouts.
+do
+    local h=newHost()
+    local town,road=map(2,6,6,"town"),map(3,6,6,"road")
+    local entry={id="ROAD",def=road,ox=6,oy=0}
+    h.world.world={entry}
+    local reads=0
+    local function midAt(l,x,z)
+        reads=reads+1
+        return (l==road.midLayout and 100 or 0)+x+z*6+l._revision
+    end
+    town.midLayout.midAt,road.midLayout.midAt=midAt,midAt
+    function town.midLayout.collAt(_,x) return x==4 and 7 or 0 end
+    function town.midLayout.elevAt() return 5 end
+    local function build(x,previous,expected,preview)
+        reads=0
+        local g=h.grid.new(town,x,1,2,2,previous and noop,false,nil,false,nil,nil,nil,previous,preview)
+        assert(reads==expected,"unexpected terrain sample count "..reads)
+        return g
+    end
+    local first=build(4,nil,25)
+    local cell=first:at(4,1)
+    cell.object,cell.support,cell.bankEdges={},1,{}
+    local nextGrid=build(5,first,5)
+    assert(nextGrid.reusedCells==20 and first.reusedCells==0)
+    local fresh=build(5,nil,25)
+    for k,c in pairs(fresh.cells) do
+        local nextCell=nextGrid.cells[k]
+        assert(nextCell~=first.cells[k],"shared mutable terrain cell")
+        for field,v in pairs(c) do assert(nextCell[field]==v,"wrong terrain sample "..field) end
+        for field,v in pairs(nextCell) do assert(c[field]==v,"carried terrain result "..field) end
+    end
+    assert(nextGrid.high and nextGrid.sources.road and nextGrid:at(6,-1).edgeZ==0)
+    nextGrid:stand(4,1,2)
+    assert(cell.support==1 and cell.object and cell.bankEdges,"staging damaged active terrain")
+    nextGrid:release()
+    assert(not first.released and build(5,nextGrid,25).sampled)
+
+    town.midLayout._revision=2
+    local edited=build(5,first,25)
+    assert(edited:at(4,1).mid~=cell.mid)
+    road.midLayout._revision=2
+    local connected=build(5,edited,25)
+    assert(connected:at(6,1).mid~=edited:at(6,1).mid)
+    entry.ox=7
+    local shifted=build(5,connected,25)
+    assert(shifted:at(6,1).void and shifted:at(7,1).layout==road.midLayout)
+    h.tiles._pairs.road={image={}}
+    local rebound=build(5,shifted,25)
+    assert(rebound.sources.road==h.tiles._pairs.road)
+    local preview={id="NEXT",world={}}
+    local projected=build(5,rebound,25,preview)
+    assert(projected.mapId=="NEXT" and projected.world==preview.world and projected:at(7,1).void)
+    assert(h.world.current=="TOWN" and h.world.world[1]==entry,"preview moved the host")
+end
+
+-- No worker is available. While scouting a second map the builder
+-- must yield before a blocking load, then resume normally on entry.
+do
+    local h=newHost()
+    local town,road=map(2,6,6,"town"),map(3,6,6,"road")
+    local preview={id="NEXT",world={{id="ROAD",def=road,ox=6,oy=0}}}
+    local function checkpoint(g,force)
+        if force then coroutine.yield(g) end
+        return true
+    end
+    local work=coroutine.create(function()
+        return h.grid.new(town,5,2,2,2,checkpoint,false,nil,false,nil,nil,nil,nil,preview)
+    end)
+    local ok,g=coroutine.resume(work)
+    assert(ok and g.predicting and not h.tiles._pairs.road and not g.sampled)
+    g.predicting=nil
+    local done,complete=coroutine.resume(work)
+    assert(done and complete==g and g.sampled and g.sources.road==h.tiles._pairs.road)
+end
+
+-- The host spends the entering draw on the map change. The following
+-- terrain slice should see just the latest quarter-tile camera step.
+do
+    local h=newHost()
+    local maps={TOWN=map(2,24,20,"p"),ROAD=map(3,24,40,"p")}
+    h.world.WORLD_HOPS=2
+    function h.world.computeWorld(_,id)
+        if id=="TOWN" then return {{id="ROAD",def=maps.ROAD,ox=0,oy=-40}} end
+        return {{id="TOWN",def=maps.TOWN,ox=0,oy=40}}
+    end
+    function h.terrain.draw(_,g)
+        for _=1,130 do
+            h.time=h.time+.001
+            if g.checkpoint then g.checkpoint(g) end
+        end
+    end
+    local function draw(z)
+        return h.scenery.acquire(maps[h.world.current],11.5,z,32,24,false,maps,nil,1)
+    end
+    h.world.world=h.world.computeWorld(maps,"TOWN")
+    local town=draw(.75)
+    local initial=h.builds
+    assert(draw(.5)==town and draw(.25)==town and h.builds>initial,"road preview did not start")
+    h.world.current,h.world.world="ROAD",h.world.computeWorld(maps,"ROAD")
+    local before,builds=h.time,h.builds
+    local active,_,view=draw(40)
+    assert(active==town and view.dz==-40 and h.time==before,"terrain ran on the entering draw")
+    assert(draw(39.75)==town and h.builds==builds,"unfinished preview was replaced")
+    -- The 140 ms field cost spread over 4.4 tiles at .25 tiles/draw
+    -- takes eight 1 ms chunks. Counting the skipped step takes sixteen.
+    local chunks=math.floor((h.time-before)*1000+.5)
+    assert(chunks==8,"unexpected terrain work after a crossing: "..chunks.." ms")
+    -- A much larger previous town must not inflate the next draw either.
+    town.peak=.350
+    before=h.time
+    assert(draw(39.5)==town and h.time-before<.010,"carried the town's full build cost onto the road")
+end
+
+-- A resident road gives a quarter-tile approach enough draws to build
+-- the whole town once. Keep that patch to the end of the street.
+do
+    local h=newHost()
+    local maps={ROAD=map(3,40,20,"p"),TOWN=map(2,56,36,"p")}
+    h.world.WORLD_HOPS=2
+    function h.world.computeWorld(_,id)
+        if id=="ROAD" then return {{id="TOWN",def=maps.TOWN,ox=40,oy=-8}} end
+        return {{id="ROAD",def=maps.ROAD,ox=-40,oy=8}}
+    end
+    local function draw(x,z)
+        return h.scenery.acquire(maps[h.world.current],x,z,32,24,false,maps,nil,1)
+    end
+    h.world.current,h.world.world="ROAD",h.world.computeWorld(maps,"ROAD")
+    local road=draw(27.75,10)
+    assert(road.resident and not road.window)
+    local initial=h.builds
+    for x=28,39.75,.25 do assert(draw(x,10)==road) end
+    assert(h.builds>initial,"town preview did not start on the road")
+    local ready=h.builds
+    h.world.current,h.world.world="TOWN",h.world.computeWorld(maps,"TOWN")
+    assert(draw(0,18)==road)
+    local town=draw(.25,18)
+    assert(town.def==maps.TOWN and town.resident and town.window,"preview covered only the entrance")
+    for x=.5,55.75,.25 do assert(draw(x,18)==town) end
+    assert(h.builds==ready,"rebuilt a street in the prepared town")
+    for x=55.5,10,-.25 do assert(draw(x,18)==town) end
+    assert(h.builds==ready,"ignored the overlap on a return toward the entrance")
+    for x=9.75,6,-.25 do assert(draw(x,18)==town) end
+    assert(h.builds>ready,"missed the return trip")
+end
+
+-- A fast trip down a street with opposing exits can still turn inland.
+-- Wait until the player reaches the last 15 tiles to predict the exit.
+do
+    local h=newHost()
+    local maps={WEST=map(3,24,20,"p"),TOWN=map(2,48,32,"p"),EAST=map(3,24,20,"p")}
+    h.world.WORLD_HOPS=2
+    function h.world.computeWorld(_,id)
+        if id=="TOWN" then
+            return {{id="WEST",def=maps.WEST,ox=-24,oy=6},{id="EAST",def=maps.EAST,ox=48,oy=6}}
+        end
+        return {{id="TOWN",def=maps.TOWN,ox=id=="EAST" and -48 or 24,oy=-6}}
+    end
+    local function draw(x)
+        return h.scenery.acquire(maps.TOWN,x,16,32,24,false,maps,nil,4)
+    end
+    h.world.world=h.world.computeWorld(maps,"TOWN")
+    for _=1,6 do draw(24) end
+    local town=draw(24)
+    assert(town.resident and town.window)
+    local before=h.builds
+    for x=25,32 do assert(draw(x)==town and h.builds==before,"early preview at gap "..(48-x)) end
+    assert(draw(33)==town and h.builds>before,"missed the exit at 15 tiles")
+end
+
+-- The fast ride north into a town, then west onto a short side road.
+-- The incoming grid must reach far enough past the corner to stage a
+-- handoff without losing the opposite town edge or enlarging the window.
+do
+    local h=newHost()
+    local maps={SOUTH=map(3,24,40,"p"),TOWN=map(2,48,40,"p"),WEST=map(3,48,24,"p"),
+        NORTH=map(3,24,40,"p"),GATE=map(3,16,12,"p")}
+    local function link(id,x,z) return {id=id,def=maps[id],ox=x,oy=z} end
+    h.world.WORLD_HOPS=2
+    function h.world.computeWorld(data,id)
+        assert(data==maps)
+        if id=="SOUTH" then return {link("TOWN",-12,-40)} end
+        if id=="TOWN" then return {link("SOUTH",12,40),link("NORTH",12,-40),link("WEST",-48,10)} end
+        assert(id=="WEST")
+        return {link("TOWN",48,-10),link("GATE",8,-12)}
+    end
+    local function enter(id)
+        h.world.current,h.world.world=id,h.world.computeWorld(maps,id)
+    end
+    local function ride(x,z)
+        local g,m,r=h.scenery.acquire(maps[h.world.current],x,z,32,24,false,maps,nil,4)
+        assert(g and m and g.painted and not g.released)
+        if r then x,z=x+r.dx,z+r.dz end
+        assert(math.abs(x-g.cx)<7.4+(g.extraX or 0) and math.abs(z-g.cz)<7.4+(g.extraZ or 0))
+        return g,r
+    end
+    enter("SOUTH")
+    local road=ride(11.5,10.75)
+    for z=9,0,-1 do assert(ride(11.5,z+.75)==road) end
+    enter("TOWN")
+    local old,view=ride(23.5,39.75)
+    assert(old==road and view.dx==-12 and view.dz==-40)
+    local town=ride(23.5,38.75)
+    assert(road.released and town.def==maps.TOWN and town.resident)
+    assert(town.extraX+town.extraZ<=40 and town.cx-town.extraX==-7 and town.cx+town.extraX>=43)
+    for z=37,24,-1 do assert(ride(23.5,z+.75)==town) end
+    local before=h.builds
+    assert(ride(22.5,24.75)==town and h.builds>before,"missed the first turn toward the side exit")
+    for x=21,0,-1 do assert(ride(x+.5,24.75)==town) end
+    local ready=h.builds
+    enter("WEST")
+    old,view=ride(47.5,14.75)
+    assert(old==town and view.dx==-48 and view.dz==10)
+    local west=ride(46.5,14.75)
+    assert(west.def==maps.WEST and town.released and h.builds==ready,"rebuilt the prepared road at the seam")
+    assert(west.window.sx==24 and west.window.sz==12 and west.resident,"kept padding on the wrong exits")
+    assert(west.rx==37 and west.rz==41 and west.originX==-60 and west.originZ==-30)
+    for x=45,0,-1 do assert(ride(x+.5,14.75)==west) end
+    assert(h.builds==ready,"short road unexpectedly slid")
+end
+
+-- Trim the entrance on a short northbound road but retain the forward
+-- exit. A long road must use the same bounds on the first and later slides.
+for _,length in ipairs({40,160}) do
+    local h=newHost()
+    local maps={TOWN=map(1,24,20,"p"),ROAD=map(3,24,length,"p"),END=map(1,24,20,"p")}
+    h.world.WORLD_HOPS=2
+    function h.world.computeWorld(_,id)
+        if id=="TOWN" then return {{id="ROAD",def=maps.ROAD,ox=0,oy=-length}} end
+        assert(id=="ROAD")
+        return {{id="TOWN",def=maps.TOWN,ox=0,oy=length},{id="END",def=maps.END,ox=0,oy=-20}}
+    end
+    local function draw(z)
+        return assert(h.scenery.acquire(maps[h.world.current],11.5,z,32,24,false,maps,nil,4))
+    end
+    h.world.world=h.world.computeWorld(maps,"TOWN")
+    for _=1,6 do draw(10.75) end
+    for z=9,0,-1 do draw(z+.75) end
+    h.world.current,h.world.world="ROAD",h.world.computeWorld(maps,"ROAD")
+    draw(length-.25)
+    local road=draw(length-1.25)
+    assert(road.def==maps.ROAD)
+    local w=road.window
+    assert(w.z0-w.sz==-12 and w.z1+w.sz==(length==40 and length or length+12))
+    for z=length-2,34,-1 do
+        local g=draw(z-.25)
+        assert(g.window.z0==w.z0 and g.window.z1==w.z1 and math.abs(g.cz-z+.25)<g.extraZ+7.4)
+    end
+    if length==40 then assert(road.resident and not road.released,"short road restarted")
+    else assert(not road.resident and road.released,"long road never advanced") end
+end
+
+-- A cold entrance can cover a fast start in town without giving up
+-- coverage across the exit. A revision must still rebuild synchronously.
+do
+    local h=newHost()
+    local town=map(2,60,40,"p")
+    h.world.world={{def=map(3,24,40,"p"),ox=-24,oy=0}}
+    local g=h.scenery.acquire(town,4.5,17.75,32,24,false,nil,nil,1)
+    assert(g.cx-g.extraX==0 and g.cx+g.extraX==20 and g.extraZ==0)
+    town.midLayout._revision=2
+    local edited=h.scenery.acquire(town,4.5,17.75,32,24,false,nil,nil,4)
+    assert(g.released and edited.painted and edited.revision==2 and edited.extraX==5)
+end
+
+-- A fast initial expansion has room to spread work while still inside
+-- the covered street. Resume full slices as that overlap runs out.
+do
+    local h=newHost()
+    local town=map(2,60,40,"p")
+    h.world.world={{def=map(3,24,40,"p"),ox=-24,oy=0}}
+    function h.terrain.draw(_,g)
+        for _=1,190 do
+            h.time=h.time+.001
+            if g.checkpoint then g.checkpoint(g) end
+        end
+    end
+    local function draw(x)
+        return h.scenery.acquire(town,x,17.75,32,24,false,nil,nil,4)
+    end
+    local entrance=draw(4.5)
+    for x=5.5,17.5 do
+        local before=h.time
+        assert(draw(x)==entrance)
+        if x<17.5 then assert(h.time-before<.011,"spent full budget inside the strip")
+        else assert(h.time-before>=.011,"did not catch up near the end of the strip") end
+    end
+    local last
+    for x=18.5,26.5 do last=draw(x) end
+    assert(last.resident and last.window and entrance.released,"missed the town handoff")
 end
 
 -- Vermilion at survey zoom: the town and its neighbours need five tile sheets,
