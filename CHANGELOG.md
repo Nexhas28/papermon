@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.13.2
+
+- In FireRed and LeafGreen, the wooden partitions in Saffron City’s Fighting Dojo now stand upright. The scrolls hang on the back wall, the flower sits in its vase, and the entrance pedestals have round stone tops. (@Nexhas28)
+
 ## 1.13.1
 
 - The missing **Standing Grass** option is now available in FireRed and LeafGreen on mobile devices that support instanced drawing, including in compact mode. Turn it on under **Options → Papermon → Standing Grass**. (@Nexhas28)
