@@ -25,7 +25,7 @@ local function newHost()
         timer={getTime=function() return h.time end},
         graphics={
             newCanvas=function()
-                h.builds,h.time=h.builds+1,h.time+.010
+                h.builds,h.time=h.builds+1,h.time+(h.canvasCost or .010)
                 if h.allocating then h.allocating() end
                 return {setFilter=noop,release=noop,getDimensions=function() return 64,64 end}
             end,
@@ -196,11 +196,12 @@ do
         return h.scenery.acquire(maps[h.world.current],x,z,32,24,false,maps,nil,1)
     end
     h.world.current,h.world.world="ROAD",h.world.computeWorld(maps,"ROAD")
-    local road=draw(27.75,10)
+    local road=draw(24.5,10)
     assert(road.resident and not road.window)
     local initial=h.builds
-    for x=28,39.75,.25 do assert(draw(x,10)==road) end
-    assert(h.builds>initial,"town preview did not start on the road")
+    assert(draw(24.75,10)==road and h.builds==initial)
+    assert(draw(25,10)==road and h.builds>initial,"missed the extra lead for a whole town")
+    for x=25.25,39.75,.25 do assert(draw(x,10)==road) end
     local ready=h.builds
     h.world.current,h.world.world="TOWN",h.world.computeWorld(maps,"TOWN")
     assert(draw(0,18)==road)
@@ -212,6 +213,63 @@ do
     assert(h.builds==ready,"ignored the overlap on a return toward the entrance")
     for x=9.75,6,-.25 do assert(draw(x,18)==town) end
     assert(h.builds>ready,"missed the return trip")
+end
+
+-- Leave a resident town westward at normal speed. The old town covers
+-- several tiles of the road, so a long build can cross the seam without
+-- a burst of work on approach. Odd dimensions must cover both ends.
+do
+    local h=newHost()
+    local maps={TOWN=map(2,48,40,"p"),WEST=map(3,49,25,"p")}
+    h.world.WORLD_HOPS=2
+    function h.world.computeWorld(_,id)
+        if id=="TOWN" then return {{id="WEST",def=maps.WEST,ox=-49,oy=8}} end
+        return {{id="TOWN",def=maps.TOWN,ox=49,oy=-8}}
+    end
+    function h.terrain.draw(_,g)
+        if g.def~=maps.WEST then return end
+        for _=1,300 do
+            h.time=h.time+.001
+            g.checkpoint(g)
+        end
+    end
+    local function draw(x)
+        local id=h.world.current
+        return h.scenery.acquire(maps[id],x,id=="TOWN" and 20 or 12,32,24,false,maps,nil,1)
+    end
+    h.world.world=h.world.computeWorld(maps,"TOWN")
+    for _=1,8 do draw(12.25) end
+    local town=draw(12.25)
+    assert(town.window and town.resident)
+    town.peak=.340
+    for x=12,.25,-.25 do
+        local before=h.time
+        assert(draw(x)==town)
+        if x==3.75 then
+            assert(h.time>before and h.time-before<.0065,"rushed a covered westward approach")
+        end
+    end
+    local builds=h.builds
+    h.world.current,h.world.world="WEST",h.world.computeWorld(maps,"WEST")
+    local old,_,view=draw(49)
+    assert(old==town and view.dx==-49 and view.dz==8)
+    local road
+    for x=48.75,0,-.25 do
+        local before=h.time
+        local g,_,r=draw(x)
+        if x==48.75 then
+            assert(h.time>before and h.time-before<.0075,"lost the extra coverage at the seam")
+        end
+        assert(g and not g.released and g.painted)
+        if r then assert(g==town and x>=43)
+        else
+            road=road or g
+            assert(g==road and g.def==maps.WEST and math.abs(x-g.cx)<=g.extraX+5)
+        end
+    end
+    assert(road.resident and road.extraX==20 and road.extraZ==8)
+    assert(not road:at(-18,-18).distant,"trimmed a visible desktop corner")
+    assert(h.builds==builds+1 and town.released,"road restarted instead of finishing the pending field")
 end
 
 -- A fast trip down a street with opposing exits can still turn inland.
@@ -235,7 +293,23 @@ do
     assert(town.resident and town.window)
     local before=h.builds
     for x=25,32 do assert(draw(x)==town and h.builds==before,"early preview at gap "..(48-x)) end
+    -- Planning a connection can itself consume most of a prediction
+    -- slice. Only the time left should be spent on the new geometry.
+    h.canvasCost=.001
+    local compute=h.world.computeWorld
+    function h.world.computeWorld(data,id,hops)
+        if id=="EAST" and hops==2 then h.time=h.time+.005 end
+        return compute(data,id)
+    end
+    function h.terrain.draw(_,g)
+        for _=1,40 do
+            h.time=h.time+.00025
+            g.checkpoint(g)
+        end
+    end
+    local began=h.time
     assert(draw(33)==town and h.builds>before,"missed the exit at 15 tiles")
+    assert(h.time-began<.0085,"connection planning exceeded the first prediction slice")
 end
 
 -- The fast ride north into a town, then west onto a short side road.
@@ -274,9 +348,20 @@ do
     assert(road.released and town.def==maps.TOWN and town.resident)
     assert(town.extraX+town.extraZ<=40 and town.cx-town.extraX==-7 and town.cx+town.extraX>=43)
     for z=37,24,-1 do assert(ride(23.5,z+.75)==town) end
+    function h.terrain.draw(_,g)
+        if g.def~=maps.WEST then return end
+        for _=1,600 do
+            h.time=h.time+.00025
+            g.checkpoint(g)
+        end
+    end
     local before=h.builds
     assert(ride(22.5,24.75)==town and h.builds>before,"missed the first turn toward the side exit")
-    for x=21,0,-1 do assert(ride(x+.5,24.75)==town) end
+    for x=21,0,-1 do
+        local began=h.time
+        assert(ride(x+.5,24.75)==town)
+        if x==9 then assert(h.time>began and h.time-began<.0085,"rushed the covered side exit") end
+    end
     local ready=h.builds
     enter("WEST")
     old,view=ride(47.5,14.75)
@@ -340,8 +425,10 @@ do
     local town=map(2,60,40,"p")
     h.world.world={{def=map(3,24,40,"p"),ox=-24,oy=0}}
     function h.terrain.draw(_,g)
-        for _=1,190 do
-            h.time=h.time+.001
+        -- With two 10 ms canvas allocations, a 238 ms expansion needs
+        -- some of the early headroom to finish before the guard.
+        for _=1,872 do
+            h.time=h.time+.00025
             if g.checkpoint then g.checkpoint(g) end
         end
     end
@@ -356,7 +443,11 @@ do
         else assert(h.time-before>=.011,"did not catch up near the end of the strip") end
     end
     local last
-    for x=18.5,26.5 do last=draw(x) end
+    for x=18.5,26.5 do
+        local before=h.time
+        last=draw(x)
+        assert(h.time-before<1/60,"left a burst for the last covered tile")
+    end
     assert(last.resident and last.window and entrance.released,"missed the town handoff")
 end
 

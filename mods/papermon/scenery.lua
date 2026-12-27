@@ -180,6 +180,9 @@ local function geometry(g,interior)
         end
     end
     Terrain.draw(m,g,g.checkpoint and active)
+    -- All placements are known now. Build missing prototypes within
+    -- the normal geometry slices, before the forced terrain upload yield.
+    if g.checkpoint and Instances.stage then Instances.stage(g) end
     if m.hasGlass or #m.indices>768 then m:partition(g,8,S.compact)
     elseif not S.compact then m:reverse() end
     g:prepareContact()
@@ -342,6 +345,13 @@ local function construct(def,x,z,rx,rz,checkpoint,interior,maps,window,preview,l
                 x,z,extraX,extraZ,inset=mx,mz,hx-5,hz-5,5
             else
                 extraX,extraZ=padX,padZ
+                -- A well-covered town departure can use the same five
+                -- tiles of the guard as a short travel window. Round up
+                -- on odd layouts so both ends stay within five tiles.
+                if preview and preview.roadOverlap and (layout.width>10 or layout.height>10) then
+                    extraX=math.max(0,math.ceil(layout.width/2)-5)
+                    extraZ=math.max(0,math.ceil(layout.height/2)-5)
+                end
                 x,z=cx,cz
             end
             resident=extraX+extraZ>0
@@ -428,7 +438,9 @@ local function construct(def,x,z,rx,rz,checkpoint,interior,maps,window,preview,l
     if checkpoint then
         checkpoint(g)
         m.prepared=assert(m:upload(spare,g),"empty field mesh")
-        if Instances.stage then Instances.stage(g) end
+        -- Resident fields don't recycle CPU vertex or index arrays.
+        -- Release them before a prepared neighbour waits at the seam.
+        if g.resident then m={prepared=m.prepared} end
         if g.stage then g:stage() end
     else
         g.buildTime=now()-started
@@ -580,7 +592,12 @@ local function desktopBudget(dist,limit,speed,budget,cost)
     -- A nearly complete prediction may be leaving a much larger town.
     -- Carry the normal preview budget across the seam. The remaining
     -- distance below can still demand a larger slice near the guard.
-    if pending.arrived and pace<=.25 then slice=math.min(slice,.008) end
+    if pending.arrived and pace<=.25 then
+        -- Crossing the map boundary doesn't consume the full town
+        -- overlap. Keep the smaller slices until its last dozen draws.
+        local covered=pending.roadOverlap and limit-dist>=12*pace
+        slice=math.min(slice,covered and .006 or .008)
+    end
     -- A late start or a sheet wait can leave fewer draws. As the edge
     -- approaches, divide the unfinished work (at least 12 ms for the
     -- tail) over those draws. Keep the normal pace on a sideways step.
@@ -607,10 +624,15 @@ local function windowBudget(x,z,dist)
             -- up at the usual rate after a turn or a decoder delay.
             local dx,dz=x-pending.x,z-pending.z
             if pending.waited then
-                cap=math.max(cap,.010)
+                -- A decoder delay can consume half the strip. Recover
+                -- another millisecond once the camera leaves it.
+                cap=math.max(cap,dist>0 and .011 or .010)
             elseif dz==0 and (active.extraX or 0)-math.abs(x-active.cx)>=3
                 or dx==0 and (active.extraZ or 0)-math.abs(z-active.cz)>=3 then
-                cap=math.min(cap,.009)
+                -- A large expansion needs most of the available draws.
+                -- Leave 1.5 ms of its cap free for other work while
+                -- the strip still fits. Smaller windows keep 9 ms.
+                cap=math.min(cap,math.max(.009,cap-.0015))
             end
         end
     end
@@ -635,7 +657,7 @@ local function windowBudget(x,z,dist)
     end
     return S.mobile and math.max(.004,budget) or budget
 end
-local function advance(dist,limit,x,z,world)
+local function advance(dist,limit,x,z,world,started)
     -- Keep the normal budget near the centre. Spend a little more on
     -- each approach frame instead of deferring the backlog to the edge.
     local budget=S.compact and .0032 or .00112+math.max(0,dist-3)*.00056
@@ -648,10 +670,24 @@ local function advance(dist,limit,x,z,world)
         local step=pending.x and math.max(math.abs(x-pending.x),math.abs(z-pending.z))
             or math.max(math.abs(p.dx),math.abs(p.dz))
         budget=(p.turning or p.gap<=12) and pending.cap or .008
-        if not pending.waited and not p.turning and step>0 then
+        if pending.exitCap and not pending.waited and p.gap<=12 and p.gap>5 then
+            -- A long turn has a reserved strip beyond the seam and
+            -- a separate catch-up cap there. Use the ordinary approach
+            -- slice for the middle of the turn, as on a straight exit.
+            budget=math.min(budget,.008)
+        elseif p.earlyTown and step>0 and step<=.25 and p.gap>=8*step then
+            -- The longer approach covers a short decoder wait as well.
+            -- Keep the extra headroom while generating the street mesh.
+            budget=p.gap>=30*step and .005 or .006
+        elseif not pending.waited and not p.turning and step>0 then
+            local remaining=p.gap+(p.roadOverlap or 0)
             if p.overlap and p.gap>5 then
                 budget=math.min(budget,.008)
-            elseif not pending.cap and p.gap>=20*step or pending.cap and pending.cap<=.009 and p.gap>12 then
+            elseif p.roadOverlap and step<=.25 and remaining>=30*step then
+                -- With enough overlap to finish on the other side,
+                -- leave headroom during the allocation-heavy floor pass.
+                budget=.005
+            elseif not pending.cap and remaining>=20*step or pending.cap and pending.cap<=.009 and p.gap>12 then
                 budget=.006
             end
         end
@@ -671,7 +707,7 @@ local function advance(dist,limit,x,z,world)
         end
     end
     pending.distance,pending.x,pending.z=dist,x,z
-    local started=now()
+    started=started or now()
     pending.untilTime=dist>=limit and math.huge or started+budget
     local ok,g,m=coroutine.resume(pending.thread)
     if not ok then cancel(); error(g) end
@@ -712,7 +748,8 @@ local function approachMap(x,z,rx,rz,maps,fast)
     -- point straight at a connection even when the player turns inland.
     local through=rush and w and (dx~=0 and w.throughX or dz~=0 and w.throughZ)
     local horizon=tonumber(active.def.mapType)==3 and 30 or turning and 24 or through and 15 or 18
-    if gap>math.min(horizon,step*48) or distance(active,ex,ez)>6 then return end
+    local early=not fast and active.resident and tonumber(active.def.mapType)==3 and step<=.25
+    if gap>math.min(horizon,step*(early and 60 or 48)) or distance(active,ex,ez)>6 then return end
     local link
     for _,n in ipairs(active.world) do
         local other=n.def and n.def.midLayout
@@ -727,12 +764,17 @@ local function approachMap(x,z,rx,rz,maps,fast)
     end
     if not link then return end
     local def=link.def
-    -- When doubling back, count the part of the entrance still covered
-    -- by this town. A short reversal needn't allocate a second atlas.
-    if not fast and w and w.entrance==def and active.resident then
+    -- A resident road has no patches left to schedule. Allow twelve
+    -- more draws for the larger town field, including its cold sheets.
+    local earlyTown=gap>48*step
+    if earlyTown and (tonumber(def.mapType)>2 or not fitsTown(def.midLayout)) then return end
+    -- This much of the exit is still covered by the current town. On
+    -- a return journey a short reversal needn't allocate another atlas.
+    local covered
+    if not fast and w and active.resident then
         local overlap=dx~=0 and active.extraX-math.abs(ex-active.cx) or active.extraZ-math.abs(ez-active.cz)
-        local covered=math.max(0,overlap+margin-.5)
-        if gap>math.max(24*step,48*step-covered) then return end
+        covered=math.max(0,overlap+margin-.5)
+        if w.entrance==def and gap>math.max(24*step,48*step-covered) then return end
     end
     -- Never start a blocking sheet load for a guess.
     local tiles=Tiles._pairs[def.midLayout.pair or def.pair]
@@ -747,6 +789,13 @@ local function approachMap(x,z,rx,rz,maps,fast)
             local town=active.resident and gap>=40*step and tonumber(def.mapType)<=2 and fitsTown(def.midLayout)
             local wide=fast or town or active.window and not (tonumber(def.mapType)==3 and residentSize(def.midLayout,rx,rz,true))
             local preview={id=link.id,world=world,ox=link.ox,oz=link.oy,dx=dx,dz=dz,rush=rush,gap=gap,turning=turning}
+            preview.earlyTown=earlyTown
+            -- The old town still covers part of the road after crossing.
+            -- Count that time only for a long, steady approach to a
+            -- resident road, reserving a draw for the host at the seam.
+            if covered and not wide and tonumber(def.mapType)==3 and gap>=40*step and covered>=12*step then
+                preview.roadOverlap=covered-step
+            end
             -- A town window reaching well down the next road can start
             -- with smaller slices even if we first see the exit up close.
             preview.overlap=rush and w and (turning or gap<=12) and distance(active,ex+dx*10,ez+dz*10)<=6
@@ -761,6 +810,9 @@ local function approachMap(x,z,rx,rz,maps,fast)
 end
 
 local function predict(x,z,rx,rz,maps,fast)
+    -- Finding the exit and computing its connected layouts are part
+    -- of the first slice, even before the builder coroutine starts.
+    local started=now()
     local p=pending and pending.preview
     if p then
         local g=pending.grid
@@ -778,7 +830,7 @@ local function predict(x,z,rx,rz,maps,fast)
         p=approachMap(x,z,rx,rz,maps,fast)
     end
     if not p then return end
-    if not pending.ready then advance(0,margin,x-p.ox,z-p.oz) end
+    if not pending.ready then advance(0,margin,x-p.ox,z-p.oz,nil,started) end
     if not pending then return end
     pinSources(pending.grid)
     return true
@@ -870,6 +922,7 @@ function S.acquire(def,x,z,width,height,force,maps,requestedDepth,frameSpeed)
                 else
                     pending.preview=nil
                     pending.arrived=true
+                    pending.roadOverlap=p.roadOverlap
                     pending.grid.predicting=nil
                     -- The host consumes the first draw on the new map.
                     -- Don't charge the following slice for two steps.

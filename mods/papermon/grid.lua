@@ -414,8 +414,7 @@ end
 -- switch can erase render targets without changing dimensions, tile IDs or
 -- texture references. Replay the already-batched atlas and illumination
 -- before sampling them. It also picks up in-place palette edits.
-function Grid:paint(force)
-    self:occlusion(force)
+local function paintAtlas(self,force)
     local changed=false
     for ts,b in pairs(self.batches) do
         if (ts._papermonFlips or 0)~=(b.lastFlips or 0) then changed=true; break end
@@ -458,6 +457,12 @@ function Grid:paint(force)
     G.setBlendMode("alpha")
     paintTrim(self)
     self.painted=true
+end
+function Grid:paint(force)
+    -- A staged outdoor atlas can be current before its mask exists.
+    -- Always prepare the mask before the atlas cache can return early.
+    self:occlusion(force)
+    paintAtlas(self,force)
 end
 -- Marine exteriors are classified by their water and quay tileset.
 -- Their indoor script flag controls transitions and music only.
@@ -717,7 +722,7 @@ function Grid.new(def,cx,cz,rx,rz,checkpoint,compact,fringe,trim,maps,parent,mar
     if checkpoint then
         local ok,lake,inland=pcall(prepareGrid,g,fringe)
         if not ok then g:release();error(lake,0) end
-        return fillGrid(g,tiles,trim,lake,inland,previous)
+        return fillGrid(g,tiles,trim,lake,inland,previous,preview)
     end
     local ok,result=pcall(populate,g,tiles,fringe,trim,previous)
     if not ok then g:release();error(result,0) end
@@ -794,11 +799,15 @@ prepareGrid=function(g,fringe)
     g.samplingPlan=samplingPlan(g,fringe)
     return lake,inland
 end
-fillGrid=function(g,tiles,trim,lake,inland,previous)
+fillGrid=function(g,tiles,trim,lake,inland,previous,preview)
     local def,compact,checkpoint,sources,hostPrimary=g.def,g.compact,g.checkpoint,g.sources,g.hostPrimary
     local s=g.survey or g
     local prior=not trim and overlap(g,previous)
-    if checkpoint and g.outdoor and not g.compact and not g.predicting and previous and previous.def==def then
+    -- On a resident road the destination town can need sheets beyond
+    -- the host's warm rectangle. Sample its layout while they decode,
+    -- just as for a local expansion. Only queue real intersections.
+    local town=preview and preview.rush and previous and previous.resident and (tonumber(def.mapType) or 1)<=2
+    if checkpoint and g.outdoor and not g.compact and previous and (town or not g.predicting and previous.def==def) then
         checkpoint(g)
         primeSheets(g,s)
     end
@@ -834,7 +843,8 @@ fillGrid=function(g,tiles,trim,lake,inland,previous)
                 g.hostPairs[pair]=host
                 -- Layout sampling doesn't need the image. Keep doing it
                 -- while the worker decodes and the host uploads layers.
-                if g.queued and not Tiles._pairs[host] then
+                local native=town and Tiles._stream
+                if (g.queued or native and native.pending and native.pending[host]) and not Tiles._pairs[host] then
                     delayed=delayed or {}
                     delayed[#delayed+1],delayed[pair]=pair,true
                 elseif not bindSheet(g,pair) then return end
@@ -951,6 +961,8 @@ end
 -- Store fixture lighting at scene construction time. Its world-space
 -- footprint follows the object through camera pans and map transitions.
 function Grid:glow(x,z,rx,rz,r,g,b)
+    -- The renderer always sets lampPower to zero outdoors.
+    if self.outdoor then return end
     local list=self.radiance or {}
     list[#list+1]={x,z,rx,rz,r,g,b}
     self.radiance=list
@@ -1002,11 +1014,16 @@ function Grid:prepareContact()
 end
 function Grid:stage()
     if not self.checkpoint then return end
-    self:occlusion()
-    G.setCanvas()
-    G.setBlendMode("alpha")
-    self.checkpoint(self)
-    self:paint()
+    -- Raised shadows use a full RGBA mask. For resident outdoor fields
+    -- keep those batches ready and allocate the mask after commit frees
+    -- the previous one. Stage the usual single-channel mask as before.
+    if not (self.outdoor and self.resident and self.upperBatch and not self.compact) then
+        self:occlusion()
+        G.setCanvas()
+        G.setBlendMode("alpha")
+        self.checkpoint(self)
+    end
+    paintAtlas(self)
     G.setCanvas()
     G.setBlendMode("alpha")
     self.checkpoint(self)
