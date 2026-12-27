@@ -872,6 +872,53 @@ do
         for _,s in ipairs(scissors) do assert(not layerOf[s.canvas],"cleared a doll with the bounds of an earlier sprite") end
         host.ui.sidePic=ask
 
+        -- Another mod's back can show the whole body and tell where its feet are.
+        -- It stands on the ground where a sharper sprite stands, at its own size,
+        -- even through a frame the game skips it. FireRed's own back stays a close-up.
+        do
+            local Size=module("battlesize")
+            local measure,asked=Size.measure,0
+            local whole={getDimensions=function() return 64,64 end}
+            Size.measure=function(image,again)
+                if image==whole then asked=asked+1 end
+                assert(again,"trusted an earlier measure of a picture another mod draws into")
+                return {w=40,h=50,foot=0,rests={},sink=0}
+            end
+            local function screenRow(row)
+                local at
+                for _,q in ipairs(spans) do
+                    if q.side=="player" then at=q.y+(row-q[2])*q.h/(q[4]-q[2]) end
+                end
+                return assert(at,"did not show the player's Pokemon")
+            end
+            present,image={},{}
+            gate.animated=function() return true end
+            spans={}
+            runBattleFrame(0,1)
+            local ground=screenRow(112)
+            gate.animated=function() return false end
+            local feet,back=67,true
+            host.ui.sidePic=function(side)
+                if side then return back and {image=whole,feet=feet} or nil end
+                return {image=spriteImg}
+            end
+            Battle.leave()
+            spans={}
+            runBattleFrame(0,1)
+            assert(math.abs(screenRow(80-32+feet)-ground)<.01,"a whole body did not stand on the ground")
+            assert(asked==1,"did not measure a whole body")
+            back=false
+            spans={}
+            runBattleFrame(0,1)
+            assert(math.abs(screenRow(80-32+feet)-ground)<.01,"a whole body left the ground while the game skipped it")
+            back,feet=true,nil
+            spans={}
+            runBattleFrame(0,1)
+            assert(math.abs(screenRow(112)-720)<.01,"FireRed's own back was not a close-up")
+            Size.measure,host.ui.sidePic=measure,ask
+            Battle.leave()
+        end
+
         -- The add-on's own buttons take the place of the game's text in its menu,
         -- but not of what the game writes once the menu is done.
         local saveCursor,saveFrames,saveFont=host.window.cursorPx,host.ui.drawMenuFrames,host.frlg_font.draw

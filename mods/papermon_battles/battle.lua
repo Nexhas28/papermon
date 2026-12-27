@@ -454,19 +454,22 @@ end
 -- Measure the first visible frame so a flapping wing never changes the scale.
 -- Two foes of the same species can have different art, and Transform can
 -- change the personality used to pick a picture without changing the foe.
-local sized
-local function measure(image,sp,form,shiny,pid,mon)
-    if sized and sized.mon==mon and sized.sp==sp and sized.form==form and sized.shiny==shiny and sized.pid==pid then
-        return sized.box
+-- Each side keeps its own. Another mod may draw a new frame into a picture it
+-- drew before, so the picture is measured again rather than looked up.
+local sized={}
+local function measure(side,image,sp,form,shiny,pid,mon)
+    local s=sized[side]
+    if s and s.mon==mon and s.sp==sp and s.form==form and s.shiny==shiny and s.pid==pid then
+        return s.box
     end
     -- An error here would pass through the host's own drawing, which then gives
     -- up its layered picture until the game restarts.
-    local ok,box=pcall(Size.measure,image)
+    local ok,box=pcall(Size.measure,image,true)
     if not ok then
         print("[papermon_battles] Sprite size: "..tostring(box))
         box=false
     end
-    sized=box~=nil and {mon=mon,sp=sp,form=form,shiny=shiny,pid=pid,box=box}
+    sized[side]=box~=nil and {mon=mon,sp=sp,form=form,shiny=shiny,pid=pid,box=box}
     return box
 end
 
@@ -514,7 +517,16 @@ local function sidePic(original)
         if not sprite then
             local entry=original(back,ignore,sp,form,shiny,pid,mon)
             if target.open and entry and entry.image then
-                if not back then target.front=measure(entry.image,sp,form,shiny,pid,mon) end
+                if not back then target.front=measure("foe",entry.image,sp,form,shiny,pid,mon) end
+                -- Another mod's back can show the whole body. It tells where the
+                -- feet are, as a row of the picture counted like the game's 32,32.
+                -- That one stands on the ground like a sharper sprite.
+                if back and type(entry.feet)=="number" then
+                    target.whole=measure("own",entry.image,sp,form,shiny,pid,mon) or false
+                    target.feet=entry.feet
+                elseif back then
+                    target.whole=false
+                end
                 if drawing and not activeVm and type(entry.image)~="number" and entry.image.getDimensions then
                     local base=back and scratch.baseBack or scratch.baseFront
                     -- sp tells Unown's letters apart. The game places them all alike.
@@ -672,8 +684,10 @@ local failures=0
 -- so the hook goes with the first frame that has no battle in it.
 function Battle.leave()
     if target then release() end
-    pending,target,sized,speaking=nil,nil,nil,nil
+    pending,target,speaking=nil,nil,nil
+    sized.own,sized.foe=nil,nil
     seen.kind,seen.mon,seen.box=nil,nil,nil
+    seen.ownKind,seen.ownMon,seen.whole,seen.feet=nil,nil,nil,nil
     if unwrap then unwrap();unwrap=nil end
 end
 
@@ -1106,7 +1120,14 @@ function Battle.compose(ctx)
         local kind,shown=species("enemy",st.enemy)
         local mon=shown and shown.mon
         if target.front or seen.kind~=kind or seen.mon~=mon then seen.kind,seen.mon,seen.box=kind,mon,target.front end
-        local front,back=target.foe and target.foe.box or seen.box,target.own and target.own.box
+        -- So does a whole body on the player's side.
+        local ownKind,shownOwn=species("player",st.player)
+        local ownMon=shownOwn and shownOwn.mon
+        if target.whole~=nil or seen.ownKind~=ownKind or seen.ownMon~=ownMon then
+            seen.ownKind,seen.ownMon,seen.whole,seen.feet=ownKind,ownMon,target.whole or nil,target.feet
+        end
+        local whole=not target.own and seen.whole
+        local front,back=target.foe and target.foe.box or seen.box,target.own and target.own.box or whole or nil
         foeSpot.k=Size.fit(Size.foe,kind,front) or rivalSpot.k
         -- Its feet go on the ground, unless the game lets it float or fly.
         local floats=(Pics.elev[tonumber(kind) or 0] or 0)>0
@@ -1115,7 +1136,6 @@ function Battle.compose(ctx)
         -- A ball that catches a foe hangs in the air, and the foe rises to it.
         local _,center=Ui.battlerSpriteCenter("enemy",tonumber(kind),scratch.baseFront,0,false)
         if not target.foe and not held() then foeSpot.v=foeSpot.v-Battle.drop(foe,72-center) end
-        local ownKind,shownOwn=species("player",st.player)
         ownSpot.k=Size.fit(Size.own,ownKind,back) or dollSpot.k
         -- A close-up fills its frame at any height. Its cut has to stay hidden.
         cropSpot.k=max(3.2,min(6,Size.fit(Size.own,ownKind,closeUp) or throwSpot.k))
@@ -1124,8 +1144,12 @@ function Battle.compose(ctx)
         approach(cropSpot,dollSpot,shrunk(mine))
         local _,y=Ui.battlerSpriteCenter("player",tonumber(ownKind),scratch.baseBack,0,false)
         cropSpot.v=cropSpot.v-Battle.drop(mine,112-y)
+        -- A whole body from another mod has its feet where it says, and the game
+        -- shrinks it toward the middle of its picture like its own.
+        ownSpot.v=whole and y-32+seen.feet-Battle.drop(mine,seen.feet-32) or 112
         local far=foe.substitute and Anim.substituteImage("enemy") and rivalSpot or foeSpot
-        local own=mine.substitute and Anim.substituteImage("player") and dollSpot or target.own and ownSpot or cropSpot
+        local own=mine.substitute and Anim.substituteImage("player") and dollSpot
+            or (target.own or whole) and ownSpot or cropSpot
         -- FireRed aims at the middle of its sprites. On the player's side that is
         -- a close-up of the back, so aim at the chest of a full body instead.
         local sharp=far==foeSpot and target.foe
@@ -1171,8 +1195,10 @@ function Battle.compose(ctx)
                 back and back.h or 56,fallen,nil,bodyRect)
         end
         -- The text box hides what a stretched sprite would push into the ground.
-        -- A wing or a tail may still reach below the feet.
-        local lowest=own~=cropSpot and shrunk(mine)==0 and own.v+3+(own==ownSpot and back and back.foot or 0) or nil
+        -- A wing or a tail may still reach below the feet. A whole body from
+        -- another mod is not cut, like the foe's picture.
+        local lowest=own~=cropSpot and not (own==ownSpot and whole) and shrunk(mine)==0
+            and own.v+3+(own==ownSpot and back and back.foot or 0) or nil
         if not gone and used[body] then place(layers[body],own,nil,0,fallen or lowest,bodyRect) end
         effects(3,"front",ownAim,farAim)
         effects(4,"ball",dollSpot,rivalSpot)
