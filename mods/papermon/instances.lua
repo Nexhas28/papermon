@@ -59,11 +59,12 @@ I.disposeField=I.discard
 -- Only the colour pass needs distinct normals and tints at a crease.
 -- Share the position, wind material and atlas samples in the sun pass
 -- without changing the triangles, their order or their alpha tests.
-local function shadowMesh(shape)
+local function shadowMesh(shape,g)
     local cast=Mesh.new(unit)
     cast.texture=shape.texture
     local points,indices,byX,remap=cast.vertices,cast.indices,{},{}
     for i,v in ipairs(shape.vertices) do
+        if g.checkpoint and i%256==0 then g.checkpoint(g) end
         local list=byX[v[1]]
         if not list then
             list={}
@@ -83,7 +84,7 @@ local function shadowMesh(shape)
         end
     end
     for i,id in ipairs(shape.indices) do indices[i]=remap[id] end
-    return cast:upload()
+    return cast
 end
 local function buildModel(pool,build,g)
     local model=pool[build]
@@ -91,13 +92,22 @@ local function buildModel(pool,build,g)
         local shape=Mesh.new(unit)
         shape.solids={}
         build(shape)
-        shape:join()
+        if g.checkpoint then g.checkpoint(g) end
+        shape:join(g)
         shape.texture=g.texture
         if not g.compact then shape:reverse() end
-        model={bounds=Mesh.bounds(shape),mesh=shape:upload()}
+        local cast
         if shape.canopy and not g.compact and pool==models and G.drawInstanced and G.getSupported().instancing~=false then
+            cast=shadowMesh(shape,g)
+        end
+        -- Yield while both prototypes are CPU data. Once either mesh is
+        -- allocated, finish the pair and publish it without suspending.
+        local bounds=Mesh.bounds(shape)
+        if g.checkpoint then g.checkpoint(g) end
+        model={bounds=bounds,mesh=shape:upload()}
+        if cast then
             model.views={}
-            model.cast={mesh=shadowMesh(shape)}
+            model.cast={mesh=cast:upload()}
         end
         model.fieldOnly=shape.fieldOnly
         model.opaque=true

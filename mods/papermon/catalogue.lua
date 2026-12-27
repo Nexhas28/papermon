@@ -173,7 +173,7 @@ local function claim(g,x,z,c,rule,left,top,w,h,source)
         obj.art=cutout(obj,g,rule.art)
     end
     g.catalogue[#g.catalogue+1]=obj
-    local props={}
+    local props=rule.contents and {}
     for j=top,top+h-1 do
         for i=left,left+w-1 do
             local part=g:at(i,j)
@@ -186,7 +186,9 @@ local function claim(g,x,z,c,rule,left,top,w,h,source)
     end
     -- Claimed from inside the loops above, a prop now and then took the
     -- next cell too. LuaJIT 2.1 can compile that recursion wrongly.
-    for _,p in ipairs(props) do claim(g,p[1],p[2],p[3],p[4],p[1],p[2],1,1,"pattern") end
+    if props then
+        for _,p in ipairs(props) do claim(g,p[1],p[2],p[3],p[4],p[1],p[2],1,1,"pattern") end
+    end
     return obj
 end
 
@@ -279,19 +281,23 @@ end
 
 -- A fresh grid gets one index. Walk all anchors before assigning behaviour hints
 -- so a multi-row object can claim a hint above or beside its anchor.
-function C.scan(g)
+function C.scan(g,fresh)
     g.catalogue={}
     local cache,hints,shrubs={},{},{}
     local checkpoint=g.checkpoint
-    for z=g.z0,g.z1 do
-        if checkpoint then checkpoint(g) end
-        for x=g.x0,g.x1 do
-            if checkpoint and (x-g.x0)%16==0 then checkpoint(g) end
-            local c=g:at(x,z)
-            if c then
-                c.object,c.plantPart,c.underlay=nil,nil,nil
-                if g.pixel and not c.void and not g.outdoor and not g.cave and not venueKind[c.pair] then
-                    foliage(g,cache,x,z,c)
+    -- A newly sampled outdoor grid contains no object assignments,
+    -- even when some layout samples came from the previous patch.
+    if not fresh or not g.outdoor then
+        for z=g.z0,g.z1 do
+            if checkpoint then checkpoint(g) end
+            for x=g.x0,g.x1 do
+                if checkpoint and (x-g.x0)%16==0 then checkpoint(g) end
+                local c=g:at(x,z)
+                if c then
+                    c.object,c.plantPart,c.underlay=nil,nil,nil
+                    if g.pixel and not c.void and not g.outdoor and not g.cave and not venueKind[c.pair] then
+                        foliage(g,cache,x,z,c)
+                    end
                 end
             end
         end
@@ -334,7 +340,8 @@ function C.scan(g)
             end
         end
     end
-    for _,hint in ipairs(hints) do
+    for i,hint in ipairs(hints) do
+        if checkpoint and i%64==0 then checkpoint(g) end
         local x,z,c=unpack(hint)
         if not c.object and not c.underlay then
             local rule={key=string.format("mb_%02x",c.beh),label=C.behaviors[c.beh]}

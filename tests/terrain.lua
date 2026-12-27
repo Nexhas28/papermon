@@ -35,3 +35,47 @@ assert(claims==1,"expected one water claim, got "..claims)
 local order=table.concat(passes," ")
 assert(order=="polish join align finish stitch","unexpected terrain pass order: "..order)
 print("Verified dry and wet terrain cells and mesh finishing order")
+
+-- Reuse an actual gym's curved roof and textured walls in a shifted
+-- patch. Include a box with a hidden face and a changing neighbour.
+local loaded={}
+local function import(name)
+    if not loaded[name] then loaded[name]=assert(loadfile("mods/papermon/"..name..".lua"))({},import) end
+    return loaded[name]
+end
+local Mesh,Buildings=import("mesh"),import("buildings")
+local def={}
+local plan=modules.buildings
+plan.extend,plan.doorHeight=noop,Buildings.doorHeight
+function plan.detect(grid)
+    return {{type=6,x=2,z=3,w=7,d=5,doorX=5,panes={{width=grid.width}}}}
+end
+function plan.draw(mesh,b)
+    Buildings.draw(mesh,b)
+    mesh:box({10,0,2},{11,1,3},0x123456,nil,{[3]=true})
+end
+function plan.join(mesh,_,grid)
+    if grid.x0<0 then mesh:box({11,0,2},{12,1,3},0x456789) end
+end
+local function patch(x,width,previous,rows)
+    local blank={void=true,distant=true,mid=0}
+    local grid={def=def,outdoor=true,x0=x,x1=12,z0=x,z1=10,building={},sources={},key=g.key,
+        width=width,contact=noop,at=function() return blank end}
+    local mesh=Mesh.new({getDimensions=function() return 1097+x,823+x end},x,x)
+    mesh.recycled=rows
+    Terrain.draw(mesh,grid,previous)
+    return grid,mesh
+end
+local first,original=patch(-3,4)
+local nextGrid,reused=patch(1,4,first,original:recycle())
+local rebuilt,full=patch(1,4)
+assert(nextGrid.reusedBuildings==1 and not rebuilt.reusedBuildings)
+assert(nextGrid.structures[1].rear==rebuilt.structures[1].rear)
+assert(nextGrid.structures[1].envelope.front==rebuilt.structures[1].envelope.front)
+assert(#reused.vertices==#full.vertices and #reused.indices==#full.indices)
+for i,row in ipairs(full.vertices) do
+    for j=1,16 do assert(reused.vertices[i][j]==row[j],"changed vertex "..i..", component "..j) end
+end
+for i,index in ipairs(full.indices) do assert(reused.indices[i]==index,"changed index "..i) end
+assert(not patch(1,5,nextGrid).reusedBuildings,"reused a building whose cladding changed")
+print("Verified exact streamed building geometry and invalidation")

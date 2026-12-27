@@ -113,7 +113,33 @@ local function rearEdge(m,first,box)
     for i=box,#m.solids do rear=math.min(rear,m.solids[i].lo[3]) end
     return rear
 end
-local function build(m,g)
+-- B.draw depends on the fully surveyed building, including its foundation,
+-- cladding and roof. Party walls are joined separately after every building
+-- is in place. Ignore those links and the outputs of the previous draw.
+local derived={neighbors=true,geometry=true,rear=true,envelope=true,windows=true,firstVertex=true,lastVertex=true}
+local function samePlan(a,b,skip)
+    if a==b then return true end
+    if type(a)~="table" or type(b)~="table" then return false end
+    for k,v in pairs(a) do
+        if not (skip and skip[k]) and not samePlan(v,b[k]) then return false end
+    end
+    for k in pairs(b) do
+        if a[k]==nil and not (skip and skip[k]) then return false end
+    end
+    return true
+end
+local function building(m,g,b,previous)
+    if not g.def or g.resident or g.overlook then return B.draw(m,b) end
+    local old=previous and previous.def==g.def and not previous.released and previous.building[g.key(b.x,b.z)]
+    if old and old.geometry and old.geometry.kind==m.kind and samePlan(b,old,derived) then
+        b.geometry,b.envelope,b.windows=old.geometry,old.envelope,old.windows
+        g.reusedBuildings=(g.reusedBuildings or 0)+1
+        m:replayBuilding(b.geometry)
+    else
+        b.geometry=m:recordBuilding(B.draw,b)
+    end
+end
+local function build(m,g,previous)
     if Quay.terminal(m,g) then return end
     if not g.outdoor then return Interior.draw(m,g) end
     if g.marine and Deck.draw(m,g) then return end
@@ -168,7 +194,7 @@ local function build(m,g)
         b.doorHeight=B.doorHeight(b)
         local first,box=#m.vertices+1,#m.solids+1
         if g.checkpoint then g.checkpoint(g) end
-        B.draw(m,b)
+        building(m,g,b,previous)
         if g.checkpoint then g.checkpoint(g) end
         b.rear=rearEdge(m,first,box)
         if b==g.hostBuilding then b.firstVertex,b.lastVertex=first,#m.vertices end
@@ -221,11 +247,11 @@ local function build(m,g)
     Fences.join(g)
     if g.checkpoint then g.checkpoint(g) end
 end
-function T.draw(m,g)
+function T.draw(m,g,previous)
     m.ground,m.solids={},{}
     if g.outdoor or g.cave then g.bankHeight=Banks.rise(g) end
     if g.outdoor or g.cave then m.bankRuns={} end
-    build(m,g)
+    build(m,g,previous)
     m.bankRuns=nil
     Water.polish(m,g)
     if g.checkpoint then g.checkpoint(g) end

@@ -331,6 +331,7 @@ function Q.scan(m,g)
         for j=z,z+h-1 do for i=x,x+w-1 do maritime[g.key(i,j)]=kind end end
     end
     for z=g.z0,g.z1 do
+        if g.checkpoint then g.checkpoint(g) end
         for x=g.x0,g.x1 do
             local c=g:at(x,z)
             if c.pair=="general__rom_082d4b24" and not c.void then

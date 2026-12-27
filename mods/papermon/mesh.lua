@@ -97,9 +97,19 @@ function Mesh:artBand(a,b,light,region)
     end
 end
 
-local function faceCoords(self,ax,ay,az,bx,by,bz,cx,cy,cz,dx,dy,dz,u,v,w,h,l,color,kind)
+local function emitQuad(self,ax,ay,az,bx,by,bz,cx,cy,cz,dx,dy,dz,u,v,w,h,nx,ny,nz,k,r,g,bv)
     local verts,idx = self.vertices,self.indices
     local i,j = #verts,#idx
+    local s,t = (u-self.ox)*self.su,(v-self.oz)*self.sv
+    local ss,tt = s+w*self.su,t+h*self.sv
+    local l0,t0,r0,b0=min(s,ss),min(t,tt),max(s,ss),max(t,tt)
+    vertexCoords(self,i+1,ax,ay,az,s,t,nx,ny,nz,k,r,g,bv,l0,t0,r0,b0)
+    vertexCoords(self,i+2,bx,by,bz,ss,t,nx,ny,nz,k,r,g,bv,l0,t0,r0,b0)
+    vertexCoords(self,i+3,cx,cy,cz,ss,tt,nx,ny,nz,k,r,g,bv,l0,t0,r0,b0)
+    vertexCoords(self,i+4,dx,dy,dz,s,tt,nx,ny,nz,k,r,g,bv,l0,t0,r0,b0)
+    idx[j+1],idx[j+2],idx[j+3],idx[j+4],idx[j+5],idx[j+6]=i+1,i+2,i+3,i+1,i+3,i+4
+end
+local function faceCoords(self,ax,ay,az,bx,by,bz,cx,cy,cz,dx,dy,dz,u,v,w,h,l,color,kind)
     local ex,ey,ez = bx-ax,by-ay,bz-az
     local fx,fy,fz = dx-ax,dy-ay,dz-az
     local nx,ny,nz = fy*ez-fz*ey,fz*ex-fx*ez,fx*ey-fy*ex
@@ -111,15 +121,12 @@ local function faceCoords(self,ax,ay,az,bx,by,bz,cx,cy,cz,dx,dy,dz,u,v,w,h,l,col
     if color then
         r,g,bv = floor(color/65536)%256*l1/255, floor(color/256)%256*l1/255, color%256*l1/255
     end
-    local s,t = (u-self.ox)*self.su,(v-self.oz)*self.sv
-    local ss,tt = s+w*self.su,t+h*self.sv
-    local k = kind or self.kind
-    local l0,t0,r0,b0=min(s,ss),min(t,tt),max(s,ss),max(t,tt)
-    vertexCoords(self,i+1,ax,ay,az,s,t,nx,ny,nz,k,r,g,bv,l0,t0,r0,b0)
-    vertexCoords(self,i+2,bx,by,bz,ss,t,nx,ny,nz,k,r,g,bv,l0,t0,r0,b0)
-    vertexCoords(self,i+3,cx,cy,cz,ss,tt,nx,ny,nz,k,r,g,bv,l0,t0,r0,b0)
-    vertexCoords(self,i+4,dx,dy,dz,s,tt,nx,ny,nz,k,r,g,bv,l0,t0,r0,b0)
-    idx[j+1],idx[j+2],idx[j+3],idx[j+4],idx[j+5],idx[j+6]=i+1,i+2,i+3,i+1,i+3,i+4
+    local k=kind or self.kind
+    local model=self.recording
+    if model then
+        model[#model+1]={emitQuad,ax,ay,az,bx,by,bz,cx,cy,cz,dx,dy,dz,u,v,w,h,nx,ny,nz,k,r,g,bv}
+    end
+    emitQuad(self,ax,ay,az,bx,by,bz,cx,cy,cz,dx,dy,dz,u,v,w,h,nx,ny,nz,k,r,g,bv)
 end
 local function face(self,a,b,c,d,u,v,w,h,l,color,kind)
     return faceCoords(self,a[1],a[2],a[3],b[1],b[2],b[3],c[1],c[2],c[3],d[1],d[2],d[3],u,v,w,h,l,color,kind)
@@ -141,11 +148,25 @@ function Mesh:actorQuad(x,y,z,u,v,w,h,sx,sy,kind,gap,support)
     end
 end
 
+local function emitTriangle(self,ax,ay,az,bx,by,bz,cx,cy,cz,au,av,bu,bTexV,cu,cv,nx,ny,nz,k,r,g,bv,region)
+    local vs,is=self.vertices,self.indices
+    local i,j=#vs,#is
+    local l0,t0=(min(au,bu,cu)-self.ox)*self.su,(min(av,bTexV,cv)-self.oz)*self.sv
+    local r0,b0=(max(au,bu,cu)-self.ox)*self.su,(max(av,bTexV,cv)-self.oz)*self.sv
+    -- Connected facets can share a texture region. Clamping each sliver
+    -- independently shifts pixels at internal edges by up to half a texel.
+    if region then
+        l0,t0=(region[1]-self.ox)*self.su,(region[2]-self.oz)*self.sv
+        r0,b0=(region[3]-self.ox)*self.su,(region[4]-self.oz)*self.sv
+    end
+    vertexCoords(self,i+1,ax,ay,az,(au-self.ox)*self.su,(av-self.oz)*self.sv,nx,ny,nz,k,r,g,bv,l0,t0,r0,b0)
+    vertexCoords(self,i+2,bx,by,bz,(bu-self.ox)*self.su,(bTexV-self.oz)*self.sv,nx,ny,nz,k,r,g,bv,l0,t0,r0,b0)
+    vertexCoords(self,i+3,cx,cy,cz,(cu-self.ox)*self.su,(cv-self.oz)*self.sv,nx,ny,nz,k,r,g,bv,l0,t0,r0,b0)
+    is[j+1],is[j+2],is[j+3]=i+1,i+2,i+3
+end
 -- Use real triangles for mitres, corner tiles and pediments. A collapsed
 -- second triangle would otherwise lose its normal and can leave a lit seam.
 function Mesh:tri(a,b,c,au,av,bu,bTexV,cu,cv,l,rgb,kind,region)
-    local vs,is=self.vertices,self.indices
-    local i,j=#vs,#is
     local ex,ey,ez=b[1]-a[1],b[2]-a[2],b[3]-a[3]
     local fx,fy,fz=c[1]-a[1],c[2]-a[2],c[3]-a[3]
     local nx,ny,nz=fy*ez-fz*ey,fz*ex-fx*ez,fx*ey-fy*ex
@@ -157,18 +178,11 @@ function Mesh:tri(a,b,c,au,av,bu,bTexV,cu,cv,l,rgb,kind,region)
         r,g,bv=floor(rgb/65536)%256*r/255,floor(rgb/256)%256*g/255,rgb%256*bv/255
     end
     local k=kind or (rgb and -1 or self.kind)
-    local l0,t0=(min(au,bu,cu)-self.ox)*self.su,(min(av,bTexV,cv)-self.oz)*self.sv
-    local r0,b0=(max(au,bu,cu)-self.ox)*self.su,(max(av,bTexV,cv)-self.oz)*self.sv
-    -- Connected facets can share a texture region. Clamping each sliver
-    -- independently shifts pixels at internal edges by up to half a texel.
-    if region then
-        l0,t0=(region[1]-self.ox)*self.su,(region[2]-self.oz)*self.sv
-        r0,b0=(region[3]-self.ox)*self.su,(region[4]-self.oz)*self.sv
+    local model=self.recording
+    if model then
+        model[#model+1]={emitTriangle,a[1],a[2],a[3],b[1],b[2],b[3],c[1],c[2],c[3],au,av,bu,bTexV,cu,cv,nx,ny,nz,k,r,g,bv,region}
     end
-    vertex(self,i+1,a,(au-self.ox)*self.su,(av-self.oz)*self.sv,nx,ny,nz,k,r,g,bv,l0,t0,r0,b0)
-    vertex(self,i+2,b,(bu-self.ox)*self.su,(bTexV-self.oz)*self.sv,nx,ny,nz,k,r,g,bv,l0,t0,r0,b0)
-    vertex(self,i+3,c,(cu-self.ox)*self.su,(cv-self.oz)*self.sv,nx,ny,nz,k,r,g,bv,l0,t0,r0,b0)
-    is[j+1],is[j+2],is[j+3]=i+1,i+2,i+3
+    emitTriangle(self,a[1],a[2],a[3],b[1],b[2],b[3],c[1],c[2],c[3],au,av,bu,bTexV,cu,cv,nx,ny,nz,k,r,g,bv,region)
 end
 -- Closed surfaces use outward normals. Exclude their hidden back faces
 -- from the main camera, while retaining two-sided flags, wall strips and
@@ -201,6 +215,30 @@ function Mesh:box(lo,hi,rgb,l,skip)
     if not skip[1] then faceCoords(self,x,Y,z,x,Y,Z,x,y,Z,x,y,z,0,0,0,0,l,rgb,-2) end
     if y>.001 and not skip[2] then faceCoords(self,x,y,Z,X,y,Z,X,y,z,x,y,z,0,0,0,0,l,rgb,-2) end
 end
+-- Retain pre-lit faces in world coordinates before UV projection, fitting
+-- and upload recycle the destination rows. Boxes have to rejoin the new
+-- patch's queue, with fresh seam flags and no links to the old queue.
+function Mesh:recordBuilding(draw,b)
+    local model={kind=self.kind,boxes={}}
+    local first=#self.solids+1
+    self.recording=model
+    draw(self,b)
+    self.recording=nil
+    for i=first,#self.solids do
+        local box=self.solids[i]
+        model.boxes[#model.boxes+1]={box.lo,box.hi,box.colour,box.light,box.skip}
+    end
+    return model
+end
+function Mesh:replayBuilding(model)
+    for _,facet in ipairs(model) do
+        facet[1](self,unpack(facet,2))
+    end
+    for _,box in ipairs(model.boxes) do
+        self:box(unpack(box,1,5))
+    end
+end
+
 -- Remove both sides of an internal seam before generating triangles.
 -- A closed cuboid has one outward face at each low (1..3) or high
 -- (4..6) coordinate, except for omitted undersides at ground level.

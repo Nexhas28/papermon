@@ -91,9 +91,11 @@ assert(#C.scan(room)==1 and not room:at(2,1).underlay and C.anchor(room,2,1).key
 for _,pair in ipairs({"viridian_outdoor","pallet_outdoor"}) do
     local fences=grid(pair,{{0xe7,0xfd,0xe6}})
     fences.outdoor=true
-    assert(#C.scan(fences)==3)
+    assert(#C.scan(fences,true)==3)
     assert(C.anchor(fences,0,0).root=="white_picket_fence" and C.anchor(fences,1,0).root=="white_picket_fence")
     assert(C.anchor(fences,2,0).root=="wooden_fence")
+    fences:at(0,0).void=true
+    assert(#C.scan(fences)==2 and not fences:at(0,0).object,"rescan kept an old fence assignment")
     local covered=grid(pair,{{0xd6,0xd7,0x227,0xe8,0xf0,0xf5}})
     covered.outdoor=true
     assert(#C.scan(covered)==6)

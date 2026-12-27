@@ -511,12 +511,47 @@ function Grid.prefetch(id,def)
     if Stream.workerFailed or Tiles._pairs[pair] or native.pending[pair] then return end
     incoming={id=id,pair=pair,native=native,request=requestSheet(native,pair)}
 end
+-- A wider field can need several new sheets. Give the worker a head
+-- start on up to two known intersections while we sample the near rows.
+-- Leave guesses and off-map border choices to the normal demand path.
+local function primeSheets(g,s)
+    local native=Tiles._stream
+    if not native or not native.publish or not native.pending or Stream.workerFailed then return end
+    local count=0
+    for _,n in ipairs(g.neighbors or g.world) do
+        local l=n.def and n.def.midLayout
+        local pair=l and (l.pair or n.def.pair)
+        if pair and not Tiles._pairs[pair] and not native.pending[pair] and not (g.queued and g.queued[pair]) then
+            local x,z=math.max(s.x0,n.ox),math.max(s.z0,n.oy)
+            if x<=s.x1 and z<=s.z1 and x<n.ox+l.width and z<n.oy+l.height and g:source(x,z)==l then
+                g.queued=g.queued or {}
+                g.decoder=native
+                g.queued[pair]=requestSheet(native,pair)
+                count=count+1
+                if count==2 then break end
+            end
+        end
+    end
+end
+local function cancelQueued(g)
+    if g.queued then
+        for _,request in pairs(g.queued) do request:cancel() end
+        g.queued,g.decoder=nil,nil
+    end
+end
 local function connectedTiles(g,pair)
     local native=Tiles._stream
-    if not g.checkpoint or not native or Tiles._pairs[pair] then return Tiles.get(pair) end
+    if g.queued and native~=g.decoder then cancelQueued(g) end
+    if g.queued and g.queued[pair] then
+        local request=g.queued[pair]
+        g.queued[pair]=nil
+        if Tiles._pairs[pair] or native.pending[pair] then request:cancel()
+        else g.loading=request end
+    end
+    if not g.checkpoint or Tiles._pairs[pair] then return Tiles.get(pair) end
     -- Bound the wait even if the player stops and the worker stalls.
     for _=1,16 do
-        if Tiles._pairs[pair] or Tiles._stream~=native or Stream.workerFailed then break end
+        if not native or Tiles._pairs[pair] or Tiles._stream~=native or Stream.workerFailed then break end
         local job=native.pending[pair]
         if not job then
             g.loading=g.loading or requestSheet(native,pair)
@@ -533,7 +568,19 @@ local function connectedTiles(g,pair)
         finishSheet(g.loading,pair,native)
         g.loading=nil
     end
+    -- A guess must never force a blocking decode. Wait for the worker,
+    -- cancellation or a real crossing before using the fallback.
+    while g.predicting and not Tiles._pairs[pair] do
+        if not g.checkpoint(g,true) then return end
+    end
     return Tiles.get(pair)
+end
+local function bindSheet(g,pair)
+    local source=connectedTiles(g,g.hostPairs[pair])
+    -- Never publish a partial patch with whole streets missing.
+    if not (source and source.image) then g:release(); return false end
+    g.sources[pair]=source
+    return true
 end
 
 local prepareGrid,fillGrid,populate
@@ -612,7 +659,7 @@ function Grid:crop()
     end
     self.survey=nil
 end
-function Grid.new(def,cx,cz,rx,rz,checkpoint,compact,fringe,trim,maps,parent,margin)
+function Grid.new(def,cx,cz,rx,rz,checkpoint,compact,fringe,trim,maps,parent,margin,previous,preview)
     local l=def.midLayout
     local hostPrimary=l.pair or def.pair
     local tiles=Tiles.get(hostPrimary)
@@ -629,13 +676,13 @@ function Grid.new(def,cx,cz,rx,rz,checkpoint,compact,fringe,trim,maps,parent,mar
         cx,cz=math.floor(l.width/2),math.floor(l.height/2)
     end
     local g=setmetatable({x0=cx-rx,x1=cx+rx,z0=cz-rz,z1=cz+rz,cx=cx,cz=cz,
-        mapId=World.current,compact=compact,
+        mapId=preview and preview.id or World.current,compact=compact,predicting=preview and true,
         cells={},def=def,layout=l,revision=l._revision,batches={},primary=primary,checkpoint=checkpoint,
         marine=marine,whole=mapType==8 and not marine and rx>=math.ceil(l.width/2)+1 and rz>=math.ceil(l.height/2)+1,
         outdoor=marine or mapType<=3 or mapType==5 or mapType==6, cave=mapType==4,
         building={},contacts={},rx=rx,rz=rz,samples={},sampleCount=0,
         hostPrimary=hostPrimary,hostPairs={[primary]=hostPrimary},sources={[primary]=tiles},
-        world=World.world or {},connections={},offsets={}},Grid)
+        world=preview and preview.world or World.world or {},connections={},offsets={}},Grid)
     -- Canvas allocation can exhaust the first frame's budget. Capture the
     -- map origins and revisions before the scheduler can see this grid.
     for _,other in ipairs(g.world) do
@@ -670,11 +717,50 @@ function Grid.new(def,cx,cz,rx,rz,checkpoint,compact,fringe,trim,maps,parent,mar
     if checkpoint then
         local ok,lake,inland=pcall(prepareGrid,g,fringe)
         if not ok then g:release();error(lake,0) end
-        return fillGrid(g,tiles,trim,lake,inland)
+        return fillGrid(g,tiles,trim,lake,inland,previous)
     end
-    local ok,result=pcall(populate,g,tiles,fringe,trim)
+    local ok,result=pcall(populate,g,tiles,fringe,trim,previous)
     if not ok then g:release();error(result,0) end
     return result
+end
+-- At the next camera position, a border cell only keeps its owner if
+-- the same layouts still meet in the same order. Capture values now:
+-- the host can replace or edit its connection list between builds.
+local function samplingPlan(g,fringe)
+    if not g.outdoor or g.compact or g.atlasRow or g.overlook or g.gates or g.passages then return end
+    local plan={g.mapId or false}
+    local function layout(l,pair)
+        local i=#plan
+        plan[i+1],plan[i+2],plan[i+3]=l,l._revision or 0,pair or false
+        plan[i+4],plan[i+5]=l.trueWidth or l.width,l.trueHeight or l.height
+        plan[i+6]=Interactions.behaviors[pair] or false
+    end
+    layout(g.layout,g.hostPrimary)
+    local function record(entries)
+        plan[#plan+1]=entries and #entries or -1
+        for _,n in ipairs(entries or {}) do
+            local l=n.def and n.def.midLayout
+            if l and not n.across and not n.passage then
+                local i=#plan
+                plan[i+1],plan[i+2],plan[i+3]=n.id or false,n.ox,n.oy
+                layout(l,l.pair or n.def.pair)
+            end
+        end
+    end
+    record(g.neighbors or g.world)
+    -- Even an off-screen shore can change the lake between layouts.
+    record(fringe)
+    return plan
+end
+local function overlap(g,previous)
+    if not previous or previous.released or not previous.sampled or previous.def~=g.def then return end
+    local a,b=g.samplingPlan,previous.samplingPlan
+    if not a or not b or #a~=#b then return end
+    for i=1,#a do if a[i]~=b[i] then return end end
+    for pair,ts in pairs(previous.sources) do
+        if not ts.image or Tiles._pairs[previous.hostPairs[pair]]~=ts then return end
+    end
+    return previous.cells
 end
 prepareGrid=function(g,fringe)
     local filter=g.compact and "nearest" or "linear"
@@ -705,48 +791,72 @@ prepareGrid=function(g,fringe)
     end
     local lake,inland
     if g.outdoor and fringe then lake,inland,g.coast=Lakes.plan(g,fringe) end
+    g.samplingPlan=samplingPlan(g,fringe)
     return lake,inland
 end
-fillGrid=function(g,tiles,trim,lake,inland)
+fillGrid=function(g,tiles,trim,lake,inland,previous)
     local def,compact,checkpoint,sources,hostPrimary=g.def,g.compact,g.checkpoint,g.sources,g.hostPrimary
     local s=g.survey or g
+    local prior=not trim and overlap(g,previous)
+    if checkpoint and g.outdoor and not g.compact and not g.predicting and previous and previous.def==def then
+        checkpoint(g)
+        primeSheets(g,s)
+    end
+    local reused,delayed=0
     for z=s.z0,s.z1 do
         if checkpoint then checkpoint(g) end
         for x=s.x0,s.x1 do
-            local L,u,v,pair,distance,visualOnly,cross=g:source(x,z)
-            local mid,void,coastX,coastZ
-            if g.outdoor then
-                mid=L:midAt(u,v)
-                if distance>0 then
-                    void=true
-                    if inland then mid,pair,coastX,coastZ=inland(x,z,mid,pair) end
-                end
+            local key=index(x,z)
+            local old=prior and prior[key]
+            local L,u,v,pair,distance,visualOnly,cross
+            local mid,void,coastX,coastZ,host
+            if old then
+                reused=reused+1
+                mid,pair,void=old.mid,old.pair,old.void
+                host=previous.hostPairs[pair]
             else
-                mid,pair,void=World.worldMidAt(x,z,def)
-            end
-            local host=pair or hostPrimary
-            pair=canonical(host)
-            if void and pair=="sevii_outdoor" then mid=Strata.border(L,mid) end
-            if lake then mid=lake(x,z,mid,L,void) end
-            if sources[pair]==nil then
-                g.hostPairs[pair]=host
-                local source=connectedTiles(g,host)
-                if not (source and source.image) then
-                    -- A connected sheet may still be streaming. Do not
-                    -- publish a partial patch with whole streets missing.
-                    g:release()
-                    return
+                L,u,v,pair,distance,visualOnly,cross=g:source(x,z)
+                if g.outdoor then
+                    mid=L:midAt(u,v)
+                    if distance>0 then
+                        void=true
+                        if inland then mid,pair,coastX,coastZ=inland(x,z,mid,pair) end
+                    end
+                else
+                    mid,pair,void=World.worldMidAt(x,z,def)
                 end
-                sources[pair]=source
+                host=pair or hostPrimary
+                pair=canonical(host)
+                if void and pair=="sevii_outdoor" then mid=Strata.border(L,mid) end
+                if lake then mid=lake(x,z,mid,L,void) end
+            end
+            if not g.hostPairs[pair] then
+                g.hostPairs[pair]=host
+                -- Layout sampling doesn't need the image. Keep doing it
+                -- while the worker decodes and the host uploads layers.
+                if g.queued and not Tiles._pairs[host] then
+                    delayed=delayed or {}
+                    delayed[#delayed+1],delayed[pair]=pair,true
+                elseif not bindSheet(g,pair) then return end
             end
             local behaviors=Interactions.behaviors[host]
-            local c={mid=mid,pair=pair,void=void,coll=L:collAt(u,v),elev=L:elevAt(u,v),
-                beh=behaviors and behaviors[mid] or 0,layout=not void and L or nil}
-            if visualOnly then
+            -- Only copy the layout sample. Object ownership, banks, height
+            -- and every other result of terrain planning belong to this patch.
+            local c={mid=mid,pair=pair,void=void,beh=behaviors and behaviors[mid] or 0,
+                layout=old and old.layout or not void and L or nil}
+            if old then
+                c.coll,c.elev=old.coll,old.elev
+                if old.edgeX then
+                    c.edgeX,c.edgeZ,c.inland=old.edgeX,old.edgeZ,old.inland
+                    c.crossX,c.crossZ=old.crossX,old.crossZ
+                end
+            elseif visualOnly then
                 c.coll,c.elev=g.layout:collAt(x,z),g.layout:elevAt(x,z)
+            else
+                c.coll,c.elev=L:collAt(u,v),L:elevAt(u,v)
             end
-            g.cells[index(x,z)]=c
-            if void or c.coll==255 then
+            g.cells[key]=c
+            if not old and (void or c.coll==255) then
                 -- The real cell this one lies straight out from.
                 local w,h=L.trueWidth or L.width,L.trueHeight or L.height
                 if not g.outdoor then u,v=x,z end
@@ -762,13 +872,27 @@ fillGrid=function(g,tiles,trim,lake,inland)
             end
             if trim and void and distance>24*24 then
                 c.distant=true
-            elseif (g.outdoor or not void) and x>=g.x0 and x<=g.x1 and z>=g.z0 and z<=g.z1 then
+            elseif sources[pair] and (g.outdoor or not void) and x>=g.x0 and x<=g.x1 and z>=g.z0 and z<=g.z1 then
                 add(g,sources[pair],mid,x,z)
             end
             if not void and c.beh==0x23 then g.hasPolish=true end
             if c.beh==0x28 then g.springs=true end
             if (g.outdoor or g.cave) and not void and not g.high then
                 g.high=(c.elev and c.elev>=4 and c.elev<=14) and c.coll~=7 and c.coll~=255 or nil
+            end
+        end
+    end
+    if delayed then
+        for _,pair in ipairs(delayed) do
+            if not bindSheet(g,pair) then return end
+        end
+        -- Replay just the missing outdoor batches in their original
+        -- order, excluding the survey ring and trimmed border.
+        for z=g.z0,g.z1 do
+            checkpoint(g)
+            for x=g.x0,g.x1 do
+                local c=g:at(x,z)
+                if delayed[c.pair] and not c.distant then add(g,sources[c.pair],c.mid,x,z) end
             end
         end
     end
@@ -792,8 +916,10 @@ fillGrid=function(g,tiles,trim,lake,inland)
             g.overlook=nil
         end
     end
+    cancelQueued(g)
+    g.reusedCells=reused
     g.sampled=true
-    Catalogue.scan(g)
+    Catalogue.scan(g,true)
     -- Material samples are taken from the same imported tile pair as the field.
     if g.outdoor then
         g.sampleCount=32
@@ -805,9 +931,9 @@ fillGrid=function(g,tiles,trim,lake,inland)
     end
     return g
 end
-populate=function(g,tiles,fringe,trim)
+populate=function(g,tiles,fringe,trim,previous)
     local lake,inland=prepareGrid(g,fringe)
-    return fillGrid(g,tiles,trim,lake,inland)
+    return fillGrid(g,tiles,trim,lake,inland,previous)
 end
 -- The contact and glow stamps live in map space. Build the batches once
 -- per patch so the same placements survive display changes.
@@ -919,6 +1045,7 @@ function Grid:release()
     self.released=true
     if self.pendingMesh then self.pendingMesh:release() end
     if self.loading then self.loading:cancel() end
+    cancelQueued(self)
     if not self.atlasRow then
         for _,batch in pairs(self.batches) do
             for _,cells in pairs(batch.positions or {}) do

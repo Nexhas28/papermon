@@ -1565,6 +1565,10 @@ do
         local x=10.5+math.min(i,148-i)/2
         assert(visit(street,x,25.5,i<=2 and 1 or 4)==middle,"needless shift inside town")
     end
+    for i=1,120 do
+        local x=math.min(i,120-i)
+        assert(visit(street,x,25.5,4)==middle,"spent the town's travel radius on unused exits")
+    end
     assert(builds==count+1,"rebuilt on a round trip through town")
     -- On a phone the switch can come partway through preparation. Keep
     -- the work already done and finish before reaching the old edge.
@@ -2237,6 +2241,46 @@ local function resume(co)
     assert(ok,g)
     return g
 end
+-- Two real neighbours of an expanding field can decode together. Retire
+-- both requests on cancellation, including the one not sampled yet.
+do
+    local world=World.world
+    World.world={{def=nextMap,ox=1,oy=0},{def={midLayout=layout("west")},ox=-1,oy=0},
+        {def={midLayout=layout("distant")},ox=10,oy=0}}
+    local function expand()
+        return coroutine.create(function()
+            return Field.new(home,0,0,1,0,function(g,wait)
+                if wait then coroutine.yield(g) end
+                return true
+            end,false,nil,false,nil,nil,nil,{def=home})
+        end)
+    end
+    local g=resume(expand())
+    local west,road=g.loading,g.queued.road
+    assert(west.pending.west and road.pending.road and not g.queued.distant)
+    assert(not g.sampled and g:at(-1,0) and g:at(1,0),"stopped sampling while the sheets decoded")
+    g:release()
+    assert(west.cancelled and road.cancelled)
+    local oldBatch,oldSlot,oldQuad=graphics.newSpriteBatch,Tiles.slotFor,Tiles.quad
+    local stamps={}
+    graphics.newSpriteBatch=function(image)
+        return {release=noop,add=function(_,_,x)
+            if x<=32 then assert(not stamps[x]); stamps[x]=image end
+        end}
+    end
+    Tiles.slotFor,Tiles.quad=function() return 1 end,noop
+    local job=expand()
+    g=resume(job)
+    west,road=g.loading,g.queued.road
+    west.publish("west",{image="west"})
+    assert(resume(job)==g and g.loading==road and west.cancelled)
+    road.publish("road",{image="road"})
+    assert(resume(job)==g and g.sampled and road.cancelled and not g.queued and not g.loading)
+    assert(stamps[0]=="west" and stamps[16]==Tiles._pairs.field.image and stamps[32]=="road")
+    graphics.newSpriteBatch,Tiles.slotFor,Tiles.quad=oldBatch,oldSlot,oldQuad
+    g:release()
+    Tiles._pairs.west,Tiles._pairs.road,requested,World.world=nil,nil,nil,world
+end
 -- Cancel a terrain upload after allocation but before the buffer swap.
 do
     local function noop() end
@@ -2773,15 +2817,21 @@ do
         return {vertices={{0,0,0}},indices={1},join=noop,reverse=noop,upload=function() builds=builds+1; return {attachAttribute=noop,setTexture=noop,release=noop} end}
     end,bounds=function() return {-.5,0,-.5,.5,1,.5} end,opaqueModel=function() return true end},camera={}}
     local Inst=source({},function(name) return deps[name] end)
-    local function build()
+    local function build(shape)
         builds=builds+1
-        return {vertices={{0,0,0}},indices={1}}
+        shape.canopy=true
+        for i=1,300 do shape.vertices[i]={i,0,0} end
     end
+    local cpuChecks=0
     local g={instances={[build]={{1,0,1,1,1,1,1},{3,0,2,1,1,1,1}}},instanceOrder={build},
-        checkpoint=function() end,at=function() return {coll=0} end,
+        checkpoint=function()
+            if builds==1 then cpuChecks=cpuChecks+1 end
+            assert(builds~=2,"yielded with just half a canopy uploaded")
+        end,at=function() return {coll=0} end,
         texture={getDimensions=function() return 16,16 end}}
     Inst.stage(g)
     local builtAfterStage=builds
+    assert(cpuChecks>=3 and builds==3,"canopy and shadow were not staged incrementally")
     assert(builtAfterStage>0 and g.instances[build].batchBounds,"Instances.stage did not precompute model and batchBounds")
     Inst.upload(g)
     assert(builds==builtAfterStage,"Instances.upload rebuilt staged model")
@@ -2952,5 +3002,81 @@ do
         cross(route,108.5,11.73,-108,10)
         cross(city,-.5,21.73,108,-10)
     end
+
+    -- Drive the real scheduler and grid through a speculative crossing.
+    -- Allocation advances the mock clock, so a ready handoff must not
+    -- allocate another canvas or draw the destination a second time.
+    local route={mapType=3,midLayout=makeLayout(60,20)}
+    local town={mapType=2,midLayout=makeLayout(48,40)}
+    local maps={ROAD=route,TOWN=town}
+    local sheets=host["src.core.game3.tileset_native"]
+    sheets._pairs.p={image={}}
+    sheets.get=function(pair) return assert(sheets._pairs[pair],"blocking load for a prediction") end
+    world.WORLD_HOPS=2
+    local offset=-60
+    world.computeWorld=function(data,id)
+        assert(data==maps)
+        if id=="ROAD" then return {{id="TOWN",def=town,ox=60,oy=-10}} end
+        assert(id=="TOWN")
+        return {{id="ROAD",def=route,ox=offset,oy=10}}
+    end
+    local prepared
+    mods.terrain.draw=function(_,g) if g.predicting then prepared=g end end
+    local function ride(x)
+        local g,m=Scenery.acquire(route,x,10,16,12,false,maps,nil,1)
+        assert(g and m and g.painted and not g.released and g.mapId=="ROAD")
+        return g
+    end
+    world.current,world.world="ROAD",world.computeWorld(maps,"ROAD")
+    local original=ride(49)
+    offset=-59
+    assert(ride(50)==original and Scenery.canReuse(route),"guessed a nonreciprocal exit")
+    offset=-60
+    local function approach(x)
+        prepared=nil
+        local before=world.world
+        for i=1,5 do assert(ride(x+i*.25)==original) end
+        assert(prepared and prepared.mapId=="TOWN" and prepared.painted and not prepared.released)
+        assert(world.current=="ROAD" and world.world==before and not Scenery.canReuse(route))
+    end
+    approach(50)
+    assert(ride(51)==original and prepared.released and Scenery.canReuse(route),"kept a reversed prediction")
+    approach(51)
+    for _=1,5 do assert(ride(52.25)==original) end
+    assert(prepared.released and Scenery.canReuse(route),"idle prediction blocked frame reuse")
+    approach(52.25)
+    local before=time
+    world.current,world.world="TOWN",world.computeWorld(maps,"TOWN")
+    local held,_,relative=Scenery.acquire(town,0,20,16,12,false,maps,nil,1)
+    assert(held==original and relative.dx==60 and relative.dz==-10)
+    local landed=Scenery.acquire(town,.25,20,16,12,false,maps,nil,1)
+    assert(time==before and landed==prepared and original.released and not landed.predicting)
+    assert(landed.originX==60 and landed.originZ==-10 and landed.world==world.world)
+
+    world.current,world.world="ROAD",world.computeWorld(maps,"ROAD")
+    route.midLayout._revision=2
+    original=ride(51)
+    approach(51)
+    town.midLayout._revision=2
+    local edited=ride(52.5)
+    assert(edited~=original and prepared.released and original.released,"used an edited neighbour")
+
+    -- On a long street a short reversal inside the new strip should
+    -- leave the field in place. No additional canvases are needed.
+    world.current,world.world="TOWN",world.computeWorld(maps,"TOWN")
+    town.midLayout._revision=3
+    local function street(x)
+        return assert(Scenery.acquire(town,x,20,16,12,false,maps,nil,1))
+    end
+    local start=street(15)
+    before=time
+    for i=1,6 do assert(street(15+i/4)==start) end
+    assert(time==before and street(16.75)==start and time>before,"missed early street preparation")
+    for i=8,24 do street(15+i/4) end
+    local ahead=street(21.25)
+    assert(start.released and ahead.cx+ahead.extraX==32 and ahead.extraZ==0 and not ahead.window)
+    before=time
+    for i=1,48 do assert(street(21.25+math.min(i,48-i)/4)==ahead) end
+    assert(time==before and Scenery.canReuse(town),"discarded the predicted strip on a short reversal")
     _G.love=savedLove
 end
