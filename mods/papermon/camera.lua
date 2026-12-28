@@ -182,6 +182,11 @@ end
 -- and output pixels are relative to the camera's projection centre.
 function Camera.project(cam,dx,y,dz)
     local s,c,scale,inverse=unpack(cam)
+    local turn=cam.turn
+    if turn then
+        local ts,tc=turn[1],1-turn[2]
+        dx,dz=tc*dx-ts*dz,ts*dx+tc*dz
+    end
     y=y-(cam.lift or 0)
     local depth=dz*c+y*s
     local unit=scale/math.max(.25,1-depth*inverse)
@@ -204,7 +209,11 @@ function Camera.sunExtent(cam,width,height)
     local pixels=height*cam[3]
     local _,north=Camera.ground(cam,0,-pixels*cam.originY)
     local _,south=Camera.ground(cam,0,pixels*(1-cam.originY))
+    -- A battle view tilted low sees past the horizon: as far as the patch reaches.
+    north=north or -Camera.depthReach(height)*2
     local across=math.max(28,width*1.6)
-    return math.max(across,math.ceil((math.max(-north,south)+.5)/.49)),across
+    local extent=math.max(across,math.ceil((math.max(-north,south)+.5)/.49))
+    if cam.turn then extent=math.ceil(extent*1.3) end
+    return extent,across
 end
 return Camera

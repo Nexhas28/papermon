@@ -382,6 +382,8 @@ local function hasOverlay(ctx)
     return false
 end
 local function present(ctx,final,empty,frame,mask,tags,cam,centre)
+    -- A battle view is the bare place: no overlay, labels or weather.
+    if ctx.battle then return final end
     local w,h=ctx.width,ctx.height
     local scaled=mobile and (w~=final:getWidth() or h~=final:getHeight())
     local share=frame and (not mobile or empty and FieldFX.canShare())
@@ -416,6 +418,26 @@ local function present(ctx,final,empty,frame,mask,tags,cam,centre)
     return final
 end
 local loadState={}
+-- Other mods stand their own figures in a battle view (exports.battle in
+-- main.lua). Keep that view's camera so a cell can be placed on it.
+local shot={cam={}}
+local function keep(cam,w,h,x,z,dx,dz)
+    shot.grid=nil
+    if not cam then return end
+    local c=shot.cam
+    c[1],c[2],c[3],c[4],c.lift,c.originY=cam[1],cam[2],cam[3],cam[4],cam.lift,cam.originY
+    c.turn=cam.turn and {cam.turn[1],cam.turn[2]} or nil
+    shot.w,shot.h,shot.x,shot.z,shot.dx,shot.dz,shot.grid=w,h,x,z,dx,dz,grid
+end
+-- Cells count as the host's do (Player.px/16). Feet stand where the
+-- player's would, lift tiles above the ground. Fractions of the image.
+local function project(x,y,lift)
+    if not grid or shot.grid~=grid then return end
+    local fx,fz=x+shot.dx,y+shot.dz
+    local feet=grid:actorSurface(fx,fz)+(lift or 0)
+    local u,v,_,unit=Camera.project(shot.cam,fx+.5-shot.x,feet,fz+.78-shot.z)
+    return .5+u/shot.w,shot.cam.originY+v/shot.h,unit/shot.h
+end
 local frameCap,refresh,clock
 if mobile then
     local function optional(name)
@@ -445,7 +467,10 @@ local function sendTimeOfDay(shader)
     send(shader,"dusk",grid.outdoor and TimeOfDay.dusk() or 0)
     send(shader,"timeShade",grid.outdoor and TimeOfDay.shade() or noShade)
 end
+U.noTurn={0,0}
 local function applyMaterial(shader,ctx,cam,flash,radius)
+    if shader:hasUniform("viewTurn") then shader:send("viewTurn",cam.turn or U.noTurn) end
+    if shader:hasUniform("nearCut") then shader:send("nearCut",cam.nearCut or 0) end
     if not compact then
         send(shader,"eyeLevel",cam.lift)
         send(shader,"focus",U.focus)
@@ -563,7 +588,13 @@ local function render(ctx)
     local def=sess and ctx.game.data.maps[sess.map]
     if not def or not def.midLayout or not Player.px then return end
     local now=love.timer.getTime()
-    local flash=Effects.bgFlashAlpha() or 0
+    local battle=ctx.battle
+    if battle then
+        keep()
+        -- The compact path caches its projection per level and scale.
+        if compact then return end
+    end
+    local flash=not battle and Effects.bgFlashAlpha() or 0
     G.origin()
     G.setColor(1,1,1,1)
     G.setShader()
@@ -572,10 +603,11 @@ local function render(ctx)
     G.setMeshCullMode("none")
     FieldFX.prepare(ctx)
     local empty=mobile and FieldFX.emptyOverlay(ctx)
-    local mosaic=FieldFX.mosaicLevel()
+    local mosaic=battle and 0 or FieldFX.mosaicLevel()
     local budget,movement=pacing(ctx,now)
+    if battle then movement=nil end
     local frame,prior
-    local eligible=flash==0 and mosaic==0 and not Doors.getActiveAnim(sess.map)
+    local eligible=not battle and flash==0 and mosaic==0 and not Doors.getActiveAnim(sess.map)
     -- On fast panels let water, foliage and moving NPCs animate even
     -- while the player stands still. Static rooms can still reuse poses.
     if mobile and eligible then
@@ -594,6 +626,10 @@ local function render(ctx)
     local officeDepth=indoors and Camera.officeDepth(primary,ctx.level) or nil
     local x,z,width,height=Camera.frame(ctx,def.midLayout,indoors)
     if movement then x,z=x+movement.x/16,z+movement.y/16 end
+    if battle then
+        x,z=battle.x,battle.z
+        if battle.tall then width,height=width*battle.tall/height,battle.tall end
+    end
     -- A display change clears the atlases. Changing just the field scale
     -- leaves tile art, poses and world-space shadows intact. Never reuse
     -- an idle room's final image after replacing the field buffers.
@@ -619,16 +655,32 @@ local function render(ctx)
     end
     local room=grid.still and not relative and frame
     local poses=not relative and (room or movement and frame)
-    local people,marks,outline,props,tags=Actors.update(ctx,relative or grid,actorBounds,resized,poses,prior,movement)
-    local gate=entrance(sess.map,dx,dz)
-    local attached,mask,displayLight,trayLight=Attachments.prepare(ctx,grid)
+    -- A battle view shows the place without its people or the host's overlay.
+    local people,marks,outline,props,tags,gate,attached,mask,displayLight,trayLight
+    if not battle then
+        people,marks,outline,props,tags=Actors.update(ctx,relative or grid,actorBounds,resized,poses,prior,movement)
+        gate=entrance(sess.map,dx,dz)
+        attached,mask,displayLight,trayLight=Attachments.prepare(ctx,grid)
+    end
     if mask or relative or tags or attached then frame,room=nil,nil end
-    U.focus[1],U.focus[2]=Player.px/16+dx+.5,Player.py/16+dz+.78
+    if battle then U.focus[1],U.focus[2]=x,z
+    else U.focus[1],U.focus[2]=Player.px/16+dx+.5,Player.py/16+dz+.78 end
     if movement then U.focus[1],U.focus[2]=U.focus[1]+movement.x/16,U.focus[2]+movement.y/16 end
     U.walker[1],U.walker[2]=U.focus[1],U.focus[2]-.1
     U.centre[1],U.centre[2]=x,z
     local slope=grid.cave and slopes.cave or indoors and slopes.indoor or slopes.outdoor
     local cam=Camera.new(grid,ctx.level,h/height,height,U.cam)
+    -- A battle view can look down at its own angle, through a wider lens,
+    -- and turn about its centre. Leaving one out keeps the field's.
+    if battle and battle.pitch then cam[1],cam[2]=math.sin(battle.pitch),math.cos(battle.pitch) end
+    if battle and battle.fov and cam[4]>0 then cam[4]=2*math.tan(battle.fov/2)/height end
+    if battle and battle.yaw and battle.yaw~=0 then
+        U.turn=U.turn or {0,0}
+        U.turn[1],U.turn[2]=math.sin(battle.yaw),1-math.cos(battle.yaw)
+        cam.turn=U.turn
+    else cam.turn=nil end
+    -- Seen low, a tuft right under the lens would fill the picture.
+    cam.nearCut=battle and battle.pitch and 2.5 or nil
     local extent,across
     if compact then
         -- A room visit must not overwrite the district's static shadows.
@@ -655,6 +707,7 @@ local function render(ctx)
     if grid.outdoor then light:send("camera",cam) end
     -- Track the same continuous stair height used by the actor and its shadow.
     cam.lift=grid.climb and grid:surface(U.focus[1]-.5,U.focus[2]-.78) or 0
+    if battle then keep(cam,w,h,x,z,dx,dz) end
     local framing
     local radius=compact and Focus.flashRadius()
     -- Keep the 3x3 coverage groups world aligned while scrolling.
@@ -690,8 +743,12 @@ local function render(ctx)
         local reflected=Water.render(grid,scenery,people,gate,cam,U.centre,w,h,t,sceneShader,U.walker,props)
         selectScene(reflected,displayLight,trayLight)
         framing=Focus.project(grid,cam,U.centre,U.focus,w,h,not mobile and grid.outdoor and people and outline)
+        -- Nobody stands there to be revealed through the scenery.
+        if battle then framing.target,framing.reveal=nil,nil end
     end
-    Mesh.cull(grid,x,z,cam,width,height)
+    -- A turned view reaches past the untilted box's sides.
+    local spread=cam.turn and (width+height)*.7 or 0
+    Mesh.cull(grid,x,z,cam,width+spread,height+spread)
     local background,fieldDepth=view,depth
     if mosaic>0 then
         mosaicShader=mosaicShader or pixelShader("mosaic")
@@ -764,6 +821,7 @@ local function render(ctx)
         air:send("geometry",depth)
         air:send("outdoors",grid.outdoor and 1 or 0)
         air:send("camera",cam)
+        if air:hasUniform("viewTurn") then air:send("viewTurn",cam.turn or U.noTurn) end
         air:send("eyeLevel",cam.lift)
         air:send("originY",cam.originY)
         air:send("centre",U.centre)
@@ -819,6 +877,7 @@ local function render(ctx)
     return final
 end
 local function disposeField(release)
+    shot.grid=nil
     Targets.release(startup)
     release(doorMesh,door,output)
     Targets.release(buffers)
@@ -830,4 +889,4 @@ local function disposeField(release)
 end
 local ok,err=pcall(initialize)
 if not ok then Targets.release(startup);error(err,0) end
-return {render=render,disposeField=disposeField}
+return {render=render,disposeField=disposeField,project=project}

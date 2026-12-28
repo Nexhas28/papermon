@@ -569,6 +569,7 @@ function Water.render(g,mesh,actors,gate,cam,centre,w,h,t,source,walker,props)
     mirror:send("originY",cam.originY)
     uCam[1],uCam[2],uCam[3],uCam[4]=cam[1],cam[2],cam[3]*H/h,cam[4]
     mirror:send("camera",uCam)
+    if mirror:hasUniform("viewTurn") then mirror:send("viewTurn",cam.turn or {0,0}) end
     uRes[1],uRes[2]=W,H
     mirror:send("resolution",uRes)
     mirror:send("moment",t)
