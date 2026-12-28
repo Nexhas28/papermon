@@ -681,6 +681,9 @@ local function render(ctx)
     else cam.turn=nil end
     -- Seen low, a tuft right under the lens would fill the picture.
     cam.nearCut=battle and battle.pitch and 2.5 or nil
+    -- Tilted low, a battle view sees farther north than the field's bounds.
+    if battle then cam.reach,cam.across=Camera.reach(cam,height,width)
+    else cam.reach,cam.across=nil,nil end
     local extent,across
     if compact then
         -- A room visit must not overwrite the district's static shadows.
@@ -707,7 +710,6 @@ local function render(ctx)
     if grid.outdoor then light:send("camera",cam) end
     -- Track the same continuous stair height used by the actor and its shadow.
     cam.lift=grid.climb and grid:surface(U.focus[1]-.5,U.focus[2]-.78) or 0
-    if battle then keep(cam,w,h,x,z,dx,dz) end
     local framing
     local radius=compact and Focus.flashRadius()
     -- Keep the 3x3 coverage groups world aligned while scrolling.
@@ -746,9 +748,7 @@ local function render(ctx)
         -- Nobody stands there to be revealed through the scenery.
         if battle then framing.target,framing.reveal=nil,nil end
     end
-    -- A turned view reaches past the untilted box's sides.
-    local spread=cam.turn and (width+height)*.7 or 0
-    Mesh.cull(grid,x,z,cam,width+spread,height+spread)
+    Mesh.cull(grid,x,z,cam,width,height)
     local background,fieldDepth=view,depth
     if mosaic>0 then
         mosaicShader=mosaicShader or pixelShader("mosaic")
@@ -761,10 +761,13 @@ local function render(ctx)
     end
     applyMaterial(scene,ctx,cam,flash,radius)
     local halfW=width*.65+3
-    local halfH=height/cam[1]*.65+4
+    local halfH=height/cam[1]*.65+9
+    -- A battle view can see farther north, and turned, along both axes.
+    if cam.reach then halfW,halfH=math.max(halfW,cam.across+3),math.max(halfH,cam.reach+9) end
+    if cam.turn then halfW,halfH=Mesh.turnReach(cam,halfW,halfH) end
     local drop=grid.overlook and grid.overlook.depth or 0
     U.mainBounds.minX,U.mainBounds.maxX=x-halfW,x+halfW
-    U.mainBounds.minZ,U.mainBounds.maxZ=z-halfH-5-drop,z+halfH+5
+    U.mainBounds.minZ,U.mainBounds.maxZ=z-halfH-drop,z+halfH
     drawSceneBounds(U.mainBounds,ctx,view,U.centre,slope,extent,t,shadowCentre,U.walker,flash,radius,
         mosaic,background,fieldDepth,gate,attached,marks,people,props)
     if compact then
@@ -871,6 +874,8 @@ local function render(ctx)
     lens:send("gameSize",U.gameSize)
     G.draw(view)
     G.setShader()
+    -- Only a finished view places figures for project().
+    if battle then keep(cam,w,h,x,z,dx,dz) end
     cam[3]=ctx.height/height
     final=present(ctx,final,empty,frame,mask,tags,cam,U.centre)
     cached=frame

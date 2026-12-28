@@ -482,11 +482,16 @@ function Water.visible(runs,cam,centre,w,h,low,high)
     local top,bottom=h*cam.originY/scale,h*(1-cam.originY)/scale
     local half,x=w*.5/scale,centre[1]
     low,high=(low or 0)-(cam.lift or 0),(high or 0)-(cam.lift or 0)
+    local turn=cam.turn
     for _,run in ipairs(runs) do
-        local far=run.z-centre[2]-1
+        local left,right,far=run.x-x-1,run.right-x+1,run.z-centre[2]-1
+        local near=far+3
+        if turn then left,right,far,near=Mesh.turnBox(cam,left,right,far,near) end
         local k=math.max(.25,1-inv*(far*c+low*s))
-        if far*s-high*c>bottom*k then break end
-        if (far+3)*s-low*c>=-top*k and run.x<=x+half*k+1 and run.right>=x-half*k-1 then return true end
+        if far*s-high*c>bottom*k then
+            -- Runs go north to south. A turned view meets them out of order.
+            if not turn then break end
+        elseif near*s-low*c>=-top*k and left<=half*k and right>=-half*k then return true end
     end
     return false
 end
@@ -523,13 +528,13 @@ function Water.mirrorBands(runs,cam,centre,w,h,W,H)
     -- pool() offsets at most .043 and .076 cells in the two axes.
     local padX,padY=2+.044*sx,2+.077*sy
     for _,run in ipairs(runs) do
-        local z=run.z-dz
-        local k0=math.max(.25,1-inv*(z*c-lift*s))
-        local k1=math.max(.25,1-inv*((z+1)*c-lift*s))
-        local l,r=run.x-dx,run.right-dx
+        local l,r,z0,z1=run.x-dx,run.right-dx,run.z-dz,run.z-dz+1
+        if cam.turn then l,r,z0,z1=Mesh.turnBox(cam,l,r,z0,z1) end
+        local k0=math.max(.25,1-inv*(z0*c-lift*s))
+        local k1=math.max(.25,1-inv*(z1*c-lift*s))
         local a=math.min(W-1,x+math.min(l/k0,l/k1)*sx-padX)
         local b=math.max(0,x+math.max(r/k0,r/k1)*sx+padX)
-        local lo,hi=z*s+lift*c,(z+1)*s+lift*c
+        local lo,hi=z0*s+lift*c,z1*s+lift*c
         local top=y+math.min(lo/k0,lo/k1)*sy-padY
         local bottom=y+math.max(hi/k0,hi/k1)*sy+padY
         local first=math.max(0,math.min(bands.last,math.floor(top/8)))
@@ -548,6 +553,8 @@ function Water.render(g,mesh,actors,gate,cam,centre,w,h,t,source,walker,props)
     local wt=g.water
     if not wt then return end
     local dx,dz=.775*w/cam[3]+1,1.52*h/cam[3]+1
+    if cam.reach then dx,dz=math.max(dx,cam.across+1),math.max(dz,cam.reach+1) end
+    if cam.turn then dx,dz=Mesh.turnReach(cam,dx,dz) end
     if wt.x>centre[1]+dx or wt.X+1<centre[1]-dx
         or wt.z>centre[2]+dz or wt.Z+1<centre[2]-dz then return end
     if wt.low and not Water.visible(wt.runs,cam,centre,w,h,wt.low,wt.high) then return end

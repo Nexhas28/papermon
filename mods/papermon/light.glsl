@@ -334,7 +334,7 @@ vec4 position(mat4 tp,vec4 vertex) {
     // The back of a closed solid goes behind the far plane, in place of the
     // discard in effect(). Its outline stays put, so a face seen exactly
     // edge on cannot stretch if rounding differs between its corners.
-    vec3 toward=vec3(centre.x,eyeLevel,centre.y)*camera.w+vec3(0.,camera.x,camera.y);
+    vec3 toward=vec3(centre.x,eyeLevel,centre.y)*camera.w+vec3(viewTurn.x*camera.y,camera.x,(1.-viewTurn.y)*camera.y);
     if (Surface.w==-2. && dot(surface.xyz,toward-p*camera.w)<=0.) result.z=2.*k;
 #endif
     return result;

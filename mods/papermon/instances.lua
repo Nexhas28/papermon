@@ -243,19 +243,23 @@ local function selectRows(batch,x,z,cam,width,height,slope,extent,across,reflect
     local half=width*.5
     local sx,sz=slope[1],slope[2]
     local rx,rz=across*.5+2,extent*.5+2
+    local turn=cam.turn
     for _,row in ipairs(batch.rows) do
         local dx,dz=row[1]-x,row[3]-z
         local left,right=dx+b[1]*row[5],dx+b[4]*row[5]
         local far,near=dz+b[3]*row[7],dz+b[6]*row[7]
+        -- The sun's casters stay on the world axes; the view may be turned.
+        local vl,vr,vf,vn=left,right,far,near
+        if turn then vl,vr,vf,vn=Mesh.turnBox(cam,left,right,far,near) end
         local lo,hi=row[2]+b[2]*row[6],row[2]+b[5]*row[6]
         local low,high=lo-cam.lift,hi-cam.lift
         if reflect then
             local rise=math.max(math.abs(lo),math.abs(hi))
             low,high=-rise-cam.lift,rise-cam.lift
         end
-        local k=math.max(.25,1-inv*((far-1.5)*c+low*s))
-        if left<=half*k+1.5 and right>=-half*k-1.5
-            and (far-1.5)*s-high*c<=bottom*k and (near+1.5)*s-low*c>=-top*k then
+        local k=math.max(.25,1-inv*((vf-1.5)*c+low*s))
+        if vl<=half*k+1.5 and vr>=-half*k-1.5
+            and (vf-1.5)*s-high*c<=bottom*k and (vn+1.5)*s-low*c>=-top*k then
             count=count+1
             if visible[count]~=row then visible[count],changed=row,true end
         elseif not batch.fieldOnly and left-math.max(lo*sx,hi*sx)<=rx and right-math.min(lo*sx,hi*sx)>=-rx
@@ -335,9 +339,14 @@ function I.prepare(g,centre,cam,width,height,slope,extent,compact,across)
     if not g.filterInstances then return end
     local step=compact and 1 or 2
     local x,z=step*math.floor(centre[1]/step+.5),step*math.floor(centre[2]/step+.5)
+    -- A turned view turns about its own centre, not a rounded one.
+    local turn=cam.turn
+    if turn then x,z=centre[1],centre[2] end
+    local ts,tc=turn and turn[1] or 0,turn and turn[2] or 0
     local last=g.instanceView
     if last and last.compact==compact and last.x==x and last.z==z and last.w==width and last.h==height and last.lift==cam.lift
         and last.inv==cam[4] and last.sin==cam[1] and last.cos==cam[2] and last.origin==cam.originY
+        and last.ts==ts and last.tc==tc
         and (compact or last.sx==slope[1] and last.sz==slope[2] and last.extent==extent and last.across==across) then return end
     -- A rejected stream write leaves only a subset of batches updated.
     g.instanceView=nil
@@ -348,7 +357,7 @@ function I.prepare(g,centre,cam,width,height,slope,extent,compact,across)
         end
     end
     g.instanceView={x=x,z=z,w=width,h=height,lift=cam.lift,inv=cam[4],sin=cam[1],cos=cam[2],origin=cam.originY,
-        sx=slope[1],sz=slope[2],extent=extent,across=across,compact=compact}
+        sx=slope[1],sz=slope[2],extent=extent,across=across,compact=compact,ts=ts,tc=tc}
 end
 
 local function intersects(a,b)
@@ -393,10 +402,13 @@ local function selectCanopy(batch,view,reflection)
     left,top=(left-1)/pixels,(top-1)/pixels
     local b=batch.bounds
     local count,changed=0,false
+    local turn=cam.turn
     for i=1,batch[2] do
         local row=batch.visible[i]
         local dx,dz=row[1]-x,row[3]-z
+        local west,east=dx+b[1]*row[5],dx+b[4]*row[5]
         local far,near=dz+b[3]*row[7],dz+b[6]*row[7]
+        if turn then west,east,far,near=Mesh.turnBox(cam,west,east,far,near) end
         local low,high=row[2]+b[2]*row[6],row[2]+b[5]*row[6]
         if reflection then low,high=-high,-low end
         low,high=low-cam.lift,high-cam.lift
@@ -406,12 +418,12 @@ local function selectCanopy(batch,view,reflection)
         local k1=math.max(.25,1-inv*(far*c+low*s))
         -- light.glsl adds two sine waves of amplitude 1 and .25.
         local wind=.0125*math.max(0,b[5]*row[6]-.8)
-        if dx+b[1]*row[5]-wind<=math.max(right*k0,right*k1)
-            and dx+b[4]*row[5]+wind>=math.min(left*k0,left*k1)
+        if west-wind<=math.max(right*k0,right*k1)
+            and east+wind>=math.min(left*k0,left*k1)
             and far*s-high*c<=math.max(bottom*k0,bottom*k1)
             and near*s-low*c>=math.min(top*k0,top*k1)
-            and (not reflection or not view.wet or view.wet:reaches(view,dx+b[1]*row[5]-wind,
-                dx+b[4]*row[5]+wind,far*s-high*c,near*s-low*c,k0,k1)) then
+            and (not reflection or not view.wet or view.wet:reaches(view,west-wind,
+                east+wind,far*s-high*c,near*s-low*c,k0,k1)) then
             count=count+1
             if rows[count]~=row then rows[count],changed=row,true end
         end

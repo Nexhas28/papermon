@@ -205,12 +205,24 @@ end
 -- A portrait field can see much farther north than either side. Keep
 -- both projected edges inside light.glsl's .496 cutoff, including the
 -- quarter-tile cache tolerance and half a snapped contact texel.
+-- How far north of its centre a view sees the ground, and how far to either
+-- side at its corners. A battle view tilted low can see past the horizon:
+-- then as far as the patch reaches.
+function Camera.reach(cam,height,width)
+    local top,bottom=-height*cam[3]*cam.originY,height*cam[3]*(1-cam.originY)
+    local _,north=Camera.ground(cam,0,top)
+    local far=north and -north or Camera.depthReach(height)*2
+    if not width then return far end
+    local side=width*cam[3]*.5
+    local a=Camera.ground(cam,side,top)
+    local b=Camera.ground(cam,side,bottom)
+    return far,math.max(a or far*width/height,b or width*.5)
+end
+
 function Camera.sunExtent(cam,width,height)
     local pixels=height*cam[3]
-    local _,north=Camera.ground(cam,0,-pixels*cam.originY)
+    local north=-Camera.reach(cam,height)
     local _,south=Camera.ground(cam,0,pixels*(1-cam.originY))
-    -- A battle view tilted low sees past the horizon: as far as the patch reaches.
-    north=north or -Camera.depthReach(height)*2
     local across=math.max(28,width*1.6)
     local extent=math.max(across,math.ceil((math.max(-north,south)+.5)/.49))
     if cam.turn then extent=math.ceil(extent*1.3) end
