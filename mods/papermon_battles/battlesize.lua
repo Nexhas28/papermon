@@ -82,9 +82,11 @@ function S.box(data)
     return box
 end
 
+-- again: measure a picture measured before. Another mod may draw a new frame
+-- into a picture it drew before.
 local boxes=setmetatable({},{__mode="k"})
-function S.measure(image)
-    if boxes[image]==nil then
+function S.measure(image,again)
+    if again or boxes[image]==nil then
         local canvas=G.newCanvas(image:getWidth(),image:getHeight(),{dpiscale=1})
         local data
         G.push("all")
