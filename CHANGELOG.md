@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.14.0
+
+- Battle Scenes now supports Pokémon Crystal across Johto and Kanto, with 3D arenas for all Johto and Kanto gyms, the Indigo Plateau Elite Four and Champion, Ruins of Alph, Sprout Tower, Tin Tower, Burned Tower, Ice Path and Mt. Silver, following Crystal’s time of day and supporting both animated and original sprites. (@Nexhas28)
+- Added support for Untamed Advanced in FireRed and LeafGreen: your follower Pokémon, overworld wild encounters and their icons and spawn effects appear in **3D**, **Original** and **HGSS**, and enabling **Mod sprites** updates static Pokémon on the map with their animated sprites. (@Nexhas28)
+- Improved outdoor lighting in FireRed and LeafGreen with richer daylight, softer sunsets and warm pools of light around street lamps and lit windows at night when a time-of-day mod is active. (@Nexhas28)
+- Indoor areas now do less graphics work on empty lighting tiles, making interiors run more smoothly without changing how they look. (@Nexhas28)
+
 ## 1.13.3
 
 - Battle Scenes now shows your Pokémon from head to toe when a compatible sprite mod provides a full back view. Its feet rest on the ground, and the game’s original back sprites keep their usual framing. (@poooooby)
