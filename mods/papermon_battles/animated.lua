@@ -575,7 +575,7 @@ local function side(name)
             smooth=false
             A.own._releaseTween()
             A.foe._releaseTween()
-            return B.update(battler,species,frame)
+            return B.update(battler,species,frame,gameData)
         end
         if not smooth and not still(full,2) then return false end
         -- How large it stands, in pixels of the native picture.

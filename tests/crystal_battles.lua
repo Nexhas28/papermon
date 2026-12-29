@@ -329,6 +329,33 @@ do
     assert(not Anim.foe.update({species="PIKACHU",shiny=true,gender="female"},"PIKACHU",1,data))
     assert(lookups[1]=="shiny/025/front/female" and lookups[2]=="shiny/025/front",
         "unexpected BW lookup order: "..table.concat(lookups,","))
+
+    -- When optical-flow tweening fails on Gen 2, fallback recursion must keep gameData.
+    local fbCtx=makeEnv({
+        packs={
+            info=function() return {version="1.0.0"} end,
+            entry=function(_,_,_,id)
+                if id=="normal/025/front" then
+                    return {sprite={width=64,height=64,columns=1,frames=1,durations={6},loopStartFrame=0}}
+                end
+            end,
+            read=function() return "png" end,
+        },
+    })
+    local origNewCanvas=fbCtx.env.love.graphics.newCanvas
+    local failOnce=true
+    fbCtx.env.love.graphics.newCanvas=function(w,h,spec)
+        -- Fail Tween.pose() (128x128 rgba16f) once to trigger the smooth=false fallback.
+        if failOnce and spec and spec.format=="rgba16f" then
+            failOnce=false
+            error("simulated rgba16f failure")
+        end
+        return origNewCanvas(w,h,spec)
+    end
+    local fbAnim=fbCtx.module("animated")
+    assert(fbAnim.foe.update({species="PIKACHU"},"PIKACHU",1,data)==true,
+        "Gen 2 animated sprite failed to keep gameData after tween fallback")
+    fbAnim.dispose()
 end
 
 -- 6. Crystal HD cards render all Gen 2 types, status, EXP, party balls, menus & messages.
@@ -389,10 +416,11 @@ do
     assert(ctx.resources.live==0,"crystalcards leaked fonts/quads: "..ctx.resources.live)
 end
 
--- 7. Crystal battle runtime: bgpRange, frame capture, intro slide, shake/flash, HUD yield, fallback & cleanup.
+-- 7. Crystal battle runtime: bgpRange, pre-arm, worldActive battleBg, choose-forget, shake/flash, HUD yield & cleanup.
 do
     local origCalls,picDraws,objDraws,burstDraws,bottomDraws=0,0,0,0,0
     local BattleState={
+        new=function(st) return st end,
         drawScene=function() origCalls=origCalls+1 end,
     }
     local BattleAnimView={
@@ -455,6 +483,9 @@ do
         hudStatus=function() return nil end,
         faintSink=function() return 0 end,
         menuLabels=function() return {"FIGHT","PKMN","PACK","RUN"} end,
+        message="Which move should be forgotten?",
+        messageLines=function(self) return {self.message} end,
+        messageArrowVisible=function() return false end,
         battle={player=playerMon,enemy=enemyMon,battleType=0},
         game={
             stack={top=function() return topState end},
@@ -466,38 +497,72 @@ do
     }
     topState=st
 
-    -- Claimed battle frame skips origDrawScene and registers render.compose.
+    -- If render.compose was not pre-armed yet (e.g. toggled mid-battle), arm it
+    -- and let vanilla draw that single frame rather than flashing blank.
     BattleState.drawScene(st)
-    assert(origCalls==0,"claimed Crystal battle should not run vanilla drawScene")
+    assert(origCalls==1,"un-armed frame must fall through to vanilla drawScene")
+    assert(ctx.hooks["render.compose"] and #ctx.hooks["render.compose"]==1,"compose hook not armed")
+    CB.leave()
+    assert(#ctx.hooks["render.compose"]==0)
+
+    -- Normal Crystal entry: BattleState.new pre-arms render.compose before Frame 1.
+    assert(BattleState.new(st)==st)
+    assert(#ctx.hooks["render.compose"]==1,"BattleState.new must pre-arm render.compose before Frame 1")
+
+    -- Frame 1 is claimed immediately with no blank frame.
+    BattleState.drawScene(st)
+    assert(origCalls==1,"claimed Frame 1 should not run vanilla drawScene")
     assert(picDraws==2 and objDraws==1 and burstDraws==1,"missing sprite/fx capture")
-    assert(ctx.hooks["render.compose"] and #ctx.hooks["render.compose"]==1,"compose hook not registered")
     local composeFn=ctx.hooks["render.compose"][1].fn
-    assert(composeFn(function() return false end,nil,{ww=1280,wh=720,ox=0,oy=0,vpw=1280,vph=720,dpiX=1,dpiY=1})==true)
+    -- Battle Background = WORLD passes ctx.worldActive=true during battle: must still compose!
+    assert(composeFn(function() return false end,nil,
+        {worldActive=true,ww=1280,wh=720,ox=0,oy=0,vpw=1280,vph=720,dpiX=1,dpiY=1})==true,
+        "battleBg=world (ctx.worldActive=true) must still render 3D battle scene")
     assert(ctx.shadersSent.shake and ctx.shadersSent.shake[1]~=0,"BG shake not forwarded to sceneShader")
 
-    -- Native sub-prompt (Yes/No) captures drawBottom to panel layer.
+    -- choose-forget with messageTimer > 0 must draw HD message text (not blank).
+    st.phase="choose-forget";st.messageTimer=20
+    local beforePrint=#ctx.printed
+    BattleState.drawScene(st)
+    assert(bottomDraws==0,"choose-forget should not capture native ForgetMoveList while messageTimer > 0")
+    assert(composeFn(function() return false end,nil,{ww=1280,wh=720,ox=0,oy=0,vpw=1280,vph=720,dpiX=1,dpiY=1})==true)
+    local forgetMsg=table.concat(ctx.printed,"|",beforePrint+1)
+    assert(forgetMsg:find("Which move should be forgotten?",1,true),"choose-forget message hidden while messageTimer > 0")
+
+    -- Once messageTimer reaches 0, choose-forget captures ForgetMoveList onto panel layer.
+    st.messageTimer=0
+    BattleState.drawScene(st)
+    assert(bottomDraws==1,"choose-forget ForgetMoveList was not captured when messageTimer <= 0")
+    assert(composeFn(function() return false end,nil,{ww=1280,wh=720,ox=0,oy=0,vpw=1280,vph=720,dpiX=1,dpiY=1})==true)
+
+    -- Native Yes/No prompt captures drawBottom to panel layer.
     st.phase="ask-nickname";st.messageTimer=0
     BattleState.drawScene(st)
-    assert(bottomDraws==1,"Yes/No prompt was not captured")
+    assert(bottomDraws==2,"Yes/No prompt was not captured")
     assert(composeFn(function() return false end,nil,{ww=1280,wh=720,ox=0,oy=0,vpw=1280,vph=720,dpiX=1,dpiY=1})==true)
+
+    -- Enemy trainer slide updates rival layer without errors.
+    st.phase="menu";st.showEnemyTrainer=true;st.enemyTrainerImage={};st.trainerSlide=6
+    BattleState.drawScene(st)
+    assert(composeFn(function() return false end,nil,{ww=1280,wh=720,ox=0,oy=0,vpw=1280,vph=720,dpiX=1,dpiY=1})==true)
+    st.showEnemyTrainer=false;st.trainerSlide=nil
 
     -- External mod hiding status HUD yields cleanly to vanilla drawScene.
     externalHide=true
     st.phase="menu"
     BattleState.drawScene(st)
-    assert(origCalls==1,"did not yield when another mod hid status HUD")
+    assert(origCalls==2,"did not yield when another mod hid status HUD")
     externalHide=false
 
     -- Covered by Party menu on stack yields cleanly.
     topState={isParty=true}
     BattleState.drawScene(st)
-    assert(origCalls==2,"did not yield when another menu covered battle")
+    assert(origCalls==3,"did not yield when another menu covered battle")
     topState=st
 
-    -- Returning to overworld (worldActive=true) leaves and unregisters compose hook.
-    BattleState.drawScene(st)
+    -- Returning to overworld (no BattleState.drawScene on next frame) leaves and unregisters compose hook.
     assert(composeFn(function() return "native" end,nil,{worldActive=true,ww=1280,wh=720})=="native")
-    assert(#ctx.hooks["render.compose"]==0,"compose hook not cleaned up on overworld return")
+    assert(#ctx.hooks["render.compose"]==0,"compose hook not cleaned up after battle ended")
 
     CB.uninstall()
     CB.dispose()
@@ -508,7 +573,7 @@ end
 do
     local setCalls={}
     local pushed
-    local BattleState={drawScene=noop}
+    local BattleState={new=noop,drawScene=noop}
     local ctx
     ctx=makeEnv({
         options={battle_scenes=true,battle_sprites="animated",pokedex_sizes=true},
@@ -559,7 +624,7 @@ do
     -- Quitting to launcher uninstalls drawScene cleanly.
     local quit=ctx.hooks["core.quit_to_launcher"][1].fn
     assert(quit(function() return "bye" end)=="bye")
-    assert(BattleState.drawScene==noop,"quit_to_launcher did not restore BattleState.drawScene")
+    assert(BattleState.drawScene==noop and BattleState.new==noop,"quit_to_launcher did not restore BattleState hooks")
 end
 
 print("crystal battle scenes passed")

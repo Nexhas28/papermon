@@ -45,7 +45,7 @@ local usedPool,targetPool={},{}
 local current,lost,worked
 local failures=0
 local unwrap
-local origDrawScene
+local origNew,origDrawScene
 local externalHudHidden=false
 local wantedFn,blocksFn
 
@@ -585,6 +585,24 @@ function CB.hudHook(visible,st)
     return visible
 end
 
+local function ensureCompose()
+    if unwrap then return true end
+    unwrap=mod.hooks:wrap("render.compose",function(nextFrame,renderer,ctx)
+        local ok,drawn=pcall(CB.compose,ctx)
+        if ok and drawn then worked=true;return true end
+        local result=nextFrame(renderer,ctx)
+        if ok then CB.leave() else CB.fail(drawn) end
+        return result
+    end,-1001)
+    return false
+end
+
+local function trainerSlideDx(st)
+    if st.trainerSlide then return floor(st.trainerSlide/2)*8 end
+    if st.winSlide then return (8-min(6,floor(st.winSlide/4)+1))*8 end
+    return 0
+end
+
 function CB.prepare(st)
     pending,target=nil,nil
     if st~=current then
@@ -602,18 +620,13 @@ function CB.prepare(st)
     if not module("blackwhite").scenic(st) or covered(st) then return false end
     local venueName=Venues.forState(st)
     if not venueName then return false end
+    -- Game2 checks wantsHook("render.compose") before drawScene runs. If the
+    -- hook was not pre-armed (e.g. toggled on mid-battle), arm it now and let
+    -- vanilla draw this single frame so there is never a blank flash.
+    if not ensureCompose() then return false end
     setup()
     if not Arena.open(venueName) then lost=true;return false end
     Size.setData(st.game and st.game.data)
-    if not unwrap then
-        unwrap=mod.hooks:wrap("render.compose",function(nextFrame,renderer,ctx)
-            local ok,drawn=pcall(CB.compose,ctx)
-            if ok and drawn then worked=true;return true end
-            local result=nextFrame(renderer,ctx)
-            if ok then CB.leave() else CB.fail(drawn) end
-            return result
-        end,-1001)
-    end
     for k in pairs(usedPool) do usedPool[k]=nil end
     used=usedPool
     for k in pairs(targetPool) do targetPool[k]=nil end
@@ -652,6 +665,7 @@ function CB.prepare(st)
     local enemyDx=enemySlideDx+enemyScanDx+(enemyAnim and enemyAnim.slide or 0)
     target.enemyDx,target.enemySunk,target.enemySub=enemyDx,enemySunk,enemySub
     if st.showEnemyTrainer and st.enemyTrainerImage then
+        target.enemyDx=enemySlideDx+trainerSlideDx(st)
         used.rival=drawNativePic(layers.rival,st,enemyMon,false,enemySlideDx,palByte)
     elseif enemyMon and not isHidden(st,"enemy",enemyMon) then
         local resized=enemyAnim and enemyAnim.size and PIC_RESIZE_TILES[enemyAnim.size]
@@ -659,8 +673,10 @@ function CB.prepare(st)
         local bwFoe=animated and not enemySub and Animated.foe.update(enemyMon,enemyMon.species,frame,data)
             and Animated.foe or nil
         if bwFoe then
-            target.foe=bwFoe
-            drawAnimatedLayer(layers.foe,bwFoe,124,enemySunk,resizeScale,enemyDx,enemyAnim and enemyAnim.shade,grayscale)
+            local sunkScale=bwFoe.box and max(1,(bwFoe.box.h+4)/56) or 1
+            local scaledSunk=enemySunk*sunkScale
+            target.foe,target.enemySunk=bwFoe,scaledSunk
+            drawAnimatedLayer(layers.foe,bwFoe,124,scaledSunk,resizeScale,enemyDx,enemyAnim and enemyAnim.shade,grayscale)
             used.foe=true
         else
             target.front=not enemySub and measureFront(st,enemyMon) or nil
@@ -684,8 +700,10 @@ function CB.prepare(st)
         local bwOwn=animated and not playerSub and Animated.own.update(playerMon,playerMon.species,frame,data)
             and Animated.own or nil
         if bwOwn then
-            target.own=bwOwn
-            drawAnimatedLayer(layers.own,bwOwn,40,playerSunk,resizeScale,playerDx,playerAnim and playerAnim.shade,grayscale)
+            local sunkScale=bwOwn.box and max(1,(bwOwn.box.h+4)/48) or 1
+            local scaledSunk=playerSunk*sunkScale
+            target.own,target.playerSunk=bwOwn,scaledSunk
+            drawAnimatedLayer(layers.own,bwOwn,40,scaledSunk,resizeScale,playerDx,playerAnim and playerAnim.shade,grayscale)
             used.own=true
         else
             used.own=drawNativePic(layers.own,st,playerMon,true,playerSlideDx+playerScanDx,palByte)
@@ -705,8 +723,7 @@ end
 function CB.compose(ctx)
     local st=pending
     pending=nil
-    if not st or not target then return end
-    if ctx.worldActive or covered(st) then return end
+    if not st or not target or covered(st) then return end
     local time=target.frame/Animated.fps
     local rx,ry,rw,rh=region(ctx)
     local fit=min(rw/1280,rh/720)
@@ -822,7 +839,7 @@ function CB.compose(ctx)
         local custom=bottomOk and (st.phase=="menu" or (st.phase=="moves" and not st.moveSwapIndex))
         if custom then
             if st.phase=="menu" then Cards.commands(st,cr,cb) else Cards.moves(st,cr,cb) end
-        elseif bottomOk and spoken(st) and not (st.phase=="moves" or st.phase=="choose-forget") then
+        elseif bottomOk and spoken(st) and not (st.phase=="moves" or (st.phase=="choose-forget" and used.panel)) then
             local mw,mh=160*textScale,48*textScale
             Cards.message(cr,cb,mw,mh)
             Cards.messageText(st,cr,cb,mw,mh)
@@ -846,12 +863,24 @@ end
 function CB.install(wanted,blocks)
     wantedFn,blocksFn=wanted,blocks
     if origDrawScene then return end
+    origNew=BattleState.new
+    if type(origNew)=="function" then
+        BattleState.new=function(...)
+            local st=origNew(...)
+            if st and wantedFn and wantedFn() and module("blackwhite").scenic(st)
+                    and not (blocksFn and blocksFn(st)) then
+                ensureCompose()
+            end
+            return st
+        end
+    end
     origDrawScene=BattleState.drawScene
     BattleState.drawScene=function(self,bodyFn,...)
         if wantedFn and wantedFn() then
             local ok,claimed=pcall(CB.prepare,self)
             if ok and claimed then return end
-            if not ok then CB.fail(claimed) else CB.leave() end
+            if not ok then CB.fail(claimed)
+            elseif not unwrap then CB.leave() end
         else
             CB.leave()
         end
@@ -861,6 +890,10 @@ end
 
 function CB.uninstall()
     CB.leave()
+    if origNew then
+        BattleState.new=origNew
+        origNew=nil
+    end
     if origDrawScene then
         BattleState.drawScene=origDrawScene
         origDrawScene=nil
