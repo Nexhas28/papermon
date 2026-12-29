@@ -34,7 +34,7 @@ Papermon needs an up-to-date Gen1Recomp build and your own game import. No ROM o
 
 ## Battle Scenes add-on
 
-**Papermon • Battle Scenes** brings single battles into 3D settings that match where you are in FireRed or LeafGreen.
+**Papermon • Battle Scenes** brings single battles into 3D settings that match where you are in FireRed, LeafGreen or Crystal.
 
 | Viridian Forest | Route 19 beach |
 | --- | --- |

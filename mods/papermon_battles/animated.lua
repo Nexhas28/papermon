@@ -2,8 +2,12 @@
 -- carries no art: without the import, FireRed's sprites are drawn as usual.
 local mod,module=...
 local G=love.graphics
-local Pokemon=require("src.core.game3.pokemon")
-local Ui=require("src.core.game3.battle.ui")
+local gen2=mod.generation==2
+local Pokemon,Ui
+if not gen2 then
+    Pokemon=require("src.core.game3.pokemon")
+    Ui=require("src.core.game3.battle.ui")
+end
 local Size=module("battlesize")
 local Tween=module("tween")
 local A={}
@@ -521,15 +525,25 @@ local function side(name)
     end
 
     -- Choose the sprite of this Pokémon and paint its frame for this moment.
-    -- Returns false when FireRed's own sprite has to do.
-    function B.update(battler,species,frame)
+    -- Returns false when the game's own sprite has to do.
+    function B.update(battler,species,frame,gameData)
         if not mod.packs or not battler or not species then return false end
-        local sp,shiny,pid,mon=Ui.picArgs(battler,species)
-        local dex=Pokemon.national(sp)
-        if not mon or not dex or changing[dex] then return false end
-        local gender=mon.gender or Pokemon.gender(sp,pid)
-        local isShiny=shiny and true or false
-        local isFemale=gender=="F" or gender=="female"
+        local dex,isShiny,isFemale
+        if gen2 then
+            local def=gameData and gameData.pokemon and gameData.pokemon[species]
+            dex=def and tonumber(def.dex)
+            if not dex or changing[dex] then return false end
+            isShiny=battler.shiny and true or false
+            local gender=battler.gender
+            isFemale=gender=="F" or gender=="female"
+        else
+            local sp,shiny,pid,mon=Ui.picArgs(battler,species)
+            dex=Pokemon.national(sp)
+            if not mon or not dex or changing[dex] then return false end
+            local gender=mon.gender or Pokemon.gender(sp,pid)
+            isShiny=shiny and true or false
+            isFemale=gender=="F" or gender=="female"
+        end
         if dex~=lastDex or isShiny~=lastShiny or isFemale~=lastFemale then
             -- Each pack lookup reads and validates the whole manifest. Remember
             -- the requested variant even when it falls back to the base sprite.

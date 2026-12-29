@@ -7,7 +7,7 @@ MOD := mods/papermon
 ADDON := mods/papermon_battles
 version = $(shell python3 -c 'import json; print(json.load(open("$(1)/manifest.json"))["version"])')
 
-LUA_TESTS := actors attachments battle battlescene battleview battleview_render camera catalogue cliffedges clinic_models crystal_anim crystal_caves crystal_counters \
+LUA_TESTS := actors attachments battle battlescene battleview battleview_render camera catalogue cliffedges clinic_models crystal_anim crystal_battles crystal_caves crystal_counters \
              crystal_coverage crystal_facades crystal_fixtures crystal_flash crystal_grid crystal_land crystal_objects_a crystal_objects_b \
              crystal_pipeline crystal_rooms crystal_rules crystal_shores entrances escalator facade_panes fieldfx folds furniture_models \
              idle johto lab_models lawn machine_models outdoor_models outskirts pipeline powerplant scenery shapes streaming terrain timeofday walls

@@ -1,10 +1,10 @@
 # Papermon Battle Scenes 1.13.3
 
-An add-on for Papermon. Single battles in FireRed and LeafGreen take place inside a 3D scene that matches the place.
+An add-on for Papermon. Single battles in FireRed, LeafGreen and Crystal take place inside a 3D scene that matches the place.
 
 ## Install
 
-You need [Papermon](https://github.com/Nexhas28/papermon/releases/latest) 1.10.7 or newer, Gen1Recomp 0.4.20 or newer, and your own FireRed or LeafGreen import. LeafGreen requires Papermon 1.11.1 or newer.
+You need [Papermon](https://github.com/Nexhas28/papermon/releases/latest) 1.10.7 or newer, Gen1Recomp 0.4.20 or newer, and your own FireRed, LeafGreen or Crystal import. LeafGreen requires Papermon 1.11.1 or newer, and Crystal requires Papermon 1.13.0 or newer.
 
 For animated sprites on Windows, macOS, Linux, Android and Xbox, you also need your own Pokémon Black or White: an untrimmed `.nds` dump of the cartridge. You don’t need it if you choose the game’s original sprites. No ROM or game data is included. The launcher can’t import it on iOS, Switch or PS4, so without an import the add-on uses the original sprites there.
 
@@ -20,7 +20,7 @@ If you have Battle Scenes 1.1.0 or earlier, install the new ZIP manually once. F
 
 ## The scenes
 
-The place decides the scene: Viridian Forest, open routes, long grass, lakes, the sea, beaches, mountains, Mt. Ember, caves, the icy caves of Seafoam Islands and Icefall Cave, houses, the offices of Silph Co., hideouts and the Power Plant, the Pokémon Tower and the dojo each have their own, and so do all eight gyms, the Elite Four and the Champion. Outdoors the scene follows the time of day that Papermon shows when another mod keeps a clock.
+The place decides the scene: Viridian Forest and Ilex Forest, open routes, long grass, lakes, the sea, beaches, mountains, Mt. Ember, caves, the icy caves of Seafoam Islands, Icefall Cave and Ice Path, Ruins of Alph, Sprout Tower, Tin Tower, Burned Tower, Mt. Silver's summit, houses, the offices of Silph Co. and Goldenrod Radio Tower, hideouts and the Power Plant, the Pokémon Tower and the dojo each have their own, and so do all Johto and Kanto gyms, the Elite Four and the Champion. Outdoors the scene follows Crystal’s own clock, or the time of day that Papermon shows when another mod keeps a clock.
 
 By default, Pokémon are sized from their Pokédex heights and how far they stand from the camera. A Pokémon one metre tall matches the scale of the scenery. Smaller Pokémon get a boost so you can still see them, and very tall ones like Onix shrink to fit.
 
@@ -28,7 +28,7 @@ To make small Pokémon bigger, open **Options → PAPERMON** and turn **POKÉDEX
 
 On high-resolution displays, the 3D background scales up from a 1080p view to save graphics memory. The Pokémon, move effects and text keep their usual resolution.
 
-Gen1Recomp still runs the battle and draws every move, so the rules and the timing do not change. Oak’s advice during the first rival battle appears over the 3D scene. Double battles, the Safari Zone, ghosts, the Old Man and Poké Dude tutorials, link battles and the Trainer Tower keep the original picture. When another mod shows battles in its own way and hides the game’s names and HP bars, this add-on leaves those battles to it.
+Gen1Recomp still runs the battle and draws every move, so the rules and the timing do not change. Oak’s advice during the first rival battle appears over the 3D scene. Double battles, the Safari Zone, ghosts, the Old Man, Poké Dude and Crystal catching tutorials, link battles and the Trainer Tower keep the original picture. When another mod shows battles in its own way and hides the game’s names and HP bars, this add-on leaves those battles to it.
 
 ## Animated or original sprites
 

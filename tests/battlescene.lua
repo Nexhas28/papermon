@@ -1698,7 +1698,7 @@ do
     local halls=assert(loadfile("mods/papermon_battles/arenahalls.lua"))({},function(name)
         if name=="arenarooms" then return setmetatable({},{__index=function() return noop end}) end
         if name=="arenaprops" then return props end
-        if name=="arenagyms" then return noop end
+        if name=="arenagyms" or name=="arenajohto" then return noop end
     end)
     for _,hallName in ipairs({"indoors","office","works"}) do halls[hallName].place(noop) end
     assert(keys.terracotta_pot and keys.white_pot,"hall pots must not share a cache key")

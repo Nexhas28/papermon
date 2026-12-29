@@ -12,6 +12,7 @@ local function module(name)
     return exports
 end
 local Pipelines=require("src.render.Pipelines")
+local gen2=mod.generation==2
 
 mod.options:define({
     {key="battle_scenes",label="BATTLE SCENES",type="toggle",default=true},
@@ -30,24 +31,41 @@ end
 -- its own names and HP bars. A mod that already hides them shows battles in
 -- its own way, so go last and leave those battles to it.
 local failed
-mod.hooks:wrap("battle.status_hud_visible",function(nextHud,st)
-    local visible=nextHud(st)
-    if failed or visible==false or not wanted() then
-        if imports.battle then imports.battle.leave() end
-        return visible
-    end
-    local ok,claimed=pcall(function()
-        return not module("blackwhite").blocks(st) and module("battle").prepare(st)
+if gen2 then
+    local ok,err=pcall(function()
+        module("crystalbattle").install(wanted,function(st)
+            return module("blackwhite").blocks(st)
+        end)
     end)
-    if ok then return not claimed and visible end
-    if imports.battle then
-        imports.battle.fail(claimed)
-        return visible
+    if not ok then
+        failed=true
+        print("[papermon_battles] Back to the original battles: "..tostring(err))
     end
-    failed=true
-    print("[papermon_battles] Back to the original battles: "..tostring(claimed))
-    return visible
-end,1000)
+    mod.hooks:wrap("battle.status_hud_visible",function(nextHud,st)
+        local visible=nextHud(st)
+        if failed or not imports.crystalbattle then return visible end
+        return imports.crystalbattle.hudHook(visible,st)
+    end,1000)
+else
+    mod.hooks:wrap("battle.status_hud_visible",function(nextHud,st)
+        local visible=nextHud(st)
+        if failed or visible==false or not wanted() then
+            if imports.battle then imports.battle.leave() end
+            return visible
+        end
+        local ok,claimed=pcall(function()
+            return not module("blackwhite").blocks(st) and module("battle").prepare(st)
+        end)
+        if ok then return not claimed and visible end
+        if imports.battle then
+            imports.battle.fail(claimed)
+            return visible
+        end
+        failed=true
+        print("[papermon_battles] Back to the original battles: "..tostring(claimed))
+        return visible
+    end,1000)
+end
 
 -- Draw the message last, on top of what other mods add to the screen.
 mod.hooks:wrap("render.hud",function(nextHud,game,view)
@@ -66,9 +84,84 @@ end,1000)
 -- Papermon lists this add-on's on/off settings under Options. Add the choice of
 -- sprites below them, and say there when battles wait for the import.
 local addon="papermon_battles"
-local scenesId,spritesId,hintId=addon..":battle_scenes",addon..":battle_sprites",addon..":use_original"
+local scenesId,spritesId,hintId,sizesId=addon..":battle_scenes",addon..":battle_sprites",addon..":use_original",addon..":pokedex_sizes"
+local function crystalOptions(rows)
+    local group
+    for _,row in ipairs(rows) do
+        if row.id=="group.papermon" and type(row.activate)=="function" then group=row;break end
+    end
+    if not group then return rows end
+    local open=group.activate
+    group.activate=function(g)
+        open(g)
+        local page=g and g.stack and g.stack.top and g.stack:top()
+        if not page or not page.rows or not page.view then return end
+        local Sprites=module("blackwhite")
+        local manager=require("src.mods.ManagerState").new({mods=g.mods,save={options=g.options}})
+        local missing
+        local function scenesOn() return mod.options:get("battle_scenes")~=false end
+        local function blocked()
+            if not scenesOn() or not Sprites.wanted() then return false end
+            if missing==nil then missing=Sprites.missing() end
+            return missing
+        end
+        local hint
+        local function syncHint()
+            local sprites,hinted
+            for i,row in ipairs(page.view) do
+                if row.id==spritesId then sprites=i elseif row.id==hintId then hinted=i end
+            end
+            if not sprites or blocked()==(hinted~=nil) then return end
+            if hinted then
+                table.remove(page.view,hinted)
+                if page.index>=hinted then page.index=page.index-1 end
+            else
+                table.insert(page.view,sprites+1,hint)
+                if page.index>sprites then page.index=page.index+1 end
+            end
+        end
+        local function choose(value)
+            local ok=manager:setOption(addon,"battle_sprites",value)~=false
+            syncHint()
+            return ok
+        end
+        hint={id=hintId,label="OR USE ORIGINAL SPRITES",port=true,step=function() return choose("original") end}
+        local extras={
+            {id=scenesId,label="BATTLE SCENES",port=true,
+                value=function() return blocked() and "NEEDS IMPORT" or (scenesOn() and "ON" or "OFF") end,
+                step=function()
+                    local ok=manager:setOption(addon,"battle_scenes",not scenesOn())~=false
+                    syncHint()
+                    return ok
+                end},
+            {id=spritesId,label="BATTLE SPRITES",port=true,
+                value=function() return Sprites.wanted() and "ANIMATED" or "ORIGINAL" end,
+                step=function() return choose(Sprites.wanted() and "original" or "animated") end},
+            {id=sizesId,label="POKÉDEX SIZES",port=true,
+                value=function() return mod.options:get("pokedex_sizes")~=false and "ON" or "OFF" end,
+                step=function()
+                    return manager:setOption(addon,"pokedex_sizes",mod.options:get("pokedex_sizes")==false)~=false
+                end},
+        }
+        local at=#page.view
+        for i,row in ipairs(page.view) do
+            if row.cancel then at=i;break end
+        end
+        for _,row in ipairs(extras) do
+            page.rows[#page.rows+1]=row
+            table.insert(page.view,at,row)
+            at=at+1
+            if row.id==spritesId and blocked() then
+                table.insert(page.view,at,hint)
+                at=at+1
+            end
+        end
+    end
+    return rows
+end
 mod.hooks:wrap("ui.options.rows",function(nextRows,game,...)
     local rows=nextRows(game,...)
+    if gen2 then return crystalOptions(rows) end
     local at,scenes
     for i,row in ipairs(rows) do
         if row.id==scenesId then at,scenes=i,row end
@@ -135,11 +228,14 @@ end,1000)
 
 mod.hooks:wrap("core.quit_to_launcher",function(nextQuit)
     if imports.blackwhite then imports.blackwhite.close() end
-    if imports.battle then
+    if imports.crystalbattle then
+        imports.crystalbattle.uninstall()
+        imports.crystalbattle.dispose()
+    elseif imports.battle then
         imports.battle.leave()
         imports.battle.dispose()
     else
-        for _,name in ipairs({"arena","animated","tween","battlecards","arenaprops"}) do
+        for _,name in ipairs({"arena","animated","tween","battlecards","crystalcards","arenaprops"}) do
             if imports[name] and imports[name].dispose then imports[name].dispose() end
         end
     end

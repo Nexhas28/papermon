@@ -2,9 +2,15 @@
 -- measured on the visible part of its sprite.
 local mod=...
 local G=love.graphics
-local Dex=require("src.core.game3.pokedex_data")
+local gen2=mod.generation==2
+local Dex
+if not gen2 then
+    local ok,m=pcall(require,"src.core.game3.pokedex_data")
+    if ok and type(m)=="table" then Dex=m end
+end
 local S={}
 local min,max,floor=math.min,math.max,math.floor
+local gen2Data
 
 -- Keep the original 1.65 m targets when Pokédex sizes are off.
 local function fixed(base,reach)
@@ -25,13 +31,39 @@ end
 
 -- In metres, or nothing when the Pokédex has no height.
 local heights={}
+function S.setData(data)
+    if data~=gen2Data then
+        gen2Data=data
+        heights={}
+    end
+end
 function S.height(species)
     if species==nil then return nil end
     local cached=heights[species]
     if cached then return cached end
-    local ok,entry=pcall(Dex.getEntry,species)
-    local tenths=ok and entry and tonumber(entry.heightDm)
-    local h=tenths and tenths>0 and tenths/10 or nil
+    local h
+    if gen2 or type(species)=="string" then
+        local data=gen2Data or (mod.game and mod.game.data)
+        local dex=data and data.gen2Pokedex
+        local entry=dex and dex.entries and dex.entries[species]
+        if entry then
+            local metric=tonumber(entry.heightM)
+            if metric and metric>0 then
+                h=metric/10
+            else
+                -- US Crystal stores feet*100 + inches (e.g. 104 = 1'04").
+                local raw=tonumber(entry.height)
+                if raw and raw>0 then
+                    raw=floor(raw)
+                    h=(floor(raw/100)*12+raw%100)*.0254
+                end
+            end
+        end
+    elseif Dex and Dex.getEntry then
+        local ok,entry=pcall(Dex.getEntry,species)
+        local tenths=ok and entry and tonumber(entry.heightDm)
+        h=tenths and tenths>0 and tenths/10 or nil
+    end
     if h then heights[species]=h end
     return h
 end

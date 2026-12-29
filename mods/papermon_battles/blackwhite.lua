@@ -2,6 +2,7 @@
 -- only where the launcher can make one. Everywhere else, and for players who
 -- choose them, the game's own sprites do.
 local mod=...
+local gen2=mod.generation==2
 local B={}
 
 -- Mirrors the Gen1Recomp 0.4.20 launcher, by the name love.system.getOS gives.
@@ -19,6 +20,9 @@ end
 
 -- Some battles keep the game's own picture, with or without the import.
 function B.scenic(st)
+    if gen2 then
+        return st~=nil and st.battle~=nil and not (st.tutorial or st.link or st.battle.linkBattle or st.captureScreen)
+    end
     return st~=nil and not (st.double or st.safari or st.facility or st.ghostBattle or st.oldManTutorial
         or st.pokedude or st.link or st.multi)
 end
@@ -51,10 +55,20 @@ function B.close()
     font,box=nil,nil
 end
 
+local function battleActive()
+    if gen2 then
+        local stack=asked and asked.game and asked.game.stack
+        local top=stack and stack.top and stack:top()
+        if top then return top==asked or top.isBattle==true end
+        return false
+    end
+    return require("src.core.game3.battle").isActive()
+end
+
 -- The message belongs to its battle and goes when that ends.
 local function showing()
     if not started then return false end
-    if not ready and animated and started+seconds>love.timer.getTime() and require("src.core.game3.battle").isActive() then return true end
+    if not ready and animated and started+seconds>love.timer.getTime() and battleActive() then return true end
     B.close()
     return false
 end
@@ -80,6 +94,7 @@ end
 -- where render.hud's viewport puts the game, unless the host has fallen back
 -- to its simpler drawing.
 local function picture(view)
+    if gen2 then return view.gameY or 0,view.gameHeight or view.height or 0 end
     if require("src.core.game3.display").planesBroken then return view.gameY,view.gameHeight end
     local rects=require("src.render.Renderer"):frameRects()
     return rects.uoy,rects.uvph
