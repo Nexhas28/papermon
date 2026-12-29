@@ -436,6 +436,8 @@ for _,row in ipairs({{"TOWN",0,0,"DAY"},{"TOWN",0,0,"MORN"},{"TOWN",0,0,"NITE"},
     frame()
     assert(#casts>0 and only("lit") and count("air")==1 and count("lens")==1,row[1].." is not lit")
     assert(sent.lit.indoors==row[2] and sent.lit.cave==row[3] and sent.lens.outdoors==1-row[2])
+    assert(sent.lens.timeShade[1]==0 and sent.lens.timeShade[2]==0 and sent.lens.timeShade[3]==0,"lens night flare must not trigger in Crystal")
+    assert((sent.lens.shaftDim>0)==(row[2]==0),"Crystal lens shaftDim must track outdoor look.glow")
     for _,d in ipairs(casts) do
         for i=d.first,d.first+d.count-1,3 do
             local peak=0

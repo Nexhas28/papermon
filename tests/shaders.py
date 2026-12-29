@@ -82,7 +82,19 @@ def check_water_lighting(source):
     assert "if(indoors<.5)light*=mix(vec3(1.),vec3(.854,.785,.926),dusk);" in flowing
     assert "elseif(cave>.5)light=caveLight(p,visibility,sun)+lampLight(p);" in flowing
     assert "illumination=caveLight(p,visibility,incidence);" in full
-    assert "vec3bounced=lampLight(p);illumination+=bounced;" in full
+    assert "vec3bounced=lampLight(p);if(indoors>.5)illumination+=bounced;" in full
+    # Night dims daylight only. Lamps join after it, or their pools turn blue.
+    assert "dayLeft-=timeShade;illumination=illumination*dayLeft+bounced;" in full
+    # The glow map stays unread by day, when it would only cost a lookup.
+    assert "if(lampPower<=.001)returnvec3(0.);returnTexel(radiance," in full
+    renderer = "".join((ROOT / "mods/papermon/renderer.lua").read_text(encoding="utf-8").split())
+    lamps = renderer.partition("localfunctionlampPower()")[2].partition("localfunctionapplyMaterial(")[0]
+    assert "ifnotgrid.outdoorthenreturn1end" in lamps and "ifcompactthenreturn0end" in lamps
+    assert "returnTimeOfDay.lamps()" in lamps and 'send(shader,"lampPower",lampPower())' in renderer
+    # tests/timeofday.lua checks that lamps stay off until the panes light up.
+    assert "if(dusk>.5&&(k==14.||(k==10.&&n.z>.89)))" in full
+    # World coordinates lose the light map's texels at mediump on ES.
+    assert "vec3lampLight(highpvec3p)" in full
     assert full.count("exp(-.060*radius*radius)") == 1, "Keep one lantern falloff for every cave surface"
 
 

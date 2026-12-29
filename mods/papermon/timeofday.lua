@@ -120,6 +120,16 @@ function TimeOfDay.update(t)
 end
 
 function TimeOfDay.dusk() return current.dusk end
+-- Strength of street lamps and window light on the ground. The shader lights
+-- the panes above dusk .5, so nothing spills from a dark window. At sunset the
+-- sun still outshines them. They reach full strength at night.
+function TimeOfDay.lamps(look)
+    look=look or current
+    local on=math.max(0,math.min(1,(look.dusk-.5)/.05))
+    local light=look.light
+    local dark=1-.3*light[1]-.59*light[2]-.11*light[3]
+    return on*math.min(1,.4+1.5*dark)
+end
 -- 1-light per channel, as the shaders' timeShade.
 function TimeOfDay.shade() return shade end
 -- Changes whenever the look does (for the compact field's uniform cache).

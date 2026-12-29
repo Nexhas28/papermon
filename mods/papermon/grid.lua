@@ -961,8 +961,8 @@ end
 -- Store fixture lighting at scene construction time. Its world-space
 -- footprint follows the object through camera pans and map transitions.
 function Grid:glow(x,z,rx,rz,r,g,b)
-    -- The renderer always sets lampPower to zero outdoors.
-    if self.outdoor then return end
+    -- Compact phones never use the outdoor glow map.
+    if self.outdoor and self.compact then return end
     local list=self.radiance or {}
     list[#list+1]={x,z,rx,rz,r,g,b}
     self.radiance=list
@@ -1028,6 +1028,20 @@ function Grid:stage()
     G.setBlendMode("alpha")
     self.checkpoint(self)
 end
+-- Allocate and paint the outdoor lamp map on demand so daytime and
+-- clockless play pay no texture memory for night street lights.
+function Grid:paintGlow()
+    if not self.lights or self.glowMap then return end
+    local w,h=(self.x1-self.x0+1)*6,(self.z1-self.z0+1)*6
+    self.glowMap=G.newCanvas(w,h,{dpiscale=1})
+    self.glowMap:setFilter("linear","linear")
+    G.setCanvas(self.glowMap)
+    G.clear(0,0,0,1)
+    G.setBlendMode("add","alphamultiply")
+    G.draw(self.lights)
+    G.setBlendMode("alpha")
+    G.setCanvas()
+end
 function Grid:occlusion(force)
     if self.occlusionPainted and not force then return end
     if not self.mask then
@@ -1036,7 +1050,7 @@ function Grid:occlusion(force)
         self.mask=G.newCanvas(w,h,{dpiscale=1,format=format})
         self.mask:setFilter("linear","linear")
     end
-    if self.lights and not self.glowMap then
+    if self.lights and not self.outdoor and not self.glowMap then
         local w,h=self.mask:getDimensions()
         self.glowMap=G.newCanvas(w/2,h/2,{dpiscale=1})
         self.glowMap:setFilter("linear","linear")

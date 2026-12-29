@@ -233,14 +233,14 @@ vec4 position(mat4 tp,vec4 vertex) {
     highp vec3 eye=vec3(centre.x,eyeLevel,centre.y)*camera.w+vec3(viewTurn.x*camera.y,camera.x,(1.-viewTurn.y)*camera.y);
     highp float facing=dot(surface.xyz,eye-p*camera.w);
     if (kind==-2. && facing<=0.) return vec4(2.,2.,2.,1.);
-    vec3 sky=mix(vec3(.58,.65,.73),vec3(.52,.46,.66),dusk);
-    vec3 direct=mix(vec3(.58,.49,.34),vec3(.78,.39,.18),dusk);
+    vec3 sky=mix(vec3(.53,.635,.765),vec3(.47,.44,.71),dusk);
+    vec3 direct=mix(vec3(.66,.51,.29),vec3(.90,.41,.13),dusk);
     float incidence=max(dot(surface.xyz,normalize(vec3(sunSlope.x,1.,sunSlope.y))),0.);
     sunCoord=vec3(.5+(p.xz-shadowCentre-worldPos.y*sunSlope)/extent,worldPos.y);
     sunWeight=actor || kind==8. || kind==9. ? .15 : .24+.76*incidence;
     vec3 light=sky+direct*incidence;
     if (indoors>.5) {
-        light=vec3(.70,.71,.76)+vec3(.35,.30,.23)*incidence;
+        light=vec3(.665,.695,.785)+vec3(.385,.325,.205)*incidence;
         if (cave<.5) sunWeight*=.68;
     }
     if (cave>.5) light*=.58+.42*max(0.,1.-length(p.xz-focus)*.16);
@@ -543,7 +543,7 @@ vec3 rim(Image tex,vec2 uv,vec4 px) {
     vec2 stepUV=vec2(sign(sunSlope.x)*-clampArea.x,-clampArea.y);
     float edge=1.-min(Texel(tex,uv+vec2(2.*stepUV.x,0.)).a,Texel(tex,uv+vec2(0.,2.*stepUV.y)).a);
     float ink=smoothstep(.15,.43,max(px.r,max(px.g,px.b)));
-    return vec3(1.,.86,.64)*(.18*edge*ink);
+    return vec3(1.,.84,.58)*(.24*edge*ink);
 }
 vec4 floorPose(Image tex,vec2 uv) {
     if (any(lessThan(uv,clampArea.xy)) || any(greaterThanEqual(uv,clampArea.zw))) discard;
@@ -560,7 +560,7 @@ mediump vec3 sunlight() {
     mediump vec2 mask=Texel(contactMask,sunCoord.xy).rg;
     mediump float raised=clamp((mask.g*10.+datum-y-.08)*6.,0.,1.);
     mediump float cover=mix(mask.r,raised,clamp(y*12.,0.,1.));
-    return 1.-vec3(.63,.48,.30)*(cover*sunWeight);
+    return 1.-vec3(.67,.50,.27)*(cover*sunWeight);
 }
 // Swimmer ripples and reef foam, as drawn on desktop. ES2 has no fwidth
 // for waveCell, so the foam snaps to whole world pixels instead.
@@ -863,7 +863,7 @@ float shade(highp vec3 p,vec3 n,bool turf) {
 float dapple(vec2 p) {
     vec2 q=p*vec2(.61,.83)+vec2(.037*moment,0.);
     float field=sin(q.x+sin(q.y*1.41))+sin(q.y*.86-q.x*.35)
-        +.28*sin(q.x*3.2+q.y*2.6)+.21*cos(q.y*3.57-q.x*3.0);
+        +.38*sin(q.x*3.2+q.y*2.6);
     return smoothstep(-1.6,1.4,field);
 }
 // Shared with flowing water, so falls in a cave dim with the pool below.
@@ -876,7 +876,7 @@ vec3 caveLight(vec3 p,float visibility,float incidence) {
 }
 // The light map stores the influence of actual apertures and
 // fixtures, independent of screen position and shading of the sprite.
-vec3 lampLight(vec3 p) {
+vec3 lampLight(highp vec3 p) {
     if (lampPower<=.001) return vec3(0.);
     return Texel(radiance,(p.xz-gridBounds.xy)/gridBounds.zw).rgb*lampPower*(1.-smoothstep(1.09,2.1,p.y));
 }
@@ -1060,21 +1060,30 @@ vec4 effect(vec4 col, Image tex, vec2 uv, vec2 screen) {
     vec3 illumination;
     if (indoors<.5) {
         clouds=dapple(continuousXZ-p.y*sunSlope);
-        vec3 sky=mix(vec3(.402,.525,.652),vec3(.324,.351,.617),dusk)*fill;
-        vec3 daylight=mix(vec3(.834,.693,.45),vec3(1.085,.54,.183),dusk);
-        illumination=sky+daylight*visibility*direct*(.60+.50*clouds);
+        // Open shade takes the blue of the sky, the sun stays golden. Light
+        // that leaks around an occluder warms the soft rim of its shadow,
+        // and sunlit ground reflects onto the faces standing over it.
+        vec3 sky=mix(vec3(.300,.480,.730),vec3(.235,.305,.710),dusk)*fill;
+        vec3 daylight=mix(vec3(1.030,.775,.385),vec3(1.370,.590,.110),dusk);
+        illumination=sky+daylight*(visibility*direct*(.55+.57*clouds))
+            +vec3(.30,.115,.0)*(visibility*(1.-visibility))+vec3(.060,.045,.012)*(1.-n.y);
     } else if (cave<.5) {
-        illumination=vec3(.611,.625,.716)*fill+vec3(.454,.386,.267)*visibility*direct;
+        illumination=vec3(.560,.600,.745)*fill+vec3(.530,.420,.230)*(visibility*direct)
+            +vec3(.22,.09,.0)*(visibility*(1.-visibility));
     } else {
         illumination=caveLight(p,visibility,incidence);
     }
     vec2 localUV=(p.xz-gridBounds.xy)/gridBounds.zw;
     vec3 bounced=lampLight(p);
-    illumination+=bounced;
+    if (indoors>.5) illumination+=bounced;
     if (actor) illumination=max(illumination,mix(vec3(.984,.952,.96),vec3(.95,.86,.906),dusk*(1.-indoors)));
-    // Night dims the light outdoors. Lit windows are mixed in after it.
-    vec3 dayLeft=indoors<.5 ? 1.-timeShade : vec3(1.);
-    illumination*=dayLeft;
+    // Night dims the daylight. Street lamps, lit windows and the ground
+    // and people in front of them keep their full strength.
+    vec3 dayLeft=vec3(1.);
+    if (indoors<.5) {
+        dayLeft-=timeShade;
+        illumination=illumination*dayLeft+bounced;
+    }
     if (trayLight.w>0. || displayLight.w>0.) {
         vec3 a=p-displayLight.xyz, b=p-trayLight.xyz;
         illumination+=vec3(.045,.174,.26)*displayLight.w*exp(-dot(a,a)*.88)
@@ -1124,8 +1133,9 @@ vec4 effect(vec4 col, Image tex, vec2 uv, vec2 screen) {
         color+=vec3(.092,.127,.146)*v;
     }
     if(k==11. || k==12.) color=max(color,base*.86)*vec3(1.16,1.05,1.0);
+    // Roll off like an exponential shoulder, without its three exps.
     vec3 excess=max(color-.70,vec3(0.));
-    color=min(color,vec3(.70))+.32*(1.-exp(-excess*3.13));
+    color=min(color,vec3(.70))+excess/(1.+2.1*excess);
     if (below) color=mix(color,vec3(.55,.69,.84)*dayLeft,.32*smoothstep(0.,streetDepth,-p.y));
 #ifndef SOLID
     else if (wet) color=pool(color,p,px.rgb,visibility,clouds,shoreGuide,offshore);

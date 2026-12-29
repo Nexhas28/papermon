@@ -5,6 +5,8 @@ extern float strength;
 extern float lensScale;
 extern float dusk;
 extern vec3 timeShade;
+// Extra shaft dimming independent of night bloom (unset: follow timeShade).
+extern float shaftDim;
 extern float outdoors;
 extern Image haze;
 extern Image atmosphere;
@@ -203,19 +205,24 @@ vec4 effect(vec4 color, Image tex, vec2 uv, vec2 here) {
             c=mix(c,layer.rgb,min(.967,window)*smoothstep(.025,.73,cover));
         }
     }
-    float bright=smoothstep(.70,1.,dot(blur,vec3(.28,.61,.11)));
-    c+=blur*bright*(.053+.029*outdoors)*strength;
+    // Bright areas bloom in the colour of the light that made them.
+    vec3 glowColour=mix(vec3(1.,.945,.703),vec3(1.,.654,.348),dusk);
+    float bright=smoothstep(.68,1.,dot(blur,vec3(.28,.61,.11)));
+    // After dark only lamps and windows are this bright, so let them flare.
+    float night=outdoors*max(0.,dot(timeShade,vec3(.3,.59,.11)));
+    c+=blur*glowColour*(bright*(.060+.032*outdoors+1.1*night)*strength);
     float vig=dot(delta*vec2(1.04,.91),delta);
     c*=1.006-(.31+.20*outdoors)*vig;
     c=(c-.41)*1.046+.41;
     c=mix(vec3(dot(c,vec3(.23,.66,.11))),c,.953);
     c+=vec3(.009,.020,.034)*max(0.,1.-c.g*1.9);
     float air=light.x;
-    vec3 glowColour=mix(vec3(1.,.945,.703),vec3(1.,.654,.348),dusk);
-    c+=glowColour*air*(.37+.27*dusk)*(1.-c*.77)*(1.-outdoors*dot(timeShade,vec3(.3,.59,.11)));
+    c+=glowColour*air*(.56+.34*dusk)*(1.-c*.77)*(1.-max(night,shaftDim));
     float peak=max(c.r,max(c.g,c.b));
     if (peak>.887) {
-        c*=(.887+.111*(1.-exp(-(peak-.887)*8.92)))/peak;
+        // Approaches .998, so a window at night never clips.
+        float over=peak-.887;
+        c*=(.887+over/(1.+9.*over))/peak;
     }
     return vec4(c*visibility,1.);
 }

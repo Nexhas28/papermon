@@ -20,6 +20,25 @@ do
     assert(same(out,L.night),"27 wraps to 3:00")
 end
 
+-- Lamps and the windows they shine from come on and go off together. The
+-- glass lights above dusk .5 in light.glsl. At 16:36 and 6:15 it is dark.
+do
+    local out={dusk=0,light={0,0,0}}
+    local function lamps(h) return TimeOfDay.lamps(TimeOfDay.lookAt(h,out)) end
+    for i=0,24*60 do
+        local power=lamps(i/60)
+        assert(power>=0 and power<=1 and (power>0)==(out.dusk>.5),"lamps and windows disagree at "..i/60)
+    end
+    assert(lamps(12)==0 and lamps(16.6)==0 and lamps(6.25)==0)
+    assert(near(lamps(21),1) and lamps(18)>.4 and lamps(18)<.65,"sunset must not wash out sunlit walls")
+    local last=0
+    for h=16.5,21,.05 do
+        local power=lamps(h)
+        assert(power>=last-1e-9,"lamps grow steadily through the evening")
+        last=power
+    end
+end
+
 -- Nobody answering: daylight, and no hour.
 local t=100
 TimeOfDay.update(t)

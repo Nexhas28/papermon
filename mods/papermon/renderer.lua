@@ -464,8 +464,23 @@ end
 -- Pools and glass use dusk directly. Reset both passes when leaving the outdoors.
 local noShade={0,0,0}
 local function sendTimeOfDay(shader)
+    if not shader then
+        if not compact and grid.outdoor and grid.lights and not grid.glowMap and TimeOfDay.lamps()>0 then
+            grid:paintGlow()
+        end
+        return
+    end
     send(shader,"dusk",grid.outdoor and TimeOfDay.dusk() or 0)
     send(shader,"timeShade",grid.outdoor and TimeOfDay.shade() or noShade)
+end
+-- Street lamps and lit windows are already in the glow map. Outdoors they
+-- come on with the evening, so daylight still skips the lookup. The compact
+-- daylight shader has no glow map, and its sprites must match its ground.
+local function lampPower()
+    if not grid.glowMap then return 0 end
+    if not grid.outdoor then return 1 end
+    if compact then return 0 end
+    return TimeOfDay.lamps()
 end
 U.noTurn={0,0}
 local function applyMaterial(shader,ctx,cam,flash,radius)
@@ -494,7 +509,7 @@ local function applyMaterial(shader,ctx,cam,flash,radius)
     if shader~=daylight then
         send(shader,"backgroundFlash",flash)
         send(shader,"radiance",grid.glowMap or grid.mask)
-        send(shader,"lampPower",grid.glowMap and not grid.outdoor and 1 or 0)
+        send(shader,"lampPower",lampPower())
         if compact then
             send(shader,"flashRadius",radius)
             U.gameSize[1],U.gameSize[2]=ctx.vw,ctx.vh
@@ -643,6 +658,7 @@ local function render(ctx)
     local previous,relative=grid
     grid,scenery,relative=Scenery.acquire(def,x,z,width,height,resized,ctx.game.data.maps,officeDepth,ctx.game._frameSpeed)
     if not grid or not scenery then return end
+    sendTimeOfDay()
     if compact and grid~=previous then grid.projected=nil end
     local dx,dz=relative and relative.dx or 0,relative and relative.dz or 0
     local actorBounds=Camera.actorBounds(grid,x,z,width,height,U.actorBounds)

@@ -420,15 +420,17 @@ do
     local material=value(render,"applyMaterial")
     local shader={send=function(self,key,v) self[key]=v end,hasUniform=function() return true end}
     grid.x0,grid.z0,grid.x1,grid.z1=0,0,9,9
+    grid.glowMap={}
     for _,cave in ipairs({false,true}) do
         grid.outdoor,grid.cave=true,false
         material(shader,ctx,{},0)
-        assert(shader.dusk>0 and shader.timeShade[1]>0,"missing outdoor night lighting")
+        assert(shader.dusk>0 and shader.timeShade[1]>0 and shader.lampPower>0,"missing outdoor night lighting")
         grid.outdoor,grid.cave=false,cave
         material(shader,ctx,{},0)
-        assert(shader.dusk==0,"outdoor dusk reached an indoor pool")
+        assert(shader.dusk==0 and shader.lampPower==1,"outdoor dusk reached an indoor pool")
         for i=1,3 do assert(shader.timeShade[i]==0,"outdoor shade reached an interior") end
     end
+    grid.glowMap=nil
 end
 
 -- Scenery shadows can trail the camera by a fraction of a tile. Never
@@ -1997,39 +1999,48 @@ do
 
     -- A prepared outdoor field must not keep two large raised masks
     -- alive across a crossing. First use still needs both shadow layers,
-    -- even when the atlas itself stays current.
+    -- even when the atlas itself stays current. Outdoor night glow maps
+    -- stay unallocated until evening lamps actually turn on.
     local function stage()
         local g=setmetatable({x0=0,x1=7,z0=0,z1=3,outdoor=true,resident=true,checkpoint=noop,
-            texture={release=noop},batches={},contactBatch={release=noop},upperBatch={release=noop}},Field)
+            texture={release=noop},batches={},contactBatch={release=noop},upperBatch={release=noop},
+            lights={release=noop}},Field)
         g:glow(1,1,1,1,1,1,1)
         g:stage()
-        assert(g.painted and not g.mask and not g.radiance and not g.glowMap)
+        assert(g.painted and not g.mask and #g.radiance==1 and not g.glowMap)
         return g
     end
     local allocate=graphics.newCanvas
     local live=0
     function graphics.newCanvas(w,h,options)
-        assert(w==96 and h==48 and options.format=="normal")
+        assert((w==96 and h==48 and options.format=="normal") or (w==48 and h==24 and options.format==nil))
         live=live+1
         return {setFilter=noop,release=function() live=live-1 end}
     end
     local active=stage()
     sequence={}
     active:paint()
-    assert(live==1 and active.occlusionPainted and active.paintVersion==1)
+    assert(live==1 and active.occlusionPainted and active.paintVersion==1 and not active.glowMap)
     assert(table.concat(sequence," ")=="r gb","missing first-frame shadows")
+    active:paintGlow()
+    assert(live==2 and active.glowMap,"missing on-demand outdoor glow map")
+    active:paintGlow()
+    assert(live==2,"reallocated outdoor glow map")
     local abandoned=stage()
     abandoned:release()
-    assert(live==1 and not abandoned.mask,"cancelled prediction allocated a shadow mask")
+    assert(live==2 and not abandoned.mask and not abandoned.glowMap,"cancelled prediction allocated a shadow mask")
     local nextGrid=stage()
-    assert(live==1)
+    assert(live==2)
     active:release()
     assert(live==0)
     nextGrid:paint(true)
-    assert(live==1 and nextGrid.occlusionPainted and nextGrid.paintVersion==2)
+    assert(live==1 and nextGrid.occlusionPainted and nextGrid.paintVersion==2 and not nextGrid.glowMap)
     nextGrid:release()
     assert(live==0)
     graphics.newCanvas=allocate
+    local compactOutdoor=setmetatable({outdoor=true,compact=true},Field)
+    compactOutdoor:glow(1,1,1,1,1,1,1)
+    assert(not compactOutdoor.radiance,"compact outdoor should skip fixture lighting")
     local room=setmetatable({},Field)
     room:glow(1,1,1,1,1,1,1)
     assert(#room.radiance==1,"lost indoor fixture lighting")

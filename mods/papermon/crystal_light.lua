@@ -458,9 +458,9 @@ function L.finish()
     send(s,"lensScale",scale)
     send(s,"outdoors",outdoors)
     send(s,"dusk",look.dusk)
-    -- Only the shafts read this in the lens.
-    local dim=1-look.glow
-    send(s,"timeShade",{dim,dim,dim})
+    -- Crystal lights windows with its own halo pass, so only dim the shafts.
+    send(s,"timeShade",U.none)
+    send(s,"shaftDim",1-look.glow)
     send(s,"pixel",{1/w,1/h})
     send(s,"gameSize",{room.w,room.h})
     G.draw(b.view)

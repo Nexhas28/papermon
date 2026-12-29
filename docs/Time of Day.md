@@ -1,6 +1,6 @@
 # Time of day for other mods
 
-Papermon keeps no clock. A mod that has one tells Papermon the hour, and the 3D field follows it outdoors: dawn, day, a golden afternoon, sunset with the windows lit, a violet twilight and night. With no mod answering, the field stays in daylight.
+Papermon keeps no clock. A mod that has one tells Papermon the hour, and the 3D field follows it outdoors: dawn, day, a golden afternoon, sunset with the windows lit, a violet twilight and night. From early evening to dawn, street lamps and lit windows also light the ground, walls and people near them, except on the most basic phones. With no mod answering, the field stays in daylight.
 
 The looks follow SuperVoxel69's hours and blend straight into each other:
 
