@@ -611,4 +611,281 @@ do
     _G.love = savedLove
 end
 
-print("Verified watertight mesh tolerances, chunk culling, 3-tier plateaus and atlas/occlusion caching")
+-- 5. Renderer uniform dirty-checking, pass-skipping, invalidation, and upvalue budget.
+do
+    local Sunmap = dofile("mods/papermon/sunmap.lua")
+    local cached = {centre={12,20},extent=48}
+    local out = {0,0,0}
+    local alloc = Sunmap.window(cached,{10,28},256/384)
+    local reused = Sunmap.window(cached,{10,28},256/384,out)
+    assert(reused == out and out[1] == alloc[1] and out[2] == alloc[2] and out[3] == alloc[3],
+        "Sunmap.window out-table mismatch")
+
+    local function noop() end
+    local function loadRenderer(profile)
+        local sends, hasCalls, draws, clears = 0, 0, {}, {}
+        local activeCanvas, activeShader
+        local function makeCanvas(w, h)
+            w, h = w or 256, h or 256
+            return {
+                w = w, h = h, filter = "linear",
+                getWidth = function(self) return self.w end,
+                getHeight = function(self) return self.h end,
+                getDimensions = function(self) return self.w, self.h end,
+                setFilter = function(self, f) self.filter = f end,
+                release = noop,
+            }
+        end
+        local shaders = {}
+        local function makeShader(src)
+            local name = src:match("[^\n]+$") or "shader"
+            local s = {
+                name = name, sent = {},
+                hasUniform = function() hasCalls = hasCalls + 1; return true end,
+                send = function(self, k, v)
+                    sends = sends + 1
+                    if type(v) == "table" then self.sent[k] = {v[1], v[2], v[3], v[4]}
+                    else self.sent[k] = v end
+                end,
+                release = noop,
+            }
+            shaders[#shaders + 1] = s
+            return s
+        end
+        local G = {
+            newCanvas = makeCanvas,
+            newShader = makeShader,
+            getRendererInfo = function()
+                if profile == "compact" then return "OpenGL ES", "3.2", "Imagination", "PowerVR Rogue GE8300" end
+                if profile == "mobile" then return "OpenGL ES", "3.2", "ARM", "Mali-G52" end
+                return "OpenGL", "4.6", "Test", "Desktop"
+            end,
+            getSupported = function() return {glsl3 = true} end,
+            getCanvasFormats = function() return {r16f = true, rg8 = true, rgba16f = true, depth24 = true} end,
+            setCanvas = function(c) activeCanvas = type(c) == "table" and c[1] or c end,
+            setShader = function(s) activeShader = s end,
+            clear = function()
+                if activeCanvas then clears[activeCanvas] = (clears[activeCanvas] or 0) + 1 end
+            end,
+            draw = function(src)
+                local key = activeShader and activeShader.name or (activeCanvas and activeCanvas.w == 768 and "shadowCopy" or "overlay")
+                draws[key] = (draws[key] or 0) + 1
+                draws._lastSrc = src
+                draws._lastCanvas = activeCanvas
+            end,
+            origin = noop, setColor = noop, setScissor = noop, setDepthMode = noop,
+            setMeshCullMode = noop, setBlendMode = noop, setColorMask = noop, discard = noop, scale = noop,
+        }
+        local now = 10
+        local player = {px = 160, py = 160, moving = false, jumping = false, facing = "down", visible = true}
+        local session = {map = "route"}
+        local todDusk, todShade, todLamps = 0, {0, 0, 0}, 0
+        local services = {
+            ["src.core.game3.player"] = player,
+            ["src.core.game3.runtime"] = {getSession = function() return session end},
+            ["src.core.game3.doors"] = {getActiveAnim = noop},
+            ["src.core.game3.field_weather"] = {draw = noop},
+            ["src.core.game3.field_effects"] = {bgFlashAlpha = function() return 0 end, _anims = {}},
+            ["src.core.game3.pokecenter_heal"] = {isActive = function() return false end},
+            ["src.core.game3.itemfinder"] = {isActive = function() return false end},
+            ["src.core.game3.field_move_show_mon"] = {isActive = function() return false end},
+            ["src.ui.game3.frlg_font"] = {measure = noop},
+        }
+        local env = setmetatable({
+            love = {graphics = G, timer = {getTime = function() return now end}},
+            require = function(name) return services[name] or {} end,
+        }, {__index = _G})
+        local grid = {
+            outdoor = true, cave = false, still = false, propWork = false,
+            originX = 0, originZ = 0, x0 = 0, z0 = 0, x1 = 31, z1 = 31, cx = 16, cz = 16,
+            paintVersion = 1, mask = makeCanvas(16, 16), texture = makeCanvas(64, 64),
+            building = {}, hasSpray = false, resident = false,
+            key = function(x, z) return z * 1024 + x end,
+            actorSurface = function() return 0 end, surface = function() return 0 end,
+        }
+        local peopleMesh = {setDrawRange = noop}
+        local poseMatched, activePeople, activeProps = false, peopleMesh, nil
+        local framing = {}
+        local targets = setfenv(assert(loadfile("mods/papermon/targets.lua")), env)()
+        local modules = {
+            targets = targets,
+            sunmap = Sunmap,
+            idle = dofile("mods/papermon/idle.lua"),
+            scenery = {
+                canReuse = function() return true end,
+                retains = function() return true end,
+                acquire = function() return grid, {} end,
+            },
+            mesh = setmetatable({cull = noop, drawBounds = noop}, {__index = Mesh}),
+            instances = {prepare = noop, draw = noop},
+            actors = {
+                update = function(_, _, _, _, poses, prior)
+                    if poses then
+                        poses.body = true
+                        poses.matched = prior ~= nil and poseMatched
+                    end
+                    return activePeople, nil, nil, activeProps, nil
+                end,
+                labels = noop,
+            },
+            attachments = {prepare = noop},
+            focus = {
+                project = function() return framing end,
+                send = noop,
+                flashRadius = function() return -1 end,
+                behind = function() return false end,
+            },
+            water = {render = noop},
+            grid = {canonical = function(p) return p end, coastal = function() return false end},
+            fieldfx = {
+                prepare = noop,
+                emptyOverlay = function() return true end,
+                canShare = function() return false end,
+                mosaicLevel = function() return 0 end,
+            },
+            timeofday = {
+                dusk = function() return todDusk end,
+                shade = function() return todShade end,
+                lamps = function() return todLamps end,
+                stamp = function() return 1 end,
+            },
+        }
+        modules.camera = setfenv(assert(loadfile("mods/papermon/camera.lua")), env)({}, function(n) return modules[n] or {} end)
+        local api = setfenv(assert(loadfile("mods/papermon/renderer.lua")), env)(
+            {read = function(_, n) return n end},
+            function(n) return modules[n] or {} end
+        )
+        local ctx = {
+            cam = {x = 0, y = 0}, width = 640, height = 480, vw = 240, vh = 160, level = 1,
+            worldCanvas = makeCanvas(240, 160),
+            game = {data = {maps = {route = {mapType = 2, midLayout = {width = 32, height = 32, pair = "p"}}}}},
+        }
+        return {
+            api = api, ctx = ctx, grid = grid, player = player,
+            setNow = function(t) now = t end,
+            setPoses = function(m, p, pr) poseMatched, activePeople, activeProps = m, p, pr end,
+            setTod = function(d, s, l) todDusk, todShade, todLamps = d, s, l end,
+            setFraming = function(f) framing = f end,
+            resetCounters = function() sends, hasCalls, draws, clears = 0, 0, {}, {} end,
+            stats = function() return sends, hasCalls, draws, clears end,
+            shaders = shaders,
+            peopleMesh = peopleMesh,
+            makeCanvas = makeCanvas,
+        }
+    end
+
+    -- Desktop: upvalue budget, uniform dirty-checking, mutable-table invalidation,
+    -- pose-matched outdoor shadow skip, clean-scenery bypass, and 3-tap maskFilter.
+    local d = loadRenderer("desktop")
+    local upvalues = 0
+    while debug.getupvalue(d.api.render, upvalues + 1) do upvalues = upvalues + 1 end
+    assert(upvalues <= 60, "renderer.render exceeded LuaJIT 60-upvalue limit: " .. upvalues)
+
+    d.api.render(d.ctx)
+    local sends1, has1, draws1 = d.stats()
+    assert(draws1["coverage.glsl"] == 1 and draws1["relief.glsl"] == 2 and draws1["shadowCopy"] == 1,
+        "desktop frame 1 must build combined shadow, coverage and relief")
+    assert(draws1["blur.glsl"] == 4, "expected 2 shadow blurs + 2 haze blurs")
+
+    -- Frame 2 inside 1/15s with matching poses: skips all 7 shadow/filter/relief passes
+    -- and suppresses >80% of redundant shader:send calls and all repeated hasUniform calls.
+    d.setNow(10 + 1 / 60)
+    d.setPoses(true, d.peopleMesh, nil)
+    d.resetCounters()
+    d.api.render(d.ctx)
+    local sends2, has2, draws2 = d.stats()
+    assert(not draws2["coverage.glsl"] and not draws2["relief.glsl"] and not draws2["shadowCopy"],
+        "desktop stationary outdoor frame failed to skip shadow/filter/relief passes")
+    assert(draws2["blur.glsl"] == 2, "only the 2 haze blurs should run when shadows are cached")
+    assert(has2 == 0, "hasUniform was not cached across frames: " .. has2)
+    assert(sends2 * 5 < sends1, string.format("uniform cache did not cut sends enough (%d vs %d)", sends2, sends1))
+
+    -- Pose mismatch invalidates the shadow passes immediately.
+    d.setNow(10 + 2 / 60)
+    d.setPoses(false, d.peopleMesh, nil)
+    d.resetCounters()
+    d.api.render(d.ctx)
+    local _, _, draws3 = d.stats()
+    assert(draws3["coverage.glsl"] == 1 and draws3["relief.glsl"] == 2 and draws3["shadowCopy"] == 1,
+        "pose change did not invalidate cached outdoor shadows")
+
+    -- Mutating timeShade in place must still re-upload to shaders.
+    local shadeTbl = {0.2, 0.3, 0.4}
+    d.setTod(0.8, shadeTbl, 0.5)
+    d.setNow(10 + 3 / 60)
+    d.setPoses(true, d.peopleMesh, nil)
+    d.resetCounters()
+    d.api.render(d.ctx)
+    shadeTbl[1], shadeTbl[2], shadeTbl[3] = 0.5, 0.4, 0.2
+    d.setNow(10 + 4 / 60)
+    d.resetCounters()
+    d.api.render(d.ctx)
+    local updated = false
+    for _, s in ipairs(d.shaders) do
+        if s.sent.timeShade and s.sent.timeShade[1] == 0.5 and s.sent.timeShade[3] == 0.2 then updated = true end
+    end
+    assert(updated, "in-place mutated table uniform was not uploaded")
+    -- Confirm blur.glsl receives exact 3-tap packed weights (stepSize.z > 0) on desktop.
+    local packedBlur = false
+    for _, s in ipairs(d.shaders) do
+        if s.name == "blur.glsl" and s.sent.stepSize and s.sent.stepSize[3] > 0 then packedBlur = true end
+    end
+    assert(packedBlur, "desktop blur did not use Sunmap.maskFilter 3-tap packing")
+
+    -- Indoor / non-dynamic desktop path skips copying environment into combined.
+    d.grid.outdoor = false
+    d.grid.paintVersion = 2
+    d.setNow(11)
+    d.setPoses(false, d.peopleMesh, nil)
+    d.resetCounters()
+    d.api.render(d.ctx)
+    local sendsIndoor1, _, drawsIndoor1 = d.stats()
+    assert(not drawsIndoor1["shadowCopy"] and drawsIndoor1["coverage.glsl"] == 1,
+        "desktop indoor pass unnecessarily copied clean scenery to combined")
+    -- Next indoor frame skips air's outdoor-only uniforms and shadow filtering.
+    d.setNow(11 + 1 / 60)
+    d.setPoses(true, d.peopleMesh, nil)
+    d.resetCounters()
+    d.api.render(d.ctx)
+    local sendsIndoor2, _, drawsIndoor2 = d.stats()
+    assert(not drawsIndoor2["coverage.glsl"] and sendsIndoor2 < sendsIndoor1,
+        "second indoor frame repeated shadow filtering or uniforms")
+    d.api.disposeField(noop)
+
+    -- Compact: resolveSun skips both moving and receivers passes when unchanged,
+    -- and invalidates immediately on pose change, prop change, or shadowCentre shift.
+    local c = loadRenderer("compact")
+    c.api.render(c.ctx)
+    local _, _, cDraws1 = c.stats()
+    assert(cDraws1["casters.glsl"] == 1, "compact frame 1 did not resolve sun")
+    c.setNow(10 + 1 / 60)
+    c.setPoses(true, c.peopleMesh, nil)
+    c.resetCounters()
+    c.api.render(c.ctx)
+    local _, _, cDraws2 = c.stats()
+    assert(not cDraws2["casters.glsl"], "compact stationary frame did not skip resolveSun")
+    -- Pose change invalidates resolveSun immediately.
+    c.setNow(10 + 2 / 60)
+    c.setPoses(false, c.peopleMesh, nil)
+    c.resetCounters()
+    c.api.render(c.ctx)
+    local _, _, cDraws3 = c.stats()
+    assert(cDraws3["casters.glsl"] == 1, "pose change did not invalidate compact resolveSun")
+    -- Indoor compact walking skips redundant moving canvas clears after the first clean clear.
+    c.grid.outdoor = false
+    c.ctx.game.data.maps.route.mapType = 8
+    c.setNow(11)
+    c.setPoses(false, c.peopleMesh, nil)
+    c.resetCounters()
+    c.api.render(c.ctx)
+    local _, _, cDrawsIn1 = c.stats()
+    assert(cDrawsIn1["casters.glsl"] == 1, "indoor compact frame 1 did not resolve sun")
+    c.setNow(11 + 1 / 60)
+    c.resetCounters()
+    c.api.render(c.ctx)
+    local _, _, cDrawsIn2 = c.stats()
+    assert(not cDrawsIn2["casters.glsl"], "indoor compact stationary frame did not skip resolveSun")
+    c.api.disposeField(noop)
+end
+
+print("Verified watertight mesh tolerances, chunk culling, 3-tier plateaus, atlas/occlusion caching and GPU pass/uniform caching")

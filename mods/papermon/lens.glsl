@@ -42,10 +42,11 @@ vec2 lightingAt(highp vec2 uv,highp float depth,float defocus) {
     // between an actor and the floor. The weights sum to four.
     highp vec2 cell=uv*volumeSize;
     highp vec2 start=floor(cell-.5)-.5;
+    highp vec2 invVolume=1./volumeSize;
     // Indoors the volume is mostly empty. Four filtered reads average the
     // same sixteen texels, and neither channel is ever negative.
     if (outdoors<.5) {
-        highp vec4 mid=(start.xyxy+vec4(.5,.5,2.5,2.5))/volumeSize.xyxy;
+        highp vec4 mid=(start.xyxy+vec4(.5,.5,2.5,2.5))*invVolume.xyxy;
         vec2 near=Texel(atmosphere,mid.xy).rg+Texel(atmosphere,mid.zy).rg
                  +Texel(atmosphere,mid.xw).rg+Texel(atmosphere,mid.zw).rg;
         if (near.x+near.y==0.) return vec2(0.);
@@ -54,20 +55,21 @@ vec2 lightingAt(highp vec2 uv,highp float depth,float defocus) {
     // weights once but still test each of the sixteen original depths.
     highp vec4 x=start.x+vec4(0.,1.,2.,3.);
     vec4 wx=max(vec4(0.),1.-.5*abs(x-cell.x));
-    highp vec4 u=x/volumeSize.x;
+    highp vec4 u=x*invVolume.x;
+    highp float targetDepth=depth*.03125+.5;
     vec3 total=vec3(0.);
     float hazeLight=0.;
     for (int j=0;j<4;j++) {
         highp float y=start.y+float(j);
-        highp float v=y/volumeSize.y;
+        highp float v=y*invVolume.y;
         vec3 a=Texel(atmosphere,vec2(u.x,v)).rgb;
         vec3 b=Texel(atmosphere,vec2(u.y,v)).rgb;
         vec3 c=Texel(atmosphere,vec2(u.z,v)).rgb;
         vec3 d=Texel(atmosphere,vec2(u.w,v)).rgb;
         vec4 light=vec4(a.r,b.r,c.r,d.r);
-        vec4 distance=abs((vec4(a.b,b.b,c.b,d.b)-.5)*32.-depth);
+        vec4 distance=abs(vec4(a.b,b.b,c.b,d.b)-targetDepth);
         vec4 w=wx*max(0.,1.-.5*abs(y-cell.y));
-        vec4 visible=w*(1.-smoothstep(.079,.306,distance));
+        vec4 visible=w*(1.-smoothstep(.079*.03125,.306*.03125,distance));
         total+=vec3(dot(light,visible),dot(vec4(a.g,b.g,c.g,d.g),visible),dot(vec4(1.),visible));
         hazeLight+=dot(light,w);
     }
@@ -158,7 +160,8 @@ vec4 effect(vec4 color, Image tex, vec2 uv, vec2 here) {
         if (visibility==0.) return vec4(0.,0.,0.,1.);
     }
     vec2 delta=uv-vec2(.5,.53);
-    highp float z=hasDepth ? distanceAt(uv)-subject.w : delta.y*14.;
+    highp float rawDepth=hasDepth ? distanceAt(uv) : delta.y*14.+subject.w;
+    highp float z=rawDepth-subject.w;
     // The fallback already measures screen distance. Keep lighting and
     // occlusion in world units even when the focus band widens.
     float focusDistance=abs(z)*(hasDepth ? lensScale : 1.);
@@ -172,7 +175,7 @@ vec4 effect(vec4 color, Image tex, vec2 uv, vec2 here) {
     float defocus=min(1.,coc*strength);
     // Finish the depth gather before loading scene colour and haze. The
     // outline search also needs several colours live at once.
-    vec2 light=lightingAt(uv,z+subject.w,defocus);
+    vec2 light=lightingAt(uv,rawDepth,defocus);
     vec3 sharp=Texel(tex,uv).rgb;
 #ifdef RESOLVE_EDGES
     // Below two screen pixels per map pixel, art and steps look the same.

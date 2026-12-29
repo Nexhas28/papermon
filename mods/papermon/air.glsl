@@ -29,6 +29,10 @@ highp float depthAt(highp vec2 uv) {
 // the contact area at a fraction of the cost of a full-resolution pass.
 float contact(highp vec2 uv,highp float depth,vec2 screen,float rayY) {
     float scale=camera.z/max(.25,1.-depth*camera.w);
+    float invScale=1./scale;
+    float invScale2=invScale*invScale;
+    highp vec2 invView=1./viewSize;
+    float perspScale=camera.w*scale/camera.z;
     vec2 grid=mod(floor(screen),2.);
     float base=dot(grid,vec2(.5,.25));
     float a=0.;
@@ -36,28 +40,33 @@ float contact(highp vec2 uv,highp float depth,vec2 screen,float rayY) {
     vec2 dir=vec2(cos(angle0),sin(angle0));
     const float ca=-.73736888;
     const float sa=.67549029;
-    float rad=.033+.285*base/float(contactPairs);
-    const float radStep=.285/float(contactPairs);
+    float radPx=(.033+.285*base/float(contactPairs))*scale;
+    float radPxStep=(.285/float(contactPairs))*scale;
     for (int i=0;i<contactPairs;i++) {
-        vec2 delta=floor(dir*rad*scale+.5);
+        vec2 delta=floor(dir*radPx+.5);
         dir=vec2(dir.x*ca-dir.y*sa,dir.x*sa+dir.y*ca);
-        rad+=radStep;
-        float r=length(delta)/scale;
-        highp vec2 t=delta/viewSize;
+        radPx+=radPxStep;
+        highp vec2 t=delta*invView;
         vec2 dz=vec2(depthAt(uv-t),depthAt(uv+t))-depth;
-        vec2 invLength=inversesqrt(vec2(r*r+.00001)+dz*dz);
+        // f(x)=x/sqrt(a+x^2) is odd and increasing, so dz.x+dz.y<=0 implies
+        // rise.x+rise.y<=0<.055 and zero crease on every flat floor or convex edge.
+        if (dz.x+dz.y<=0.) continue;
+        float r2=dot(delta,delta)*invScale2;
+        vec2 invLength=inversesqrt(vec2(r2+.00001)+dz*dz);
         vec2 rise=dz*invLength;
         // Opposing samples on a plane cancel. Only a crease can darken it.
         float crease=max(0.,rise.x+rise.y-.055);
         if (crease==0.) continue;
+        float r=sqrt(r2);
         float peak=max(abs(dz.x),abs(dz.y));
+        if (peak>=.57+r) continue;
         float range=1.-smoothstep(.19+r,.57+r,peak);
         // A grassy incline meeting level ground is a crease in view
         // depth, but neither side obstructs the floor. Undo camera pitch
         // before testing the elevation angle of the higher sample.
         if (outdoors>.5) {
-            vec2 offset=vec2(-delta.y,delta.y)/scale;
-            vec2 height=rayY*dz-camera.y*offset*(1.-dz*camera.w*scale/camera.z);
+            vec2 offset=vec2(-delta.y,delta.y)*invScale;
+            vec2 height=rayY*dz-camera.y*offset*(1.-dz*perspScale);
             vec2 elevation=height*invLength;
             range*=smoothstep(.42,.64,max(elevation.x,elevation.y));
         }
@@ -74,27 +83,35 @@ vec4 effect(vec4 tint, Image depthImage, vec2 uv, vec2 screen) {
     // conversion as lightingAt. All sixteen depth comparisons stay live.
     if (outdoors<0.) return Texel(depthImage,sampleUV);
 #endif
-    highp vec2 plane=(sampleUV-vec2(.5,originY))*viewSize/camera.z;
-    // Inverse of the field camera. The unit of t is positive view depth.
-    highp vec3 ray=vec3(-plane.x*camera.w,camera.x+plane.y*camera.y*camera.w,
-                  camera.y-plane.y*camera.x*camera.w);
-    highp vec3 atZero;
-    atZero.x=centre.x+plane.x;
-    // Parallel cameras can have independent floor and upright pitches.
-    highp float norm2=dot(camera.xy,camera.xy);
-    ray.yz/=norm2;
-    atZero.yz=vec2(eyeLevel,centre.y)+plane.y*vec2(-camera.y,camera.x)/norm2;
-    // Back from a turned view into the world.
-    highp float ts=viewTurn.x,tc=1.-viewTurn.y;
-    ray.xz=vec2(tc*ray.x+ts*ray.z,-ts*ray.x+tc*ray.z);
-    highp vec2 off=atZero.xz-centre;
-    atZero.xz=centre+vec2(tc*off.x+ts*off.y,-ts*off.x+tc*off.y);
     highp float depth=Texel(geometry,sampleUV).r*2.-1.;
     if (depth>.9999) return vec4(0.,0.,0.,1.);
     highp float t=depth/(depth*camera.w-.018);
-    float occlusion=contact(sampleUV,t,screen,ray.y);
-    float encoded=t/32.+.5;
+    // Indoors needs neither world rays nor camera inversion; compute rayY
+    // outdoors only and defer the rest until after the contact loop.
+    highp vec2 plane=vec2(0.);
+    highp float invNorm2=0.;
+    highp float rayY=0.;
+    if (outdoors>.5) {
+        plane=(sampleUV-vec2(.5,originY))*viewSize/camera.z;
+        invNorm2=1./dot(camera.xy,camera.xy);
+        rayY=(camera.x+plane.y*camera.y*camera.w)*invNorm2;
+    }
+    float occlusion=contact(sampleUV,t,screen,rayY);
+    float encoded=t*.03125+.5;
     if(outdoors<.5) return vec4(0.,occlusion,encoded,1.);
+    // Inverse of the field camera. The unit of t is positive view depth.
+    highp vec3 ray=vec3(-plane.x*camera.w,rayY,(camera.y-plane.y*camera.x*camera.w)*invNorm2);
+    highp vec3 atZero;
+    atZero.x=centre.x+plane.x;
+    // Parallel cameras can have independent floor and upright pitches.
+    atZero.yz=vec2(eyeLevel,centre.y)+plane.y*vec2(-camera.y,camera.x)*invNorm2;
+    // Back from a turned view into the world.
+    if (viewTurn.x!=0. || viewTurn.y!=0.) {
+        highp float ts=viewTurn.x,tc=1.-viewTurn.y;
+        ray.xz=vec2(tc*ray.x+ts*ray.z,-ts*ray.x+tc*ray.z);
+        highp vec2 off=atZero.xz-centre;
+        atZero.xz=centre+vec2(tc*off.x+ts*off.y,-ts*off.x+tc*off.y);
+    }
     highp vec3 p=atZero+ray*t;
     float span=clamp(3.60+eyeLevel-p.y,0.,3.85);
     // Above the shaft ceiling the integral has zero length. Keep contact
@@ -125,7 +142,7 @@ vec4 effect(vec4 tint, Image depthImage, vec2 uv, vec2 screen) {
             float density=.36+.64*smoothstep(-.13,1.61,plume);
             integral+=clear*density*(1.-smoothstep(2.28,3.8,p.y-eyeLevel));
         }
-        p+=march;
+        p.y+=march.y;
         coord+=dCoord;
         w+=dq;
     }

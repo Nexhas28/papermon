@@ -12,6 +12,8 @@ vec4 effect(vec4 colour, Image moving, vec2 uv, vec2 screen) {
     vec2 actor=.25*(a+b);
     highp vec2 at=uv*window.z+window.xy;
     vec2 wide=Texel(softMask,at).rg;
-    float ground=mix(Texel(closeMask,at).r,wide.r,wide.g/max(wide.r,.004));
+    float ground=(wide.r>=.004 && wide.g>=wide.r)
+        ? wide.r
+        : mix(Texel(closeMask,at).r,wide.r,wide.g/max(wide.r,.004));
     return vec4(max(ground,actor.g),max(Texel(heights,at).r,actor.r),0.,1.);
 }

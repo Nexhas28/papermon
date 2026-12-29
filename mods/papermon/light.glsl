@@ -802,7 +802,7 @@ bool sunlit(highp vec2 cell,highp vec2 start,bool wide,highp vec2 rise,highp flo
 float surfaceShadow(highp vec2 uv,highp vec3 p,vec3 n) {
     vec3 sun=vec3(sunSlope.x,1.,sunSlope.y);
     float incidence=dot(n,sun);
-    float bias=.008+.064*(1.-clamp(incidence/length(sun),0.,1.));
+    float bias=.008+.064*(1.-clamp(incidence*inversesqrt(1.+dot(sunSlope,sunSlope)),0.,1.));
     // ES mediump loses half-texel centres on the sun map.
     // A three-texel scroll must translate the kernel without changing its phase.
     highp float spacing=n.y>.85 ? coverageTexel : coverageTexel/3.;
@@ -821,21 +821,28 @@ float surfaceShadow(highp vec2 uv,highp vec3 p,vec3 n) {
     vec2 total=vec2(0.);
     vec2 weight=vec2(0.);
     float softness=0.;
+    float threshold=bias+.024;
     for (int j=0;j<taps;j++) {
+        float fj=float(j);
+        float dy=offset.y+fj;
+        float dy2=dy*dy;
+        float rowBase=receiver+rise.y*dy;
         for (int i=0;i<taps;i++) {
-            vec2 tap=vec2(float(i),float(j));
-            highp vec2 at=start+tap;
-            vec2 delta=offset+tap;
-            float r2=dot(delta,delta);
+            float fi=float(i);
+            float dx=offset.x+fi;
+            float r2=dx*dx+dy2;
             if (r2>=4.) continue;
+            highp vec2 at=start+vec2(fi,fj);
             vec2 w=max(vec2(0.),1.-r2*falloff);
             w*=w;
-            float height=Texel(shadows,(at+.5)*spacing).r;
-            float h=height*10.+datum-receiver-dot(rise,delta);
-            float covered=smoothstep(.024,.095,h-bias);
             weight+=w;
-            total+=w*covered;
-            softness+=w.y*covered*smoothstep(.10,2.4,h);
+            float height=Texel(shadows,(at+.5)*spacing).r;
+            float h=height*10.+datum-rowBase-rise.x*dx;
+            if (h>threshold) {
+                float covered=smoothstep(.024,.095,h-bias);
+                total+=w*covered;
+                softness+=w.y*covered*smoothstep(.10,2.4,h);
+            }
         }
     }
     vec2 coverage=total/weight;
@@ -851,10 +858,15 @@ float shade(highp vec3 p,vec3 n,bool turf) {
         // softness. Empty ground must not shrink a tree's penumbra
         // as the receiver crosses the edge of its shadow.
         vec2 wide=Texel(softMask,uv).rg;
-        vec2 d=vec2(.030)/extent;
-        float close=.25*(Texel(contactMask,uv+d).r+Texel(contactMask,uv-d).r
-            +Texel(contactMask,uv+vec2(d.x,-d.y)).r+Texel(contactMask,uv-vec2(d.x,-d.y)).r);
-        float floorShade=mix(close,wide.r,wide.g/max(wide.r,.004));
+        float floorShade;
+        if (wide.r>=.004 && wide.g>=wide.r) {
+            floorShade=wide.r;
+        } else {
+            vec2 d=vec2(.030)/extent;
+            float close=.25*(Texel(contactMask,uv+d).r+Texel(contactMask,uv-d).r
+                +Texel(contactMask,uv+vec2(d.x,-d.y)).r+Texel(contactMask,uv-vec2(d.x,-d.y)).r);
+            floorShade=mix(close,wide.r,wide.g/max(wide.r,.004));
+        }
         if (abs(p.y)<.001) return floorShade;
         return mix(floorShade,surfaceShadow(uv,p,n),smoothstep(.001,.0625,abs(p.y)));
     }
@@ -1038,9 +1050,9 @@ vec4 effect(vec4 col, Image tex, vec2 uv, vec2 screen) {
     vec3 sun=normalize(vec3(sunSlope.x,1.,sunSlope.y));
     vec3 base=px.rgb/max(.05,px.a)*tint;
     // Green highlight roll-off keeps mint grass and tree pixels distinct.
-    float grass=smoothstep(.03,.24,base.g-base.r)*smoothstep(.0,.13,base.g-base.b);
     bool ground=(k==5. || (wet && px.b-px.g<.04));
     if ((ground && indoors<.5) || k==1. || k==3.) {
+        float grass=smoothstep(.03,.24,base.g-base.r)*smoothstep(.0,.13,base.g-base.b);
         float warmth=k==3. ? .48 : .82;
         base=mix(base,base*vec3(1.13,.91,.72)+vec3(.045,.015,.013),warmth*grass);
     }
@@ -1059,7 +1071,7 @@ vec4 effect(vec4 col, Image tex, vec2 uv, vec2 screen) {
     float fill=.94+.085*n.y;
     vec3 illumination;
     if (indoors<.5) {
-        clouds=dapple(continuousXZ-p.y*sunSlope);
+        if (visibility>0. || wet) clouds=dapple(continuousXZ-p.y*sunSlope);
         // Open shade takes the blue of the sky, the sun stays golden. Light
         // that leaks around an occluder warms the soft rim of its shadow,
         // and sunlit ground reflects onto the faces standing over it.
@@ -1091,17 +1103,22 @@ vec4 effect(vec4 col, Image tex, vec2 uv, vec2 screen) {
     }
     // A footing can be under a pier, desk, step or another floor. Keep
     // contact shadows on their receiver. Vertical faces retain soft falloff.
-    vec3 contact=Texel(ao,localUV).rgb;
-    float horizontal=smoothstep(.22,.88,n.y);
-    float groundFalloff=mix(exp(-max(0.,p.y)*2.21),1.-smoothstep(.049,.193,p.y),horizontal);
-    float obscured=(1.-contact.r)*groundFalloff;
-    if (contact.b>.001) {
-        float alpha=1.-contact.g;
-        float level=contactHeight*contact.b/max(.0039,alpha);
-        float closeToSurface=1.-smoothstep(.037,.162,abs(p.y-level));
-        obscured=max(obscured,alpha*closeToSurface);
-    }
     if (!below) {
+        vec3 contact=Texel(ao,localUV).rgb;
+        float obscured=0.;
+        if (contact.r<1.) {
+            float horizontal=smoothstep(.22,.88,n.y);
+            float groundFalloff=horizontal>=1.
+                ? 1.-smoothstep(.049,.193,p.y)
+                : mix(exp(-max(0.,p.y)*2.21),1.-smoothstep(.049,.193,p.y),horizontal);
+            obscured=(1.-contact.r)*groundFalloff;
+        }
+        if (contact.b>.001) {
+            float alpha=1.-contact.g;
+            float level=contactHeight*contact.b/max(.0039,alpha);
+            float closeToSurface=1.-smoothstep(.037,.162,abs(p.y-level));
+            obscured=max(obscured,alpha*closeToSurface);
+        }
         illumination*=1.-obscured*(actor ? .14 : .78);
         if (p.y<datum) illumination*=max(.52,1.+(p.y-datum)*.37);
     } else {
@@ -1148,13 +1165,16 @@ vec4 effect(vec4 col, Image tex, vec2 uv, vec2 screen) {
 #endif
     if (!actor && !decal && indoors<.5) {
         // Sun through leaves, with an aerial tint in the distance.
-        float veil=smoothstep(3.,13.,centre.y-p.z)*.158;
-        color=mix(color,mix(vec3(.70,.832,.855),vec3(.882,.62,.585),dusk)*dayLeft,veil);
+        float dist=centre.y-p.z;
+        if (dist>3.) {
+            float veil=smoothstep(3.,13.,dist)*.158;
+            color=mix(color,mix(vec3(.70,.832,.855),vec3(.882,.62,.585),dusk)*dayLeft,veil);
+        }
     }
 #ifdef LIT_WINDOWS
-    color=mix(color,windowLight,windowPower*(1.-smoothstep(.03,.14,distance(px.rgb,windowInk))));
+    if (windowPower>0.) color=mix(color,windowLight,windowPower*(1.-smoothstep(.03,.14,distance(px.rgb,windowInk))));
 #endif
-    if (!actor && !decal && k!=16.) color=mix(color,vec3(1.),backgroundFlash);
+    if (backgroundFlash>0. && !actor && !decal && k!=16.) color=mix(color,vec3(1.),backgroundFlash);
     return vec4(color,k==-4. ? .52 : px.a);
 #endif
 }

@@ -60,9 +60,14 @@ end
 
 -- The compact actor pass follows the camera. Map its UVs back to the
 -- stationary scenery texture at the same world units per texel.
-function Sunmap.window(last,centre,scale)
+function Sunmap.window(last,centre,scale,out)
     local offset=.5*(1-scale)
-    return {offset+(centre[1]-last.centre[1])/last.extent,
-        offset+(centre[2]-last.centre[2])/last.extent,scale}
+    local x=offset+(centre[1]-last.centre[1])/last.extent
+    local y=offset+(centre[2]-last.centre[2])/last.extent
+    if out then
+        out[1],out[2],out[3]=x,y,scale
+        return out
+    end
+    return {x,y,scale}
 end
 return Sunmap

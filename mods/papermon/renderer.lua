@@ -67,9 +67,48 @@ local function shadowMask()
 end
 local bounded,waterBounded="",""
 local casters,moving,receivers,lastSun
-local districtSpan=124
-local district,localPatch={span=districtSpan},{span=48}
-local currentSun,receiverExtent
+local district,localPatch={span=124},{span=48}
+local currentSun
+local uniformCache=setmetatable({},{__mode="k"})
+local optionalCache=setmetatable({},{__mode="k"})
+-- The programs for solid art have no use for some of the shared inputs,
+-- and each compiler drops a different set of them.
+local function send(shader,name,value)
+    local inputs=known[shader]
+    if inputs then
+        if inputs[name]==nil then inputs[name]=shader:hasUniform(name) end
+        if not inputs[name] then return end
+    end
+    -- Instances.draw toggles repeated directly on the shader.
+    if name=="repeated" then
+        shader:send(name,value)
+        return
+    end
+    local cache=uniformCache[shader]
+    if not cache then cache={};uniformCache[shader]=cache end
+    if type(value)=="table" then
+        local prev=cache[name]
+        local a,b,c,d=value[1],value[2],value[3],value[4]
+        if prev and prev[1]==a and prev[2]==b and prev[3]==c and prev[4]==d then return end
+        shader:send(name,value)
+        if prev then prev[1],prev[2],prev[3],prev[4]=a,b,c,d
+        else cache[name]={a,b,c,d} end
+        return
+    end
+    if cache[name]==value then return end
+    shader:send(name,value)
+    cache[name]=value
+end
+local function sendOptional(shader,name,value)
+    local opt=optionalCache[shader]
+    if not opt then opt={};optionalCache[shader]=opt end
+    local present=opt[name]
+    if present==nil then
+        present=shader:hasUniform(name)
+        opt[name]=present
+    end
+    if present then send(shader,name,value) end
+end
 local function selectSun(target)
     if currentSun==target then return end
     -- Publish all four canvases together. A failed allocation must not
@@ -82,10 +121,10 @@ local function selectSun(target)
     target.last=nil
     shadow,environment=maps.view,maps.view
     contactMask,scratch,softMask=maps.contact,maps.scratch,maps.soft
-    coverage:send("texel",1/shadow:getWidth())
-    casters:send("heights",shadow)
-    casters:send("closeMask",contactMask)
-    casters:send("softMask",softMask)
+    send(coverage,"texel",1/shadow:getWidth())
+    send(casters,"heights",shadow)
+    send(casters,"closeMask",contactMask)
+    send(casters,"softMask",softMask)
 end
 local function initialize()
     if compact then
@@ -181,22 +220,13 @@ local function entrance(id,dx,dz)
     return doorMesh
 end
 local slopes={cave={-1.14,-.69},indoor={-.52,.34},outdoor={-.84,.48}}
-local U={sheet={0,0},offset={0,0},res={0,0},step={0,0,0},
+local U={sheet={0,0},offset={0,0},res={0,0},step={0,0,0},window={0,0,0},
     crop={0,0},gridBounds={0,0,0,0},
     gameSize={0,0},pixel={0,0},viewSize={0,0},origin={0,0},volumeSize={0,0},
     centres={0,0,0,0},pose={0,0,0,0},focus={0,0},walker={0,0},centre={0,0},shadowCentre={0,0},
     mainBounds={minX=0,maxX=0,minZ=0,maxZ=0},shadowBounds={minX=0,maxX=0,minZ=0,maxZ=0},
-    cutoutBounds={minX=0,maxX=0,minZ=0,maxZ=0},cam={0,0,0,0},actorBounds={}}
--- The programs for solid art have no use for some of the shared inputs,
--- and each compiler drops a different set of them.
-local function send(shader,name,...)
-    local inputs=known[shader]
-    if inputs then
-        if inputs[name]==nil then inputs[name]=shader:hasUniform(name) end
-        if not inputs[name] then return end
-    end
-    shader:send(name,...)
-end
+    cutoutBounds={minX=0,maxX=0,minZ=0,maxZ=0},cam={0,0,0,0},actorBounds={},
+    canvasDepth={nil,depth=true},canvasStencil={nil,depthstencil=nil},poseA={},poseB={}}
 local function projection(shader,target,centre,slope,extent,time,shadowCentre,walker)
     local sun=shader==light or shader==castLight
     if not compact or sun then
@@ -229,8 +259,13 @@ local function projection(shader,target,centre,slope,extent,time,shadowCentre,wa
     send(shader,"sunSlope",slope)
 end
 local function pass(shader,target,centre,slope,extent,time,shadowCentre,walker,depth)
-    if depth then G.setCanvas({target,depthstencil=depth})
-    else G.setCanvas({target,depth=true}) end
+    if depth then
+        U.canvasStencil[1],U.canvasStencil.depthstencil=target,depth
+        G.setCanvas(U.canvasStencil)
+    else
+        U.canvasDepth[1]=target
+        G.setCanvas(U.canvasDepth)
+    end
     if shader==light then G.clear(0,0,0,1,0,1) else G.clear(.047,.06,.098,1,0,1) end
     G.setDepthMode("less",true)
     -- The compact field binds the opaque shader first, then the cutouts.
@@ -285,7 +320,7 @@ local function soften(src,dst,x,y,side)
     overwrite(dst)
     G.setShader(blur)
     U.step[1],U.step[2],U.step[3]=x,y,side or 0
-    blur:send("stepSize",U.step)
+    send(blur,"stepSize",U.step)
     G.draw(src,0,0,0,dst:getWidth()/src:getWidth(),dst:getHeight()/src:getHeight())
 end
 local function floorShadows(slope,extent)
@@ -293,17 +328,19 @@ local function floorShadows(slope,extent)
     overwrite(contactMask)
     G.setShader(coverage)
     local step,wide,diffusion=Sunmap.floorFilter(grid,extent)
-    coverage:send("sunSlope",slope)
-    coverage:send("datum",grid.datum or 0)
-    coverage:send("diffusion",diffusion)
+    send(coverage,"sunSlope",slope)
+    send(coverage,"datum",grid.datum or 0)
+    send(coverage,"diffusion",diffusion)
     G.draw(shadow,0,0,0,1/3,1/3)
+    local maskWidth=contactMask:getWidth()
     local side
-    if mobile then step,side=Sunmap.maskFilter(step,contactMask:getWidth()) end
+    step,side=Sunmap.maskFilter(step,maskWidth)
     soften(contactMask,scratch,step,0,side)
     soften(scratch,softMask,0,step,side)
     if wide then
-        soften(softMask,scratch,wide,0)
-        soften(scratch,softMask,0,wide)
+        local wStep,wSide=Sunmap.maskFilter(wide,maskWidth)
+        soften(softMask,scratch,wStep,0,wSide)
+        soften(scratch,softMask,0,wStep,wSide)
     end
     if relief then
         beginLighting(relief)
@@ -323,17 +360,18 @@ local function sunlight(centre,slope,extent,now,shadowCentre,walker,people,props
         if not dynamic and lastSun.filtered then return shadowCentre end
         -- Reuse the combined map only after comparing the actual packed
         -- vertices and atlas. Water and foliage still draw at display rate.
-        if samePoses and dynamic and lastSun.people==people and lastSun.props==(props and true) then return shadowCentre end
+        if samePoses and dynamic and lastSun.people==people and lastSun.props==(props and true)
+            and lastSun.cam1==U.cam[1] and lastSun.cam2==U.cam[2] then return shadowCentre end
         if dynamic then
-            light:send("moment",now%7200)
-            light:send("walkAt",walker)
+            send(light,"moment",now%7200)
+            send(light,"walkAt",walker)
         end
     else
         lastSun=scenerySun(centre,slope,extent,now,shadowCentre,walker,across)
     end
     lastSun.filtered,lastSun.people,lastSun.props=nil,nil,nil
     G.setBlendMode("replace","premultiplied")
-    if mobile and not dynamic then
+    if not dynamic then
         -- With no extra casters, sample the clean scenery directly.
         -- Match the combined map's filter for the floor, scene and air.
         if shadow~=environment then
@@ -350,28 +388,54 @@ local function sunlight(centre,slope,extent,now,shadowCentre,walker,people,props
         G.setDepthMode()
         G.setShader()
         G.draw(environment)
-        if dynamic then movingSun(people,props) end
+        movingSun(people,props)
     end
     floorShadows(slope,extent)
     lastSun.filtered=not dynamic
-    if dynamic then lastSun.people,lastSun.props=people,props and true end
+    if dynamic then
+        lastSun.people,lastSun.props=people,props and true
+        lastSun.cam1,lastSun.cam2=U.cam[1],U.cam[2]
+    end
     return shadowCentre
 end
-local function resolveSun(centre,slope,extent,t,shadowCentre,walker,people,props)
+local loadState={}
+local function resolveSun(centre,slope,extent,t,shadowCentre,walker,people,props,samePoses)
     local scale=moving:getWidth()/softMask:getWidth()
     extent=extent*scale
-    casters:send("window",Sunmap.window(lastSun,shadowCentre,scale))
-    G.setCanvas(moving)
-    G.clear(0,0,0,1)
-    projection(light,moving,centre,slope,extent,t,shadowCentre,walker)
-    movingSun(people,props)
+    local dynamic=props or people and grid.outdoor and not grid.cave
+    local r=loadState.lastResolved
+    if r and r.sun==lastSun and r.extent==extent
+        and r.x==shadowCentre[1] and r.z==shadowCentre[2]
+        and r.sx==slope[1] and r.sz==slope[2] and r.dynamic==(dynamic and true or false) then
+        if not dynamic or (samePoses and r.people==people and r.props==(props and true)
+            and r.cam1==U.cam[1] and r.cam2==U.cam[2]) then
+            return extent
+        end
+    end
+    loadState.lastResolved=nil
+    if dynamic then
+        loadState.movingClear=false
+        G.setCanvas(moving)
+        G.clear(0,0,0,1)
+        projection(light,moving,centre,slope,extent,t,shadowCentre,walker)
+        movingSun(people,props)
+    elseif not loadState.movingClear then
+        G.setCanvas(moving)
+        G.clear(0,0,0,1)
+        loadState.movingClear=true
+    end
     overwrite(receivers)
     G.setShader(casters)
-    if receiverExtent~=extent then
-        casters:send("radius",.076/extent)
-        receiverExtent=extent
-    end
+    send(casters,"window",Sunmap.window(lastSun,shadowCentre,scale,U.window))
+    send(casters,"radius",.076/extent)
     G.draw(moving)
+    if not r then r={} end
+    r.sun,r.extent=lastSun,extent
+    r.x,r.z,r.sx,r.sz=shadowCentre[1],shadowCentre[2],slope[1],slope[2]
+    r.dynamic=dynamic and true or false
+    r.people,r.props=dynamic and people or nil,dynamic and (props and true) or nil
+    r.cam1,r.cam2=U.cam[1],U.cam[2]
+    loadState.lastResolved=r
     return extent
 end
 local function hasOverlay(ctx)
@@ -398,7 +462,7 @@ local function present(ctx,final,empty,frame,mask,tags,cam,centre)
         overwrite(output)
         G.setBlendMode("replace","premultiplied")
         if not mask and not empty then
-            composite:send("overlay",ctx.worldCanvas)
+            send(composite,"overlay",ctx.worldCanvas)
             G.setShader(composite)
         end
         G.draw(final,0,0,0,w/final:getWidth(),h/final:getHeight())
@@ -417,16 +481,18 @@ local function present(ctx,final,empty,frame,mask,tags,cam,centre)
     Weather.draw(ctx.cam.x,ctx.cam.y,ctx.vw,ctx.vh)
     return final
 end
-local loadState={}
 -- Other mods stand their own figures in a battle view (exports.battle in
 -- main.lua). Keep that view's camera so a cell can be placed on it.
-local shot={cam={}}
+local shot={cam={},turn={0,0}}
 local function keep(cam,w,h,x,z,dx,dz)
     shot.grid=nil
     if not cam then return end
     local c=shot.cam
     c[1],c[2],c[3],c[4],c.lift,c.originY=cam[1],cam[2],cam[3],cam[4],cam.lift,cam.originY
-    c.turn=cam.turn and {cam.turn[1],cam.turn[2]} or nil
+    if cam.turn then
+        shot.turn[1],shot.turn[2]=cam.turn[1],cam.turn[2]
+        c.turn=shot.turn
+    else c.turn=nil end
     shot.w,shot.h,shot.x,shot.z,shot.dx,shot.dz,shot.grid=w,h,x,z,dx,dz,grid
 end
 -- Cells count as the host's do (Player.px/16). Feet stand where the
@@ -484,8 +550,8 @@ local function lampPower()
 end
 U.noTurn={0,0}
 local function applyMaterial(shader,ctx,cam,flash,radius)
-    if shader:hasUniform("viewTurn") then shader:send("viewTurn",cam.turn or U.noTurn) end
-    if shader:hasUniform("nearCut") then shader:send("nearCut",cam.nearCut or 0) end
+    sendOptional(shader,"viewTurn",cam.turn or U.noTurn)
+    sendOptional(shader,"nearCut",cam.nearCut or 0)
     if not compact then
         send(shader,"eyeLevel",cam.lift)
         send(shader,"focus",U.focus)
@@ -598,6 +664,71 @@ local function selectScene(reflected,displayLight,trayLight)
     sceneMaps(solidScene,reflected,displayLight,trayLight)
     if grid.hasSpray then sceneMaps(plainScene,reflected,displayLight,trayLight) end
 end
+local function drawAir(view,depth,volume,cam,slope,extent,shadowCentre,t,w,h)
+    beginLighting(volume)
+    G.setShader(air)
+    send(air,"geometry",depth)
+    send(air,"outdoors",grid.outdoor and 1 or 0)
+    send(air,"camera",cam)
+    send(air,"eyeLevel",cam.lift)
+    send(air,"originY",cam.originY)
+    U.viewSize[1],U.viewSize[2]=w,h
+    send(air,"viewSize",U.viewSize)
+    if grid.outdoor then
+        sendOptional(air,"viewTurn",cam.turn or U.noTurn)
+        send(air,"centre",U.centre)
+        U.origin[1],U.origin[2]=grid.originX,grid.originZ
+        send(air,"origin",U.origin)
+        send(air,"sunMap",shadow)
+        send(air,"datum",grid.datum or 0)
+        send(air,"shadowCentre",shadowCentre)
+        send(air,"extent",extent)
+        send(air,"sunSlope",slope)
+        send(air,"moment",t)
+    end
+    G.draw(view,0,0,0,volume:getWidth()/w,volume:getHeight()/h)
+    if buffers.resolved and grid.outdoor then
+        beginLighting(buffers.resolved)
+        U.viewSize[1],U.viewSize[2]=volume:getDimensions()
+        send(air,"viewSize",U.viewSize)
+        send(air,"outdoors",-1)
+        G.draw(volume)
+        return buffers.resolved
+    elseif not mobile then
+        -- Outdoors reads sixteen nearest centres; indoors averages
+        -- 2x2 quads first to skip empty neighbourhoods.
+        local mode=grid.outdoor and "nearest" or "linear"
+        if loadState.volumeFiltered~=volume or loadState.volumeFilter~=mode then
+            volume:setFilter(mode,mode)
+            loadState.volumeFiltered,loadState.volumeFilter=volume,mode
+        end
+    end
+    return volume
+end
+local function drawLens(ctx,view,final,pong,depth,volume,lighting,framing,lensScale,w,h,cam)
+    overwrite(final)
+    G.setShader(lens)
+    send(lens,"haze",pong)
+    send(lens,"revealed",framing.target or view)
+    send(lens,"geometry",depth or view)
+    send(lens,"atmosphere",lighting and volume or view)
+    if lighting then
+        U.volumeSize[1],U.volumeSize[2]=volume:getDimensions()
+        send(lens,"volumeSize",U.volumeSize)
+    end
+    send(lens,"mist",lighting and 1 or 0)
+    Focus.send(lens,framing,depth,cam)
+    send(lens,"strength",1)
+    send(lens,"lensScale",lensScale)
+    send(lens,"outdoors",grid.outdoor and 1 or 0)
+    sendTimeOfDay(lens)
+    U.pixel[1],U.pixel[2]=1/w,1/h
+    send(lens,"pixel",U.pixel)
+    U.gameSize[1],U.gameSize[2]=ctx.vw,ctx.vh
+    send(lens,"gameSize",U.gameSize)
+    G.draw(view)
+    G.setShader()
+end
 local function render(ctx)
     local battle=ctx.battle
     if battle then
@@ -671,10 +802,20 @@ local function render(ctx)
     end
     local room=grid.still and not relative and frame
     local poses=not relative and (room or movement and frame)
+    local priorPose=prior
+    local trackPose=not poses and not battle and not relative
+        and (not grid.outdoor and not grid.cave or grid.propWork==false)
+    if trackPose then
+        priorPose=(not resized and grid==previous) and loadState.lastPose or nil
+        poses=priorPose==U.poseA and U.poseB or U.poseA
+        poses.body,poses.marks,poses.outline,poses.painted,poses.matched=nil,nil,nil,nil,nil
+    end
+    loadState.lastPose=nil
     -- A battle view shows the place without its people or the host's overlay.
     local people,marks,outline,props,tags,gate,attached,mask,displayLight,trayLight
     if not battle then
-        people,marks,outline,props,tags=Actors.update(ctx,relative or grid,actorBounds,resized,poses,prior,movement)
+        people,marks,outline,props,tags=Actors.update(ctx,relative or grid,actorBounds,resized,poses,priorPose,movement)
+        if trackPose and poses.body then loadState.lastPose=poses end
         gate=entrance(sess.map,dx,dz)
         attached,mask,displayLight,trayLight=Attachments.prepare(ctx,grid)
     end
@@ -703,12 +844,15 @@ local function render(ctx)
     local extent,across
     if compact then
         -- A room visit must not overwrite the district's static shadows.
-        if resized then district.last,localPatch.last,lastSun=nil,nil,nil end
+        if resized then
+            district.last,localPatch.last,lastSun=nil,nil,nil
+            loadState.lastResolved,loadState.movingClear=nil,nil
+        end
         if grid.resident then
             -- Twelve tiles around the playable bounds cover the tilted
             -- camera and filter taps. Only grow the cache on larger maps.
             local span=2*math.max(grid.extraX,grid.extraZ)+34
-            if not district.maps then district.span=math.max(districtSpan,span)
+            if not district.maps then district.span=math.max(124,span)
             elseif span>district.span then
                 Targets.release(district.maps)
                 district={span=span}
@@ -723,7 +867,7 @@ local function render(ctx)
         extent,across=Camera.sunExtent(cam,width,height)
     end
 
-    if grid.outdoor then light:send("camera",cam) end
+    if grid.outdoor then send(light,"camera",cam) end
     -- Track the same continuous stair height used by the actor and its shadow.
     cam.lift=grid.climb and grid:surface(U.focus[1]-.5,U.focus[2]-.78) or 0
     local framing
@@ -748,7 +892,7 @@ local function render(ctx)
             return view
         end
         Instances.prepare(grid,U.centre,cam,width,height,slope,extent,true)
-        extent=resolveSun(U.centre,slope,extent,t,shadowCentre,U.walker,people,props)
+        extent=resolveSun(U.centre,slope,extent,t,shadowCentre,U.walker,people,props,poses and poses.matched)
     else
         Instances.prepare(grid,U.centre,cam,width,height,slope,extent,false,across)
         if resized then lastSun=nil end
@@ -804,13 +948,14 @@ local function render(ctx)
     end
     if not fieldDepth then G.discard(false,true) end
     if framing.target then
-        G.setCanvas({framing.target,depth=true})
+        U.canvasDepth[1]=framing.target
+        G.setCanvas(U.canvasDepth)
         G.clear(.047,.06,.098,0,0,1)
         G.setColorMask(true,true,true,false)
         G.setBlendMode("replace","premultiplied")
-        scene:send("removeForeground",true)
+        send(scene,"removeForeground",true)
         U.crop[1],U.crop[2]=framing.left,framing.top
-        scene:send("cropOrigin",U.crop)
+        send(scene,"cropOrigin",U.crop)
         U.crop[1],U.crop[2]=0,0
         U.cutoutBounds.crop=framing
         U.cutoutBounds.minX,U.cutoutBounds.maxX=U.focus[1]-4,U.focus[1]+4
@@ -834,70 +979,13 @@ local function render(ctx)
     G.setDepthMode()
     G.setBlendMode("replace","premultiplied")
     local lighting=depth
-    if lighting then
-        beginLighting(volume)
-        G.setShader(air)
-        air:send("geometry",depth)
-        air:send("outdoors",grid.outdoor and 1 or 0)
-        air:send("camera",cam)
-        if air:hasUniform("viewTurn") then air:send("viewTurn",cam.turn or U.noTurn) end
-        air:send("eyeLevel",cam.lift)
-        air:send("originY",cam.originY)
-        air:send("centre",U.centre)
-        U.viewSize[1],U.viewSize[2]=w,h
-        air:send("viewSize",U.viewSize)
-        U.origin[1],U.origin[2]=grid.originX,grid.originZ
-        air:send("origin",U.origin)
-        air:send("sunMap",shadow)
-        air:send("datum",grid.datum or 0)
-        air:send("shadowCentre",shadowCentre)
-        air:send("extent",extent)
-        air:send("sunSlope",slope)
-        air:send("moment",t)
-        G.draw(view,0,0,0,volume:getWidth()/w,volume:getHeight()/h)
-        if buffers.resolved and grid.outdoor then
-            beginLighting(buffers.resolved)
-            U.viewSize[1],U.viewSize[2]=volume:getDimensions()
-            air:send("viewSize",U.viewSize)
-            air:send("outdoors",-1)
-            G.draw(volume)
-            volume=buffers.resolved
-        elseif not mobile then
-            -- Outdoors reads sixteen nearest centres; indoors averages
-            -- 2x2 quads first to skip empty neighbourhoods.
-            local mode=grid.outdoor and "nearest" or "linear"
-            if loadState.volumeFiltered~=volume or loadState.volumeFilter~=mode then
-                volume:setFilter(mode,mode)
-                loadState.volumeFiltered,loadState.volumeFilter=volume,mode
-            end
-        end
-    end
+    if lighting then volume=drawAir(view,depth,volume,cam,slope,extent,shadowCentre,t,w,h) end
     local lensScale=Camera.lensScale(height,indoors)
     local step=.00355*lensScale
     soften(view,ping,step*h/w,0)
-    soften(ping,pong,0,step)
-    overwrite(final)
-    G.setShader(lens)
-    lens:send("haze",pong)
-    lens:send("revealed",framing.target or view)
-    lens:send("geometry",depth or view)
-    lens:send("atmosphere",lighting and volume or view)
-    if lighting then
-        U.volumeSize[1],U.volumeSize[2]=volume:getDimensions()
-        lens:send("volumeSize",U.volumeSize)
-    end
-    lens:send("mist",lighting and 1 or 0)
-    Focus.send(lens,framing,depth,cam)
-    lens:send("strength",1)
-    lens:send("lensScale",lensScale)
-    lens:send("outdoors",grid.outdoor and 1 or 0)
-    sendTimeOfDay(lens)
-    U.pixel[1],U.pixel[2]=1/w,1/h
-    lens:send("pixel",U.pixel)
-    U.gameSize[1],U.gameSize[2]=ctx.vw,ctx.vh
-    lens:send("gameSize",U.gameSize)
-    G.draw(view)
-    G.setShader()
+    local vStep,vSide=Sunmap.maskFilter(step,ping:getHeight())
+    soften(ping,pong,0,vStep,vSide)
+    drawLens(ctx,view,final,pong,depth,volume,lighting,framing,lensScale,w,h,cam)
     -- Only a finished view places figures for project().
     if battle then keep(cam,w,h,x,z,dx,dz) end
     cam[3]=ctx.height/height
@@ -908,6 +996,9 @@ end
 local function disposeField(release)
     shot.grid=nil
     loadState.volumeFiltered,loadState.volumeFilter=nil,nil
+    loadState.lastPose,loadState.lastResolved,loadState.movingClear=nil,nil,nil
+    U.canvasDepth[1],U.canvasStencil[1],U.canvasStencil.depthstencil=nil,nil,nil
+    U.poseA.body,U.poseA.marks,U.poseB.body,U.poseB.marks=nil,nil,nil,nil
     Targets.release(startup)
     release(doorMesh,door,output)
     Targets.release(buffers)
