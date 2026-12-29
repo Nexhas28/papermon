@@ -10,10 +10,10 @@ local margin,snap=64,32
 local idle=240
 
 -- An error inside a nested push would otherwise leave the host's stack deeper.
-function A.protect(draw,...)
+function A.protect(draw,a,b,c,d,e,f)
     local depth=G.getStackDepth and G.getStackDepth()
     G.push("all")
-    local ok,result=pcall(draw,...)
+    local ok,result=pcall(draw,a,b,c,d,e,f)
     if depth then
         while G.getStackDepth()>depth do G.pop() end
     else G.pop() end
@@ -24,6 +24,7 @@ local function discard(id)
     copies[id].canvas:release()
     copies[id]=nil
 end
+local function releaseCanvas(canvas) canvas:release() end
 
 function A.disposeField(release)
     for _,copy in pairs(copies) do release(copy.canvas) end
@@ -65,7 +66,7 @@ function A.texture(world,id,image,left,top,right,bottom)
     local lists=world.animCells and world.mapCacheKey and world.animCells[world:mapCacheKey(id)]
     if not lists or not next(lists) then return image end
     if proxyWorld~=world then
-        A.disposeField(function(canvas) canvas:release() end)
+        A.disposeField(releaseCanvas)
         proxy=setmetatable({camera={}},{__index=world})
         proxyWorld=world
     end

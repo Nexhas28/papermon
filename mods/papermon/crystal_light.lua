@@ -55,9 +55,18 @@ end
 
 local owned,known,shaders,maps,buffers,device={},{},nil,nil,nil,nil
 local contact,radiance,filled
-local last,frame,extent,centre,volumeFiltered,volumeFilter
+local last,frame,extent,centre,volumeFiltered,volumeFilter,airCache
 local retry=0
+local EMPTY,HALO_REACHES,PROBES={},{.05,.11,.25},{"probeFeet","probeMiddle","probeHead","probeCrown"}
+local airCacheBox={}
+local S={} -- monomorphic dirty-check cache per shader stage, cleared in forget()
+local U={centre={0,0},shadow={0,0},offset={0,0},focus={0,0},centres={0,0,0,0},pose={0,0,0,0},
+    subject={0,0,0,0},cam={0,0,0,0},step={0,0,0},size={0,0},view={0,0},pixel={0,0},
+    slope={0,0},shade={0,0,0},ink={0,0,0},snap={0,0},none={0,0,0},zero2={0,0},zero4={0,0,0,0},grid={0,0,1,1}}
 
+local function clearCache()
+    for k in pairs(S) do S[k]=nil end
+end
 local function own(resource)
     owned[#owned+1]=resource
     return resource
@@ -97,30 +106,74 @@ local function initialize()
         set[name]:setFilter("linear","linear")
     end
     send(made.coverage,"texel",1/768)
+    send(made.coverage,"diffusion",0)
+    -- No contact map and an even lamp, in the slots the field uses for them.
+    contact=own(G.newCanvas(1,1,{dpiscale=1}))
+    radiance=own(G.newCanvas(1,1,{dpiscale=1}))
+    G.setCanvas(contact)
+    G.clear(1,1,0,1)
+    -- Send lifetime-constant uniforms once per shader program.
+    send(made.sun,"repeated",false)
+    send(made.sun,"resolution",{768,768})
+    send(made.sun,"originY",.5)
+    send(made.sun,"eyeLevel",0)
+    send(made.sun,"moment",0)
+    local sc=made.scene
+    send(sc,"repeated",false)
+    send(sc,"originY",.5)
+    send(sc,"eyeLevel",0)
+    send(sc,"cropOrigin",U.zero2)
+    send(sc,"removeForeground",false)
+    send(sc,"displayLight",U.zero4)
+    send(sc,"trayLight",U.zero4)
+    send(sc,"streetDepth",0)
+    send(sc,"backgroundFlash",0)
+    send(sc,"flashRadius",-1)
+    send(sc,"contactHeight",2)
+    send(sc,"gridBounds",U.grid)
+    send(sc,"ao",contact)
+    send(sc,"radiance",radiance)
+    send(sc,"lampPower",1)
+    send(sc,"shadows",set.sun)
+    send(sc,"softMask",set.soft)
+    send(sc,"coverageTexel",1/256)
+    send(sc,"windowLight",glow)
     if compact then
         made.casters=program("casters")
         for _,name in ipairs({"moving","receivers"}) do
             set[name]=own(G.newCanvas(256,256,{dpiscale=1,format=mask}))
             set[name]:setFilter("linear","linear")
         end
+        send(sc,"contactMask",set.receivers)
+        send(made.casters,"heights",set.sun)
+        send(made.casters,"softMask",set.soft)
+        send(made.casters,"closeMask",set.contact)
+        send(made.casters,"window",{0,0,1})
     else
+        send(sc,"contactMask",set.contact)
         made.air,made.glow=program("air",language),program("crystal_glow",nil,mod:read("crystal_glow.glsl"))
+        send(made.air,"eyeLevel",0)
+        send(made.air,"originY",.5)
+        send(made.air,"sunMap",set.sun)
+        send(made.glow,"windowLight",glow)
         -- Crystal's towers keep their upper floors in focus.
         made.lens=program("lens","#define UPRIGHT_FOCUS\n"..(mobile and "" or "#define RESOLVE_EDGES\n")..language)
+        send(made.lens,"cutout",U.zero4)
+        for i=1,#PROBES do send(made.lens,PROBES[i],U.none) end
+        send(made.lens,"flashRadius",-1)
+        send(made.lens,"strength",1)
+        send(made.lens,"timeShade",U.none)
         if relief then
             made.fine,made.coarse=program("relief",language),program("relief",language.."#define WIDE\n")
             set.relief=own(G.newCanvas(512,256,{dpiscale=1,format="rgba16f"}))
             set.relief:setFilter("nearest","nearest")
             send(made.fine,"texel",1/768)
             send(made.coarse,"texel",1/768)
+            send(sc,"relief",set.relief)
         end
     end
-    -- No contact map and an even lamp, in the slots the field uses for them.
-    contact=own(G.newCanvas(1,1,{dpiscale=1}))
-    radiance=own(G.newCanvas(1,1,{dpiscale=1}))
-    G.setCanvas(contact)
-    G.clear(1,1,0,1)
     filled=nil
+    clearCache()
     shaders,maps=made,set
 end
 
@@ -130,7 +183,8 @@ local function forget(release)
         if type(resource)~="number" then release(resource) end
     end
     owned,known,shaders,maps,buffers,contact,radiance,filled,last={},{},nil,nil,nil,nil,nil,nil,nil
-    volumeFiltered,volumeFilter=nil,nil
+    volumeFiltered,volumeFilter,airCache=nil,nil,nil
+    clearCache()
 end
 function L.disposeField(release)
     forget(release)
@@ -171,18 +225,35 @@ local function fit(w,h,dpi)
         error(err,0)
     end
     for _,resource in pairs(b or {}) do if type(resource)~="number" then resource:release() end end
-    buffers=fresh
+    buffers,airCache=fresh,nil
+    -- Send buffer-bound uniforms once per resize.
+    U.view[1],U.view[2]=fresh.x,fresh.y
+    send(shaders.glow,"viewSize",U.view)
+    if fresh.depth then send(shaders.air,"geometry",fresh.depth) end
+    local ls=shaders.lens
+    send(ls,"haze",fresh.pong)
+    send(ls,"revealed",fresh.view)
+    send(ls,"geometry",fresh.depth or fresh.view)
+    send(ls,"mist",fresh.volume and 1 or 0)
+    send(ls,"hasDepth",not not fresh.depth)
+    U.pixel[1],U.pixel[2]=1/fresh.x,1/fresh.y
+    send(ls,"pixel",U.pixel)
+    S.lensAtm,S.lensAtmFilter,S.lensVolW,S.lensVolH=nil,nil,nil,nil
+    S.airVw,S.airVh=nil,nil
+end
+
+local function initReady(w,h,dpi)
+    if not shaders then initialize() end
+    fit(w,h,dpi)
 end
 
 -- True once everything the lit frame needs exists. A refusal leaves the
 -- caller its plain shader and is tried again later.
 function L.ready(w,h,dpi,tick)
+    if shaders and buffers and buffers.w==w and buffers.h==h and buffers.dpi==dpi then return true end
     if tick<retry then return false end
     G.push("all")
-    local ok,err=pcall(function()
-        if not shaders then initialize() end
-        fit(w,h,dpi)
-    end)
+    local ok,err=pcall(initReady,w,h,dpi)
     G.pop()
     if ok then return true end
     if not shaders then forget(free) end
@@ -199,12 +270,15 @@ local function beginLighting(target)
     G.setCanvas(target)
     if device.mobile then G.clear(0,0,0,1) end
 end
-local step={0,0,0}
-local function soften(src,dst,x,y,side)
+local function soften(src,dst,x,y,side,bound)
     overwrite(dst)
-    G.setShader(shaders.blur)
-    step[1],step[2],step[3]=x,y,side or 0
-    send(shaders.blur,"stepSize",step)
+    if not bound then G.setShader(shaders.blur) end
+    side=side or 0
+    if S.bx~=x or S.by~=y or S.bs~=side then
+        S.bx,S.by,S.bs=x,y,side
+        U.step[1],U.step[2],U.step[3]=x,y,side
+        send(shaders.blur,"stepSize",U.step)
+    end
     G.draw(src,0,0,0,dst:getWidth()/src:getWidth(),dst:getHeight()/src:getHeight())
 end
 
@@ -213,15 +287,15 @@ local function filter(slope,datum)
     G.setBlendMode("replace","premultiplied")
     overwrite(maps.contact)
     G.setShader(shaders.coverage)
-    local width,_,diffusion=Sunmap.floorFilter({},extent)
+    local width,_,diffusion=Sunmap.floorFilter(EMPTY,extent)
     send(shaders.coverage,"sunSlope",slope)
     send(shaders.coverage,"datum",datum)
-    send(shaders.coverage,"diffusion",diffusion)
+    if diffusion~=0 then send(shaders.coverage,"diffusion",diffusion) end
     G.draw(maps.sun,0,0,0,1/3,1/3)
     local side
     if device.mobile then width,side=Sunmap.maskFilter(width,256) end
     soften(maps.contact,maps.scratch,width,0,side)
-    soften(maps.scratch,maps.soft,0,width,side)
+    soften(maps.scratch,maps.soft,0,width,side,true)
     if maps.relief then
         beginLighting(maps.relief)
         G.setShader(shaders.fine)
@@ -236,53 +310,73 @@ local function filter(slope,datum)
         overwrite(maps.receivers)
         local s=shaders.casters
         G.setShader(s)
-        send(s,"heights",maps.sun)
-        send(s,"softMask",maps.soft)
-        send(s,"closeMask",maps.contact)
-        send(s,"window",{0,0,1})
         send(s,"radius",.076/extent)
         G.draw(maps.moving)
     end
 end
 
-local U={centre={0,0},shadow={0,0},offset={0,0},focus={0,0},centres={0,0,0,0},pose={0,0,0,0},subject={0,0,0,0},
-    cam={0,0,0,0},probe={0,0,0},cutout={0,0,0,0},none={0,0,0},size={0,0},grid={0,0,1,1}}
-
 -- Move the next draw to a map at x,z cells from the current one.
 function L.at(x,z)
     local s,f=frame.shader,frame
-    U.centre[1],U.centre[2]=f.room.focus[1]-x,f.room.focus[2]-z
-    U.shadow[1],U.shadow[2]=centre[1]-x,centre[2]-z
-    U.offset[1],U.offset[2]=f.origin[1]+x,f.origin[2]+z
-    U.focus[1],U.focus[2]=f.x-x,f.z-z
-    if device.compact then
-        local c,p=U.centres,U.pose
-        c[1],c[2],c[3],c[4]=U.centre[1],U.centre[2],U.shadow[1],U.shadow[2]
-        p[1],p[2],p[3],p[4]=U.focus[1],U.focus[2]-.1,f.moment,0
-        send(s,"fieldCentres",c)
-        send(s,"fieldPose",p)
+    local cx,cz=f.room.focus[1]-x,f.room.focus[2]-z
+    local sx,sz=centre[1]-x,centre[2]-z
+    local ox,oz=f.origin[1]+x,f.origin[2]+z
+    local fx,fz=f.x-x,f.z-z
+    if s==shaders.scene then
+        if device.compact then
+            local mom=f.edge=="outdoor" and f.moment or 0
+            if S.fc1~=cx or S.fc2~=cz or S.fc3~=sx or S.fc4~=sz then
+                S.fc1,S.fc2,S.fc3,S.fc4=cx,cz,sx,sz
+                U.centres[1],U.centres[2],U.centres[3],U.centres[4]=cx,cz,sx,sz
+                send(s,"fieldCentres",U.centres)
+            end
+            if S.fp1~=fx or S.fp2~=fz or S.fp3~=mom then
+                S.fp1,S.fp2,S.fp3=fx,fz,mom
+                U.pose[1],U.pose[2],U.pose[3],U.pose[4]=fx,fz-.1,mom,0
+                send(s,"fieldPose",U.pose)
+            end
+        else
+            if S.scx~=cx or S.scz~=cz then
+                S.scx,S.scz=cx,cz
+                U.centre[1],U.centre[2]=cx,cz
+                send(s,"centre",U.centre)
+            end
+            if S.ssx~=sx or S.ssz~=sz then
+                S.ssx,S.ssz=sx,sz
+                U.shadow[1],U.shadow[2]=sx,sz
+                send(s,"shadowCentre",U.shadow)
+            end
+            if S.sfx~=fx or S.sfz~=fz then
+                S.sfx,S.sfz=fx,fz
+                U.focus[1],U.focus[2]=fx,fz
+                send(s,"walkAt",U.focus)
+                send(s,"focus",U.focus)
+            end
+        end
+        if S.sox~=ox or S.soz~=oz then
+            S.sox,S.soz=ox,oz
+            U.offset[1],U.offset[2]=ox,oz
+            send(s,"worldOffset",U.offset)
+        end
+    else
+        U.centre[1],U.centre[2]=cx,cz
+        U.shadow[1],U.shadow[2]=sx,sz
+        U.offset[1],U.offset[2]=ox,oz
+        U.focus[1],U.focus[2]=fx,fz
+        send(s,"centre",U.centre)
+        send(s,"shadowCentre",U.shadow)
+        send(s,"walkAt",U.focus)
+        send(s,"focus",U.focus)
+        send(s,"worldOffset",U.offset)
     end
-    send(s,"centre",U.centre)
-    send(s,"shadowCentre",U.shadow)
-    send(s,"walkAt",U.focus)
-    send(s,"focus",U.focus)
-    send(s,"worldOffset",U.offset)
 end
 function L.sheet(image)
-    U.size[1],U.size[2]=image:getDimensions()
-    send(frame.shader,"sheetSize",U.size)
-end
-
-local function common(s,resolution)
-    send(s,"repeated",false)
-    send(s,"extent",extent)
-    send(s,"datum",frame.datum)
-    send(s,"sunSlope",frame.slope)
-    send(s,"resolution",resolution)
-    send(s,"camera",frame.room.cam)
-    send(s,"originY",.5)
-    send(s,"eyeLevel",0)
-    send(s,"moment",frame.moment)
+    local w,h=image:getDimensions()
+    if S.shW~=w or S.shH~=h then
+        S.shW,S.shH=w,h
+        U.size[1],U.size[2]=w,h
+        send(frame.shader,"sheetSize",U.size)
+    end
 end
 
 -- f: room, x and z of the subject in cells, its foot lift, edge, daytime,
@@ -291,15 +385,16 @@ end
 function L.sun(f,cast)
     frame=f
     f.look,f.slope=L.look(f.edge,f.daytime)
-    f.moment=love.timer.getTime()%7200
+    f.moment=f.edge=="outdoor" and love.timer.getTime()%7200 or 0
     local room=f.room
     -- A room shown whole is drawn at its own span, not that of the host view.
     extent=Camera.sunExtent(room.cam,room.span*room.w/room.h,room.span)
     local texel=extent/256
     local x=math.floor((room.focus[1]+f.origin[1])/texel+.5)*texel-f.origin[1]
     local z=math.floor((room.focus[2]+f.origin[2])/texel+.5)*texel-f.origin[2]
+    U.snap[1],U.snap[2]=x,z
     if last and last.key==f.key and last.datum==f.datum
-        and Sunmap.cached(last,last.grid,{x,z},f.slope,extent,.25) then
+        and Sunmap.cached(last,last.grid,U.snap,f.slope,extent,.25) then
         centre=last.centre
         return
     end
@@ -311,9 +406,13 @@ function L.sun(f,cast)
     G.setColor(1,1,1,1)
     G.setBlendMode("replace","premultiplied")
     G.clear(0,0,0,1,0,1)
-    f.shader=shaders.sun
-    common(f.shader,{768,768})
-    cast(f.shader)
+    local s=shaders.sun
+    f.shader=s
+    send(s,"extent",extent)
+    send(s,"datum",f.datum)
+    send(s,"sunSlope",f.slope)
+    send(s,"camera",room.cam)
+    cast(s)
     G.discard(false,true)
     G.origin()
     filter(f.slope,f.datum)
@@ -334,33 +433,30 @@ function L.begin(output)
     elseif b.depth then G.setCanvas({b.view,depthstencil=b.depth})
     else G.setCanvas({b.view,depth=true}) end
     f.shader=s
-    U.size[1],U.size[2]=f.room.w,f.room.h
-    common(s,U.size)
-    send(s,"cropOrigin",{0,0})
-    send(s,"removeForeground",false)
-    send(s,"displayLight",{0,0,0,0})
-    send(s,"trayLight",{0,0,0,0})
-    send(s,"streetDepth",0)
-    send(s,"backgroundFlash",0)
-    send(s,"flashRadius",-1)
-    send(s,"gameSize",U.size)
-    send(s,"contactHeight",2)
-    send(s,"gridBounds",U.grid)
-    send(s,"ao",contact)
-    send(s,"radiance",radiance)
-    send(s,"lampPower",1)
-    send(s,"shadows",maps.sun)
-    send(s,"softMask",maps.soft)
-    send(s,"contactMask",device.compact and maps.receivers or maps.contact)
-    send(s,"coverageTexel",1/256)
-    if maps.relief then send(s,"relief",maps.relief) end
-    send(s,"indoors",f.edge=="outdoor" and 0 or 1)
-    send(s,"cave",f.edge=="cave" and 1 or 0)
-    send(s,"dusk",f.look.dusk)
-    send(s,"timeShade",f.look.shade)
-    send(s,"windowPower",f.windows and 1 or 0)
-    send(s,"windowInk",f.windows or U.none)
-    send(s,"windowLight",glow)
+    local room,sl=f.room,f.slope
+    if S.room~=room or S.ext~=extent or S.dat~=f.datum or S.sl~=sl then
+        S.room,S.ext,S.dat,S.sl=room,extent,f.datum,sl
+        send(s,"extent",extent)
+        send(s,"datum",f.datum)
+        send(s,"sunSlope",sl)
+        U.size[1],U.size[2]=room.w,room.h
+        send(s,"resolution",U.size)
+        send(s,"gameSize",U.size)
+        send(s,"camera",room.cam)
+    end
+    if f.edge=="outdoor" and not device.compact then
+        if S.mom~=f.moment then S.mom=f.moment;send(s,"moment",f.moment) end
+    end
+    if S.look~=f.look or S.edge~=f.edge or S.win~=f.windows then
+        S.look,S.edge,S.win=f.look,f.edge,f.windows
+        send(s,"indoors",f.edge=="outdoor" and 0 or 1)
+        send(s,"cave",f.edge=="cave" and 1 or 0)
+        send(s,"dusk",f.look.dusk)
+        send(s,"timeShade",f.look.shade)
+        local ink=f.windows
+        send(s,"windowPower",ink and 1 or 0)
+        send(s,"windowInk",ink or U.none)
+    end
     return s
 end
 
@@ -370,15 +466,15 @@ local function halo()
     local s=shaders.glow
     overwrite(b.ping)
     G.setShader(s)
-    send(s,"windowLight",glow)
     send(s,"spill",U.none)
-    send(s,"viewSize",{b.x,b.y})
     G.draw(b.view,0,0,0,b.ping:getWidth()/room.w,b.ping:getHeight()/room.h)
     -- In map cells, so the halo keeps its size at any zoom.
     local cell=room.cam[3]/room.w
-    for _,reach in ipairs({.05,.11,.25}) do
-        soften(b.ping,b.pong,reach*cell,0)
-        soften(b.pong,b.ping,0,reach*cell*room.w/room.h)
+    local aspect=room.w/room.h
+    for i=1,#HALO_REACHES do
+        local reach=HALO_REACHES[i]
+        soften(b.ping,b.pong,reach*cell,0,nil,i>1)
+        soften(b.pong,b.ping,0,reach*cell*aspect,nil,true)
     end
     G.setCanvas(b.view)
     G.setShader(s)
@@ -406,28 +502,65 @@ function L.finish()
     if f.windows then halo() end
     local volume=b.volume
     if volume then
-        local s=shaders.air
-        beginLighting(volume)
-        G.setShader(s)
-        send(s,"geometry",b.depth)
-        send(s,"outdoors",outdoors)
-        send(s,"camera",cam)
-        send(s,"eyeLevel",0)
-        send(s,"originY",.5)
-        send(s,"centre",room.focus)
-        send(s,"viewSize",{w,h})
-        send(s,"origin",f.origin)
-        send(s,"sunMap",maps.sun)
-        send(s,"datum",f.datum)
-        send(s,"shadowCentre",centre)
-        send(s,"extent",extent)
-        send(s,"sunSlope",f.slope)
-        send(s,"moment",f.moment)
-        G.draw(b.view,0,0,0,volume:getWidth()/room.w,volume:getHeight()/room.h)
+        local gkey=f.geomKey or f.key
+        local cachedAir=outdoors==0 and gkey~=nil and airCache
+            and airCache.volume==volume and airCache.depth==b.depth
+            and airCache.key==gkey and airCache.w==w and airCache.h==h
+            and airCache.c1==cam[1] and airCache.c2==cam[2]
+            and airCache.c3==cam[3] and airCache.c4==cam[4]
+            and airCache.fx==room.focus[1] and airCache.fz==room.focus[2]
+        if not cachedAir then
+            airCache=nil
+            local s=shaders.air
+            beginLighting(volume)
+            G.setShader(s)
+            if S.airOut~=outdoors or S.aRoom~=room or S.airVw~=w or S.airVh~=h then
+                S.airOut,S.aRoom,S.airVw,S.airVh=outdoors,room,w,h
+                send(s,"outdoors",outdoors)
+                send(s,"camera",cam)
+                U.view[1],U.view[2]=w,h
+                send(s,"viewSize",U.view)
+            end
+            if S.afx~=room.focus[1] or S.afz~=room.focus[2] then
+                S.afx,S.afz=room.focus[1],room.focus[2]
+                send(s,"centre",room.focus)
+            end
+            if outdoors>.5 then
+                if S.aox~=f.origin[1] or S.aoz~=f.origin[2] then
+                    S.aox,S.aoz=f.origin[1],f.origin[2]
+                    send(s,"origin",f.origin)
+                end
+                if S.adat~=f.datum or S.aext~=extent or S.asl~=f.slope then
+                    S.adat,S.aext,S.asl=f.datum,extent,f.slope
+                    send(s,"datum",f.datum)
+                    send(s,"extent",extent)
+                    send(s,"sunSlope",f.slope)
+                end
+                if S.asx~=centre[1] or S.asz~=centre[2] then
+                    S.asx,S.asz=centre[1],centre[2]
+                    send(s,"shadowCentre",centre)
+                end
+                if S.amom~=f.moment then S.amom=f.moment;send(s,"moment",f.moment) end
+            end
+            G.draw(b.view,0,0,0,volume:getWidth()/room.w,volume:getHeight()/room.h)
+            if outdoors==0 and gkey~=nil then
+                airCacheBox.volume,airCacheBox.depth,airCacheBox.key=volume,b.depth,gkey
+                airCacheBox.w,airCacheBox.h=w,h
+                airCacheBox.c1,airCacheBox.c2,airCacheBox.c3,airCacheBox.c4=cam[1],cam[2],cam[3],cam[4]
+                airCacheBox.fx,airCacheBox.fz=room.focus[1],room.focus[2]
+                airCache=airCacheBox
+            end
+        end
         if b.resolved and outdoors>.5 then
             beginLighting(b.resolved)
-            send(s,"viewSize",{volume:getDimensions()})
-            send(s,"outdoors",-1)
+            local vw,vh=volume:getDimensions()
+            if S.airVw~=vw or S.airVh~=vh then
+                S.airVw,S.airVh=vw,vh
+                U.view[1],U.view[2]=vw,vh
+                send(shaders.air,"viewSize",U.view)
+            end
+            S.airOut=-1
+            send(shaders.air,"outdoors",-1)
             G.draw(volume)
             volume=b.resolved
         elseif not device.mobile then
@@ -443,35 +576,41 @@ function L.finish()
     local scale=Camera.lensScale(room.span,outdoors==0)
     local width=.00355*scale
     soften(b.view,b.ping,width*h/w,0)
-    soften(b.ping,b.pong,0,width)
+    soften(b.ping,b.pong,0,width,nil,true)
     overwrite(f.output)
     local s=shaders.lens
     G.setShader(s)
     local dx,dz=f.x-room.focus[1],f.z-room.focus[2]
     local x,y,depth,unit=Camera.project(cam,dx,(f.lift or 0)+.75,dz)
-    U.subject[1],U.subject[2],U.subject[3],U.subject[4]=w/2+x,h/2+y,unit,depth
-    send(s,"haze",b.pong)
-    -- An actor behind scenery stays hidden, as on the original screen.
-    send(s,"revealed",b.view)
-    send(s,"cutout",U.cutout)
-    for _,name in ipairs({"probeFeet","probeMiddle","probeHead","probeCrown"}) do send(s,name,U.probe) end
-    send(s,"geometry",b.depth or b.view)
-    send(s,"atmosphere",volume or b.view)
-    if volume then send(s,"volumeSize",{volume:getDimensions()}) end
-    send(s,"mist",volume and 1 or 0)
-    send(s,"subject",U.subject)
-    send(s,"inverseDistance",cam[4])
-    send(s,"hasDepth",not not b.depth)
-    send(s,"flashRadius",-1)
-    send(s,"strength",1)
-    send(s,"lensScale",scale)
-    send(s,"outdoors",outdoors)
-    send(s,"dusk",look.dusk)
-    -- Crystal lights windows with its own halo pass, so only dim the shafts.
-    send(s,"timeShade",U.none)
-    send(s,"shaftDim",1-look.glow)
-    send(s,"pixel",{1/w,1/h})
-    send(s,"gameSize",{room.w,room.h})
+    local atm=volume or b.view
+    if S.lensAtm~=atm or S.lensAtmFilter~=volumeFilter then
+        S.lensAtm,S.lensAtmFilter=atm,volumeFilter
+        send(s,"atmosphere",atm)
+    end
+    if volume then
+        local vw,vh=volume:getDimensions()
+        if S.lensVolW~=vw or S.lensVolH~=vh then
+            S.lensVolW,S.lensVolH=vw,vh
+            U.view[1],U.view[2]=vw,vh
+            send(s,"volumeSize",U.view)
+        end
+    end
+    local sx,sy=w/2+x,h/2+y
+    if S.ls1~=sx or S.ls2~=sy or S.ls3~=unit or S.ls4~=depth then
+        S.ls1,S.ls2,S.ls3,S.ls4=sx,sy,unit,depth
+        U.subject[1],U.subject[2],U.subject[3],U.subject[4]=sx,sy,unit,depth
+        send(s,"subject",U.subject)
+    end
+    if S.lRoom~=room or S.lLook~=look or S.lOut~=outdoors then
+        S.lRoom,S.lLook,S.lOut=room,look,outdoors
+        send(s,"inverseDistance",cam[4])
+        send(s,"lensScale",scale)
+        send(s,"outdoors",outdoors)
+        send(s,"dusk",look.dusk)
+        send(s,"shaftDim",1-look.glow)
+        U.size[1],U.size[2]=room.w,room.h
+        send(s,"gameSize",U.size)
+    end
     G.draw(b.view)
     G.setShader()
 end

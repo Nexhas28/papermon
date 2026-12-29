@@ -9,7 +9,7 @@ local meshes,canvases,ellipses,clears={},{},0,nil
 local focus,camera,ratio
 ratio=1
 local refuse,refuseFormat
-local casts,passes,sent={},{},{}
+local casts,passes,sent,sendCount={},{},{},0
 local G={isActive=function() return true end}
 for _,name in ipairs({"origin","setScissor","setColor","rectangle","translate","scale","setBlendMode"}) do G[name]=noop end
 function G.push() stack[#stack+1]={canvas=state.canvas,shader=state.shader,depth=state.depth} end
@@ -46,6 +46,7 @@ function G.newShader(source)
     local name=has("#define SUN_PASS\n") and "sun" or has("streetDepth") and "lit" or has("probeFeet") and "lens"
         or has("shaftSteps") and "air" or has("fieldCentres") and "lit" or has("Pigment") and "plain" or "filter"
     return {name=name,source=source,hasUniform=function(_,n) return has(n)~=nil end,send=function(_,key,value)
+        sendCount=sendCount+1
         sent[name]=sent[name] or {}
         sent[name][key]=type(value)=="table" and {unpack(value)} or value
         if name=="lens" and key=="atmosphere" then sent.lens.atmosphereFilter=value.filter end
@@ -165,7 +166,7 @@ function world:drawPeople(scale,at)
     end
 end
 local function frame()
-    draws,order,ellipses,built,casts,passes={}, {},0,built,{},{}
+    draws,order,ellipses,built,casts,passes,sendCount={}, {},0,built,{},{},0
     for i=#built,1,-1 do built[i]=nil end
     local canvas=pipeline.drawWorld(ctx)
     assert(#stack==0 and state.canvas==nil and state.shader==nil,"graphics state was not restored")
@@ -627,6 +628,97 @@ assert(not frame())
 world.bgOverlay,world.fade=nil,"black"
 assert(not frame())
 world.fade=nil
+
+-- Indoor/cave atmosphere (SSAO) caching, airtight invalidation and dirty-checked uniforms.
+do
+    pipeline.invalidate()
+    world.daytime="DAY"
+    enter("MART")
+    follow(48,48)
+    frame()
+    local firstSends=sendCount
+    assert(only("lit") and count("air")==1 and count("lens")==1 and sent.lens.atmosphereFilter=="linear")
+    -- Walking inside a whole-room interior changes neither camera nor depth: air pass stays cached.
+    follow(80,64)
+    frame()
+    assert(only("lit") and count("air")==0 and count("lens")==1 and sendCount<firstSends/4,
+        "steady indoor frame should skip air pass and redundant uniform sends")
+    -- Any geometry edit, camera level change, or resize must invalidate the cached air pass.
+    maps.MART.blocks[2]=4
+    frame()
+    assert(count("air")==1,"block edit must invalidate indoor air cache")
+    frame()
+    assert(count("air")==0)
+    ctx.level=2
+    frame()
+    assert(count("air")==1,"camera level change must invalidate indoor air cache")
+    ctx.level=1
+    frame()
+    assert(count("air")==1)
+    ctx.width=800
+    frame()
+    assert(count("air")==1,"resize must invalidate indoor air cache")
+    ctx.width=640
+    frame()
+    assert(count("air")==1)
+    -- An outdoor frame overwrites the shared volume target; returning indoors must recompute it.
+    enter("TOWN")
+    follow(64,64)
+    frame()
+    assert(count("air")==1 and sent.lens.atmosphereFilter=="nearest")
+    enter("MART")
+    follow(48,48)
+    frame()
+    assert(count("air")==1 and sent.lens.atmosphereFilter=="linear","returning indoors after outdoors must recompute air")
+    frame()
+    assert(count("air")==0)
+    -- Caves cache air while still and invalidate immediately when the camera pans or border changes.
+    enter("CAVE")
+    follow(64,64)
+    frame()
+    assert(count("air")==1)
+    frame()
+    assert(count("air")==0,"still cave frame should reuse air pass")
+    follow(80,64)
+    frame()
+    assert(count("air")==1,"moving camera in cave must invalidate air cache")
+    frame()
+    assert(count("air")==0)
+    fillBlock=nil
+    frame()
+    assert(count("air")==1,"removing cave border must invalidate air cache")
+    fillBlock=1
+    -- Daytime and palette switches update dirty-checked uniforms immediately without invalidate().
+    enter("TOWN")
+    local dim={{120,110,190},{90,90,150},{60,60,100},{0,0,0}}
+    local row={1,1,1,1,2,1,1,3}
+    world.palettes={bg={dim,{{240,240,80},{130,110,140},{130,110,80},{0,0,0}},{{255,255,130}}},
+        environments={TOWN={DAY=row,MORN=row,NITE=row}}}
+    world.daytime="DAY"
+    follow(64,64)
+    frame()
+    assert(sent.lit.dusk==0 and sent.lit.windowPower==0)
+    world.daytime="MORN"
+    frame()
+    assert(sent.lit.dusk>0 and sent.lit.windowPower==0 and sent.lit.timeShade[1]<0)
+    world.daytime="NITE"
+    frame()
+    assert(sent.lit.dusk==0 and sent.lit.windowPower==1 and sent.lit.timeShade[1]>0)
+    world.daytime="DAY"
+    frame()
+    assert(sent.lit.windowPower==0 and sent.lit.timeShade[1]==0)
+    world.palettes=nil
+    -- Moving NPCs update contact shadows cleanly across frames with duplicate-position dedup.
+    people={64,96}
+    world.npcs={{px=48,py=80},{px=48,py=80},{px=48,py=48}}
+    frame()
+    assert(ellipses==3)
+    world.npcs={{px=48,py=80}}
+    frame()
+    assert(ellipses==2)
+    world.npcs,people=nil,{}
+    pipeline.invalidate()
+end
 
 -- Maps out of use for a while are released. Invalidation releases the rest,
 -- as often as it is called, and never a picture of the host.
