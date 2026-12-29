@@ -33,6 +33,10 @@ In FireRed and LeafGreen, open **Options → PAPERMON → STANDING GRASS**. The 
 
 Turn it **OFF** for the original flat lawn if the game slows down. The field may pause briefly as it rebuilds. Gen1Recomp remembers your choice. Tall grass, wild encounters and Crystal are unchanged.
 
+### Untamed Advanced
+
+Enable [Untamed Advanced](https://github.com/goldenroddeptstore/Untamed-Advanced) alongside Papermon in FireRed or LeafGreen to see your follower and wild Pokémon in **3D**, **Original** and **HGSS**. Use **Followers** and **OW encounters** in Untamed Advanced’s options to choose which appear. **Mod sprites** also changes the look of Pokémon already on the map.
+
 ### Restore Papermon after changing Tilt in FireRed or LeafGreen
 
 Turning on **Options → Extras → Tilt** saves Papermon as **Off**. Turning Tilt back off or reinstalling the mod leaves that setting in place.

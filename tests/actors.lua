@@ -191,6 +191,93 @@ local indoors=setmetatable({outdoor=false},{__index=grid})
 update(indoors,nil,true)
 assert(#quads("shadow")==4,"indoor actor lost its contact shadow")
 
+-- Untamed Advanced injects the follower, wild encounters and effects
+-- only inside the native field draw. Papermon sees the exported pools.
+do
+    reset()
+    local other
+    local mod={find=function(id) if id=="untamed_advanced" then return other end end}
+    Actors=assert(loadfile("mods/papermon/actors.lua"))(mod,import)
+    local bounds={minX=0,maxX=10,minZ=0,maxZ=10}
+    local pending,draws,shiftX,shiftY=nil,0,0,0
+    function graphics.translate(x,y) shiftX,shiftY=x,y end
+    function graphics.origin() shiftX,shiftY=0,0 end
+    local function draw(self,x,y)
+        local u,v,w,h=unpack(scissor)
+        assert(x+8==u+w/2 and y+16==v+h,"Untamed expects screen coordinates at the base of its box")
+        assert(not pending and shiftX==0 and shiftY==0,"the previous actor's icon leaked into this pose")
+        if not self.fx then
+            assert(w>=64 and h>=76,"large jumping pose clipped")
+            pending={x,y}
+        end
+        draws=draws+1
+        return true
+    end
+    local buddy={active=true,visible=true,px=48,py=64,draw=draw,emote=1}
+    local wild={active=true,visible=true,px=85,py=32,draw=draw,moving=true,hideReflection=true,icon=0}
+    local sparkle={active=true,visible=true,px=80,py=33,draw=draw,fx=true}
+    local engine={actors={buddy,wild},Owe={fx={sparkle}}}
+    function engine.flushOverlays()
+        local u,v,w,h=unpack(scissor)
+        assert(w==16 and pending[1]+shiftX==u and pending[2]+shiftY==v+h-16,"icon missed its atlas strip")
+        pending=nil
+    end
+    local outline
+    local function frame()
+        log,draws={},0
+        local _,_,range=Actors.update(ctx,indoors,bounds)
+        outline=range
+        assert(not pending and depth==0,"Untamed left an overlay or graphics state behind")
+        return quads("actor")
+    end
+    assert(#frame()==1,"missing mod changed the scene")
+    other={exports={engine=engine}}
+    local live=frame()
+    assert(#live==3 and draws==3 and #host.list==0,"missing or duplicate Untamed actors")
+    at(live[2],48,64,"follower misplaced")
+    at(live[3],85,32,"mid-step encounter snapped to a tile")
+    assert(live[3].kind==26 and Actors.walking(bounds),"moving encounter lost reflection flag or idle pacing")
+    local effects=quads("quad")
+    assert(#effects==3 and #quads("shadow")==3,"icons or spawn effect missing or casting shadows")
+    for _,effect in ipairs(effects) do assert(effect.kind==8,"effect included in reflections") end
+    buddy.invisible,wild.px,sparkle.active=true,512,false
+    assert(#frame()==1 and draws==0 and not Actors.walking(bounds),"recalled or distant actor still active")
+    wild.px,wild.visible=85,false
+    assert(#frame()==1 and not Actors.walking(bounds),"invisible encounter drawn")
+    wild.visible,View.hideActors=true,true
+    assert(#frame()==0 and draws==0 and not Actors.walking(bounds),"scripted hide missed Untamed actors")
+    View.hideActors,wild.active=false,false
+    assert(#frame()==1 and draws==0,"despawned actor retained")
+
+    -- Static Pokémon are normal map events. Only mapped IDs with Mod
+    -- sprites enabled use Untamed's animated draw hook in place of the cache.
+    engine.C,engine.V={OW_STATIC_RESKIN=true},{reskin={[109]=143}}
+    host.list={{cellX=3,cellY=2,graphicsId="109",facing="left"},{cellX=5,cellY=2,graphicsId=1}}
+    local sprites=host.ow_sprites
+    local original=sprites.draw
+    function sprites.draw(gid,x,y,cx,cy,facing)
+        assert(gid=="109" and facing=="left","reskinned the wrong map event")
+        assert(x-cx+8==scissor[1]+32 and y-cy+16==scissor[2]+64,"reskin clipped")
+        draws=draws+1
+        return true
+    end
+    for _=1,2 do
+        frame()
+        assert(outline[3]==18 and draws==1,"animated reskin cached or duplicated")
+    end
+    host.list[1].raiseY=-8
+    local raised=frame()[2]
+    at(raised,48,32,"jump moved the reskinned event across the map")
+    assert(near(raised.y,.02+8*raised.sy),"reskin lost its jump height")
+    engine.C.OW_STATIC_RESKIN=false
+    assert(frame()[2].w==16 and draws==0,"disabled reskin remained active")
+    sprites.draw=original
+    buddy.invisible,other=false,nil
+    frame()
+    assert(outline[3]==18 and draws==0,"disabled mod kept drawing")
+    graphics.translate,graphics.origin=nil,nil
+end
+
 -- Scripts hide every actor, the mount included.
 reset()
 Player.surfing,View.hideActors=true,true
