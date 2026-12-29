@@ -91,8 +91,50 @@ local levels = gen2 and {"OFF","3D","HGSS"} or {"OFF","3D","Original","HGSS"}
 local Pipelines = require("src.render.Pipelines")
 local lastLevel, toastText, toastUntil
 
+-- Other mods draw a battle in this field (docs/Battle Views.md). A view
+-- keeps the field's last size. The caller picks the spot and may tilt,
+-- widen and turn the camera. Only the 3D view takes a battle camera.
+local battleCtx={cam={x=0,y=0},battle={}}
+local battleProject
+local function battleScene()
+    field=field or module("renderer")
+    if imports.timeofday then imports.timeofday.update() end
+    return field.render(battleCtx)
+end
+local function battleView(x,y,tall,pitch,fov,yaw)
+    -- Even an early return before the renderer runs retires the last view.
+    battleProject=nil
+    if not battleCtx.game or not ownsField or type(x)~="number" or type(y)~="number" then return end
+    if battleCtx.level~=1 then return end
+    if not hasDepth() or not Pipelines.worldPipeline or Pipelines.worldPipeline()~="papermon:hd" then return end
+    local spot=battleCtx.battle
+    spot.x,spot.z=x+.5,y+.78
+    spot.tall=type(tall)=="number" and tall>0 and tall or nil
+    spot.pitch=type(pitch)=="number" and pitch or nil
+    spot.fov=type(fov)=="number" and fov>0 and fov or nil
+    spot.yaw=type(yaw)=="number" and yaw or nil
+    love.graphics.push("all")
+    local ok,result=pcall(battleScene)
+    love.graphics.pop()
+    if ok then
+        if result then battleProject=field.project end
+        return result
+    end
+    if not failed[result] then
+        failed[result]=true
+        print("[papermon] Battle view failed: "..tostring(result))
+    end
+end
+if not gen2 and type(mod.exports)=="table" then
+    mod.exports.battle={api=1,tilt=true,turn=true,draw=battleView,
+        project=function(x,y,lift)
+            if battleProject then return battleProject(x,y,lift) end
+        end}
+end
+
 local function invalidate()
     destination=nil
+    battleCtx.game,battleProject=nil,nil
     local discarded=imports
     field,imports,failed=nil,{timeofday=imports.timeofday},{}
     dispose(discarded)
@@ -145,6 +187,8 @@ mod.content.render_pipelines:register("papermon:hd", {
     drawWorld = function(ctx)
         if gen2 then return crystal(ctx) end
         if ctx.generation ~= 3 then return end
+        battleCtx.game,battleCtx.level,battleCtx.width,battleCtx.height=ctx.game,ctx.level,ctx.width,ctx.height
+        battleCtx.vw,battleCtx.vh=ctx.vw,ctx.vh
         -- An error that reaches the host retires the pipeline for the session,
         -- which leaves an owned field black. Skip the frame and try the next.
         local ok,result=pcall(draw,ctx)

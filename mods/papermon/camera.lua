@@ -182,6 +182,11 @@ end
 -- and output pixels are relative to the camera's projection centre.
 function Camera.project(cam,dx,y,dz)
     local s,c,scale,inverse=unpack(cam)
+    local turn=cam.turn
+    if turn then
+        local ts,tc=turn[1],1-turn[2]
+        dx,dz=tc*dx-ts*dz,ts*dx+tc*dz
+    end
     y=y-(cam.lift or 0)
     local depth=dz*c+y*s
     local unit=scale/math.max(.25,1-depth*inverse)
@@ -200,11 +205,27 @@ end
 -- A portrait field can see much farther north than either side. Keep
 -- both projected edges inside light.glsl's .496 cutoff, including the
 -- quarter-tile cache tolerance and half a snapped contact texel.
+-- How far north of its centre a view sees the ground, and how far to either
+-- side at its corners. A battle view tilted low can see past the horizon:
+-- then as far as the patch reaches.
+function Camera.reach(cam,height,width)
+    local top,bottom=-height*cam[3]*cam.originY,height*cam[3]*(1-cam.originY)
+    local _,north=Camera.ground(cam,0,top)
+    local far=north and -north or Camera.depthReach(height)*2
+    if not width then return far end
+    local side=width*cam[3]*.5
+    local a=Camera.ground(cam,side,top)
+    local b=Camera.ground(cam,side,bottom)
+    return far,math.max(a or far*width/height,b or width*.5)
+end
+
 function Camera.sunExtent(cam,width,height)
     local pixels=height*cam[3]
-    local _,north=Camera.ground(cam,0,-pixels*cam.originY)
+    local north=-Camera.reach(cam,height)
     local _,south=Camera.ground(cam,0,pixels*(1-cam.originY))
     local across=math.max(28,width*1.6)
-    return math.max(across,math.ceil((math.max(-north,south)+.5)/.49)),across
+    local extent=math.max(across,math.ceil((math.max(-north,south)+.5)/.49))
+    if cam.turn then extent=math.ceil(extent*1.3) end
+    return extent,across
 end
 return Camera

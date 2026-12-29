@@ -11,6 +11,8 @@ extern highp vec2 sunSlope;
 extern highp vec2 shadowCentre;
 extern highp vec2 viewSize;
 extern highp vec4 camera;
+// A battle view turned about its centre: sin, 1-cos (unset: not turned).
+extern highp vec2 viewTurn;
 extern highp float extent;
 extern highp float moment;
 extern float outdoors;
@@ -82,6 +84,11 @@ vec4 effect(vec4 tint, Image depthImage, vec2 uv, vec2 screen) {
     highp float norm2=dot(camera.xy,camera.xy);
     ray.yz/=norm2;
     atZero.yz=vec2(eyeLevel,centre.y)+plane.y*vec2(-camera.y,camera.x)/norm2;
+    // Back from a turned view into the world.
+    highp float ts=viewTurn.x,tc=1.-viewTurn.y;
+    ray.xz=vec2(tc*ray.x+ts*ray.z,-ts*ray.x+tc*ray.z);
+    highp vec2 off=atZero.xz-centre;
+    atZero.xz=centre+vec2(tc*off.x+ts*off.y,-ts*off.x+tc*off.y);
     highp float depth=Texel(geometry,sampleUV).r*2.-1.;
     if (depth>.9999) return vec4(0.,0.,0.,1.);
     highp float t=depth/(depth*camera.w-.018);

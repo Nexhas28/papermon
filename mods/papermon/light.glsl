@@ -23,6 +23,20 @@ extern highp float moment;
 extern highp vec2 worldOffset;
 extern highp vec2 resolution;
 extern highp vec4 camera; // sin, cos, pixels per cell, inverse distance
+// A battle view turned about its centre: sin, 1-cos (unset: not turned).
+extern highp vec2 viewTurn;
+highp vec2 turned(highp vec2 d) {
+    highp float s=viewTurn.x,c=1.-viewTurn.y;
+    return vec2(c*d.x-s*d.y,s*d.x+c*d.y);
+}
+// A battle view tilted low: nothing within this many cells of the lens
+// (unset: all of it). A clump of grass there would fill the picture.
+extern highp float nearCut;
+bool nearLens(highp vec3 p) {
+    if (nearCut<=0. || camera.w<=0.) return false;
+    highp float depth=turned(p.xz-centre).y*camera.y+(p.y-eyeLevel)*camera.x;
+    return depth>1./camera.w-nearCut;
+}
 extern highp vec2 cropOrigin;
 extern highp vec2 sunSlope;
 extern highp float extent;
@@ -216,7 +230,7 @@ vec4 position(mat4 tp,vec4 vertex) {
     bool floorFace=kind==5. || kind==25.;
     bool water=kind==2. || kind==19. || kind==20. || (kind>=34. && kind<=37.);
     // Closed solid faces use flat normals and can skip rasterization.
-    highp vec3 eye=vec3(centre.x,eyeLevel,centre.y)*camera.w+vec3(0.,camera.x,camera.y);
+    highp vec3 eye=vec3(centre.x,eyeLevel,centre.y)*camera.w+vec3(viewTurn.x*camera.y,camera.x,(1.-viewTurn.y)*camera.y);
     highp float facing=dot(surface.xyz,eye-p*camera.w);
     if (kind==-2. && facing<=0.) return vec4(2.,2.,2.,1.);
     vec3 sky=mix(vec3(.58,.65,.73),vec3(.52,.46,.66),dusk);
@@ -258,7 +272,7 @@ vec4 position(mat4 tp,vec4 vertex) {
     } else if (kind!=17. && (kind<30. || kind>32.) && !livePose) clampArea=vec4(-2.,-2.,2.,2.);
 #endif
 #endif
-    vec2 d=p.xz-centre;
+    vec2 d=turned(p.xz-centre);
 #ifdef SUN_PASS
     vec2 xy=((p.xz-shadowCentre-p.y*sunSlope)/extent+.5)*resolution;
     vec4 result=tp*vec4(xy,0.,1.);
@@ -299,7 +313,7 @@ vec4 position(mat4 tp,vec4 vertex) {
     // Keep the painted centreline on the projected stem. Height follows
     // the room's verticals, while leaf depth cannot pull a tip sideways.
     if (upright && camera.w>0.) {
-        vec2 root=floor(p.xz)+.5-centre;
+        vec2 root=turned(floor(p.xz)+.5-centre);
         float eyeDistance=camera.y-root.y*camera.w;
         projected.x-=root.x*(d.y-root.y)*camera.w/max(.25,eyeDistance);
     }
@@ -320,7 +334,7 @@ vec4 position(mat4 tp,vec4 vertex) {
     // The back of a closed solid goes behind the far plane, in place of the
     // discard in effect(). Its outline stays put, so a face seen exactly
     // edge on cannot stretch if rounding differs between its corners.
-    vec3 toward=vec3(centre.x,eyeLevel,centre.y)*camera.w+vec3(0.,camera.x,camera.y);
+    vec3 toward=vec3(centre.x,eyeLevel,centre.y)*camera.w+vec3(viewTurn.x*camera.y,camera.x,(1.-viewTurn.y)*camera.y);
     if (Surface.w==-2. && dot(surface.xyz,toward-p*camera.w)<=0.) result.z=2.*k;
 #endif
     return result;
@@ -574,6 +588,9 @@ extern vec3 windowLight;
 extern float windowPower;
 #endif
 vec4 effect(vec4 col, Image tex, vec2 uv, vec2 screen) {
+#if !defined(SUN_PASS) && !defined(MIRROR_PASS)
+    if (nearLens(worldPos)) discard;
+#endif
 #ifdef OPAQUE_PASS
 #ifndef DAYLIGHT
     if (flashRadius>=0. && length((screen/resolution-.5)*gameSize)>flashRadius) return vec4(0.,0.,0.,1.);
@@ -687,7 +704,7 @@ highp vec2 waveCell(highp float density) {
     return (edge-.5+clamp((sampleAt-edge)/span,vec2(-.5),vec2(.5)))/density;
 }
 highp vec2 reflectedUV(highp vec3 p) {
-    highp vec2 d=p.xz-centre;
+    highp vec2 d=turned(p.xz-centre);
     highp float lens=max(.25,1.-(d.y*camera.y-eyeLevel*camera.x)*camera.w);
     return vec2(.5,originY)+vec2(d.x,d.y*camera.x+eyeLevel*camera.y)*camera.z/(resolution*lens);
 }
@@ -871,6 +888,9 @@ vec4 effect(vec4 col, Image tex, vec2 uv, vec2 screen) {
 }
 #else
 vec4 effect(vec4 col, Image tex, vec2 uv, vec2 screen) {
+#if !defined(SUN_PASS) && !defined(MIRROR_PASS)
+    if (nearLens(worldPos)) discard;
+#endif
     float k=floor(surface.w+.5);
     highp vec3 p=worldPos;
 #ifdef SOLID
@@ -968,7 +988,7 @@ vec4 effect(vec4 col, Image tex, vec2 uv, vec2 screen) {
     // fight the underside of its cap along the entire waterline.
     if (enclosed) {
         // A parallel camera has the same view direction at every point.
-        vec3 eye=vec3(centre.x,eyeLevel,centre.y)*camera.w+vec3(0.,camera.x,camera.y);
+        vec3 eye=vec3(centre.x,eyeLevel,centre.y)*camera.w+vec3(viewTurn.x*camera.y,camera.x,(1.-viewTurn.y)*camera.y);
 #ifdef MIRROR_PASS
         eye.y=-eye.y;
 #endif

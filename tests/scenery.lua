@@ -418,7 +418,7 @@ do
     modules.timeofday.api.register("clock",function() return 22 end)
     modules.timeofday.update(0)
     local material=value(render,"applyMaterial")
-    local shader={send=function(self,key,v) self[key]=v end}
+    local shader={send=function(self,key,v) self[key]=v end,hasUniform=function() return true end}
     grid.x0,grid.z0,grid.x1,grid.z1=0,0,9,9
     for _,cave in ipairs({false,true}) do
         grid.outdoor,grid.cave=true,false

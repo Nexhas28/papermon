@@ -11,6 +11,26 @@ Mesh.officePair="building__rom_082d4ecc"
 function Mesh.viewDepth(grid)
     return grid and grid.officeDepth or depth
 end
+-- A battle view turns about its centre (cam.turn: sin, 1-cos). The box a
+-- world box fills in that turned view, both relative to the view's centre,
+-- for the filters written for the untilted axes.
+function Mesh.turnBox(cam,left,right,far,near)
+    local turn=cam.turn
+    if not turn then return left,right,far,near end
+    local s,c=turn[1],1-turn[2]
+    local x,z=(left+right)*.5,(far+near)*.5
+    local hx,hz=(right-left)*.5,(near-far)*.5
+    local as,ac=math.abs(s),math.abs(c)
+    local tx,tz,ax,az=c*x-s*z,s*x+c*z,ac*hx+as*hz,as*hx+ac*hz
+    return tx-ax,tx+ax,tz-az,tz+az
+end
+-- How far along the world axes a turned view's box of these half sizes reaches.
+function Mesh.turnReach(cam,rx,rz)
+    local turn=cam.turn
+    if not turn then return rx,rz end
+    local as,ac=math.abs(turn[1]),math.abs(1-turn[2])
+    return ac*rx+as*rz,as*rx+ac*rz
+end
 -- Both finishes use the same vertical projection in light.glsl.
 Mesh.wallArt,Mesh.wallSolid=27,-3
 Mesh.glass=-4
@@ -710,20 +730,23 @@ end
 function Mesh.cull(g,x,z,cam,width,height)
     if not g.chunks then return end
     local s,c,inv=cam[1],cam[2],cam[4]
+    local turn=cam.turn
+    local ts,tc=turn and turn[1] or 0,turn and turn[2] or 0
     local last=g.chunks.view
     if last and abs(x-last.x)<1 and abs(z-last.z)<1 and width==last.w and height==last.h
         and inv==last.inv and cam.lift==last.lift and cam.originY==last.origin
-        and s==last.s and c==last.c then return end
+        and s==last.s and c==last.c and ts==last.ts and tc==last.tc then return end
     local ranges={[true]={},[false]={},glass={},x=x,z=z,w=width,h=height,inv=inv,lift=cam.lift,
-        s=s,c=c,origin=cam.originY}
+        s=s,c=c,origin=cam.originY,ts=ts,tc=tc}
     g.chunks.view=ranges
     local top,bottom=height*cam.originY,height*(1-cam.originY)
     local function visible(chunk)
-        local far,near=chunk.minZ-z-1,chunk.maxZ-z+1
+        local left,right,far,near=chunk.minX-x,chunk.maxX-x,chunk.minZ-z-1,chunk.maxZ-z+1
+        if turn then left,right,far,near=Mesh.turnBox(cam,left,right,far,near) end
         local low,high=chunk.minY-cam.lift,chunk.maxY-cam.lift
         local k=max(.25,1-inv*(far*c+low*s))
         local half=width*.5*k+1.5
-        return chunk.minX-x<=half and chunk.maxX-x>=-half
+        return left<=half and right>=-half
             and near*s-low*c>=-top*k-.5 and far*s-high*c<=bottom*k+.5
     end
     local chunks=g.chunks.list
