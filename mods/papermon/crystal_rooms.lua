@@ -34,10 +34,12 @@ local function classify(g,o,claimed)
 end
 
 -- These stand alone on the floor. Everything painted around them is floor.
+local freestandingNames={"plant","statue","chair","seat","stool","table","desk","bin","tree",
+    "lab_pc","workstation","lab_counter"}
 local function freestanding(key)
-    for _,name in ipairs({"plant","statue","chair","seat","stool","table","desk","bin","tree",
-        "lab_pc","workstation","lab_counter"}) do
-        if key and key:find(name,1,true) then return true end
+    if not key then return false end
+    for i=1,#freestandingNames do
+        if key:find(freestandingNames[i],1,true) then return true end
     end
     return false
 end
@@ -191,6 +193,7 @@ local function survey(g,claimed)
         end
     end
     -- Flood each pocket of blank cells once.
+    local dirs={{1,0},{-1,0},{0,1},{0,-1}}
     local seen={}
     for z=0,g.h-1 do
         for x=0,w-1 do
@@ -201,9 +204,10 @@ local function survey(g,claimed)
                 while pocket[i] do
                     local u,v=pocket[i][1],pocket[i][2]
                     open=open or u==0 or v==0 or u==w-1 or v==g.h-1
-                    for _,d in ipairs({{1,0},{-1,0},{0,1},{0,-1}}) do
+                    for di=1,4 do
+                        local d=dirs[di]
                         local a,b=u+d[1],v+d[2]
-                        if g:inBounds(a,b) then
+                        if a>=0 and b>=0 and a<w and b<g.h then
                             local key=b*w+a
                             if blank[key] and not seen[key] then
                                 seen[key]=true
@@ -217,7 +221,8 @@ local function survey(g,claimed)
                     i=i+1
                 end
                 if cap and (roof or not open) then
-                    for _,q in ipairs(pocket) do
+                    for pi=1,#pocket do
+                        local q=pocket[pi]
                         walls[q[2]*w+q[1]]={x=q[1],z=q[2],kind=cap,ends=false,t=0,b=16,l=0,r=16,sx=q[1],sz=q[2]}
                     end
                 end
@@ -345,11 +350,14 @@ end
 -- The parts of [a,b] that no equally tall neighbour closes.
 local function exposed(a,b,neighbours,lift,left,right)
     local gaps={{a,b}}
-    for _,s in ipairs(neighbours or {}) do
+    if not neighbours or #neighbours==0 then return gaps end
+    for ni=1,#neighbours do
+        local s=neighbours[ni]
         if s.lift>=lift and (left and s.r==16 or right and s.l==0) then
             local A,B=s.first+s.lift,s.foot
             local rest={}
-            for _,q in ipairs(gaps) do
+            for gi=1,#gaps do
+                local q=gaps[gi]
                 if B<=q[1] or A>=q[2] then rest[#rest+1]=q
                 else
                     if A>q[1] then rest[#rest+1]={q[1],A} end
@@ -475,17 +483,18 @@ end
 -- entrances, including side exits from gates and unmarked warp tiles.
 local function trim(base,g,claimed,swatch)
     local p=Parts.at(base,nil,0,0)
-    local w,h=g.w*16,g.h*16
-    for x=0,g.w-1 do
+    local gw,gh=g.w,g.h
+    local w,h=gw*16,gh*16
+    local lastRow=(gh-1)*gw
+    for x=0,gw-1 do
         -- The legs of a chair on the last row are not part of the floor.
-        local donor=claimed[(g.h-1)*g.w+x] and swatch(x,g.h-1) or {x=x,z=g.h-1}
-        p:front(x*16,x*16+16,-3,0,ground(h),donor.x*16,donor.z*16+15,16,1,.65)
+        local donor=claimed[lastRow+x] and swatch(x,gh-1)
+        local dx,dz=donor and donor.x or x,donor and donor.z or gh-1
+        p:front(x*16,x*16+16,-3,0,ground(h),dx*16,dz*16+15,16,1,.65)
     end
-    for _,x in ipairs({0,w}) do
-        local a,b=0,ground(h)
-        if x==w then a,b=b,a end
-        p:plane(p:pt(x,0,a),p:pt(x,0,b),p:pt(x,-3,b),p:pt(x,-3,a),math.min(x,w-1),0,1,h,.62)
-    end
+    local ghGround=ground(h)
+    p:plane(p:pt(0,0,0),p:pt(0,0,ghGround),p:pt(0,-3,ghGround),p:pt(0,-3,0),0,0,1,h,.62)
+    p:plane(p:pt(w,0,ghGround),p:pt(w,0,0),p:pt(w,-3,0),p:pt(w,-3,ghGround),w-1,0,1,h,.62)
 end
 
 function Rooms.build(g,matches)

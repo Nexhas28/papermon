@@ -32,11 +32,10 @@ local function side(m,x,z,a,b,other,west)
     if not west then l,r=r,l end
     local edge=west and x or x+1
     local u=west and x or x+0.75
-    local function point(d,h,k)
-        return {edge,h+(k-h)*d,z+d}
-    end
-    local v1,v2=point(l,a,b),point(r,a,b)
-    local v3,v4=point(r,p,q),point(l,p,q)
+    local v1={edge,a+(b-a)*l,z+l}
+    local v2={edge,a+(b-a)*r,z+r}
+    local v3={edge,p+(q-p)*r,z+r}
+    local v4={edge,p+(q-p)*l,z+l}
     m:tri(v1,v2,v3,u,z,u+.25,z,u+.25,z+1,.78)
     m:tri(v1,v3,v4,u,z,u+.25,z+1,u,z+1,.78)
 end

@@ -45,12 +45,14 @@ local designs={
 designs.sprout_tower.split=32
 local function designOf(item) return item.design or designs[item.key] or designs.johto_house end
 
+local EMPTY={}
 -- Runs of ink on each row, from the crop's half-open bands.
 local function rows(art,w,h)
     local out={}
-    for y=0,h-1 do out[y]={{0,w}} end
+    local full={{0,w}}
+    for y=0,h-1 do out[y]=full end
     local touched={}
-    for _,s in ipairs(art.spans or art[5] or {}) do
+    for _,s in ipairs(art.spans or art[5] or EMPTY) do
         for y=math.max(0,s[1]),math.min(h,s[2])-1 do
             if not touched[y] then out[y],touched[y]={},true end
             if s[4]>s[3] then table.insert(out[y],{math.max(0,s[3]),math.min(w,s[4])}) end
@@ -104,9 +106,19 @@ end
 
 -- Keep the part of a convex outline on one side of a line, a*z+b*y<=c.
 local function clip(poly,a,b,c)
+    local n=#poly
+    if n==0 then return EMPTY end
+    local allIn,allOut=true,true
+    for i=1,n do
+        local p=poly[i]
+        if a*p[1]+b*p[2]-c<=0 then allOut=false else allIn=false end
+    end
+    if allIn then return poly end
+    if allOut then return EMPTY end
     local out={}
-    for i,p in ipairs(poly) do
-        local q=poly[i%#poly+1]
+    for i=1,n do
+        local p=poly[i]
+        local q=poly[i%n+1]
         local d,e=a*p[1]+b*p[2]-c,a*q[1]+b*q[2]-c
         if d<=0 then out[#out+1]=p end
         if d<0 and e>0 or d>0 and e<0 then
@@ -872,14 +884,20 @@ local function marks(f,o)
 end
 -- The plain course of a town's larger roofs: the tiles in the middle and at
 -- either edge, in tiles from the corner of the map.
+local roofTileIds={[14]=1,[13]=2,[15]=3}
 local function roofTile(f)
     if f.roofTile==nil then
         f.roofTile=false
         if marked[f.g.tileset] and f.g.tileset~="TILESET_KANTO" then
-            local found={}
-            for i=0,f.w*f.h-1 do
-                local n=({[14]=1,[13]=2,[15]=3})[f.tiles[i]]
-                if n and not found[n] then found[n]={i%f.w,math.floor(i/f.w)} end
+            local found,seen={},0
+            local tiles,fw=f.tiles,f.w
+            for i=0,fw*f.h-1 do
+                local n=roofTileIds[tiles[i]]
+                if n and not found[n] then
+                    found[n]={i%fw,math.floor(i/fw)}
+                    seen=seen+1
+                    if seen==3 then break end
+                end
             end
             if found[1] then f.roofTile={found[1],found[2] or found[1],found[3] or found[1]} end
         end

@@ -33,6 +33,23 @@ local tags={
 -- The way out over the edge of a doormat.
 local carpets={[0x70]="south",[0x76]="west",[0x78]="north",[0x7e]="east"}
 
+local sigCache,sigBuf={},{0,0,0,0,0}
+local function makeSignature(a,b,c,d,coll)
+    if a>=0 and a<256 and b>=0 and b<256 and c>=0 and c<256
+        and d>=0 and d<256 and coll>=0 and coll<256 then
+        local id=(((a*256+b)*256+c)*256+d)*256+coll
+        local s=sigCache[id]
+        if not s then
+            sigBuf[1],sigBuf[2],sigBuf[3],sigBuf[4],sigBuf[5]=a,b,c,d,coll
+            s=table.concat(sigBuf,",")
+            sigCache[id]=s
+        end
+        return s
+    end
+    sigBuf[1],sigBuf[2],sigBuf[3],sigBuf[4],sigBuf[5]=a,b,c,d,coll
+    return table.concat(sigBuf,",")
+end
+
 -- 0 and nil stand for the header's border block in the art, and for a wall
 -- in the collision data.
 local function decode(ts,raw,border,x,z)
@@ -51,38 +68,44 @@ function Grid.new(world,id,image)
     if not def or not def.width or not def.height or not def.blocks then return end
     local ts=map and map.tileset or world.tilesets and world.tilesets[def.tileset]
     if type(ts)~="table" or not ts.blocks then return end
+    local w=def.width*2
+    local warps={}
+    local defWarps=def.warps
+    if defWarps then
+        for i=1,#defWarps do
+            local warp=defWarps[i]
+            if warp.x and warp.y then warps[warp.y*w+warp.x]={index=i,def=warp} end
+        end
+    end
     local g=setmetatable({world=world,id=id,def=def,map=map,ts=ts,image=image,
         tileset=def.tileset,tilesetId=def.tilesetId,environment=def.environment,palette=def.palette,
-        w=def.width*2,h=def.height*2,blocks=map and map.blocks or def.blocks,border=def.borderBlock or 0,
-        daytime=world.daytime or "DAY",flashUsed=world.flashUsed and true or false,cells={},warps={}},Grid)
+        w=w,h=def.height*2,blocks=map and map.blocks or def.blocks,border=def.borderBlock or 0,
+        daytime=world.daytime or "DAY",flashUsed=world.flashUsed and true or false,cells={},warps=warps},Grid)
     -- The header lights a cave, not its tileset. Flash lasts until the player leaves.
     g.dark=g.palette=="PALETTE_DARK" and not g.flashUsed
-    for i,warp in ipairs(def.warps or {}) do
-        if warp.x and warp.y then g.warps[warp.y*g.w+warp.x]={index=i,def=warp} end
-    end
     return g
 end
 
 function Grid:inBounds(x,z) return x>=0 and z>=0 and x<self.w and z<self.h end
 
 function Grid:warp(x,z)
-    if self:inBounds(x,z) then return self.warps[z*self.w+x] end
+    if x>=0 and z>=0 and x<self.w and z<self.h then return self.warps[z*self.w+x] end
 end
 
 function Grid:cell(x,z)
-    if not self:inBounds(x,z) then return end
-    local key=z*self.w+x
+    local w=self.w
+    if x<0 or z<0 or x>=w or z>=self.h then return end
+    local key=z*w+x
     local cell=self.cells[key]
     if cell then return cell end
     local raw=self.blocks[floor(z/2)*self.def.width+floor(x/2)+1]
     local a,b,c,d,coll=decode(self.ts,raw,self.border,x,z)
     -- A block missing from the tileset still occupies its place on the map.
     if not a then a,b,c,d,coll=0,0,0,0,255 end
-    local tiles={a,b,c,d}
     local kind=permission(coll)
     local low=coll%8
     local warpKind=floor(coll/16)==7
-    cell={x=x,z=z,tiles=tiles,coll=coll,warp=self.warps[key],
+    cell={x=x,z=z,tiles={a,b,c,d},coll=coll,warp=self.warps[key],
         walkable=kind=="land",water=kind=="water",
         grass=coll==0x10 or coll==0x14 or coll==0x18 or coll==0x1c,
         ice=coll==0x23 or coll==0x2b,ledge=floor(coll/16)==10,
@@ -90,14 +113,14 @@ function Grid:cell(x,z)
         door=warpKind and (coll==0x71 or low==1 or low==5),
         stair=coll==0x73 or coll==0x7a,caveExit=coll==0x74 or coll==0x7b,
         warpDir=carpets[coll],furniture=coll>0x90 and coll<0xa0 and coll~=0x98 or nil,
-        signature=table.concat({a,b,c,d,coll},",")}
+        signature=makeSignature(a,b,c,d,coll)}
     if tags[coll] then cell[tags[coll]]=true end
     self.cells[key]=cell
     return cell
 end
 
--- Signature of a cell of any map, before Cut or a script changed its blocks.
-function Grid:sample(mapId,x,z)
+-- Raw tile quartet and collision byte of a cell of any map, before live edits.
+function Grid:sampleRaw(mapId,x,z)
     local world=self.world
     local def=world.maps and world.maps[mapId]
     if not def and mapId==self.id then def=self.def end
@@ -106,8 +129,13 @@ function Grid:sample(mapId,x,z)
     if not def or not ts or not def.blocks or x<0 or z<0 or x>=def.width*2 or z>=def.height*2 then return end
     local index=floor(z/2)*def.width+floor(x/2)+1
     local edits=world.blockEdits and world.blockEdits[mapId]
-    local a,b,c,d,coll=decode(ts,edits and edits[index] or def.blocks[index],def.borderBlock or 0,x,z)
-    return a and table.concat({a,b,c,d,coll},",")
+    return decode(ts,edits and edits[index] or def.blocks[index],def.borderBlock or 0,x,z)
+end
+
+-- Signature of a cell of any map, before Cut or a script changed its blocks.
+function Grid:sample(mapId,x,z)
+    local a,b,c,d,coll=self:sampleRaw(mapId,x,z)
+    return a and makeSignature(a,b,c,d,coll)
 end
 
 -- Show a map without a renderer of its own as its floor, with solid cells

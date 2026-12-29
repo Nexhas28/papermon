@@ -183,17 +183,29 @@ local function indexFor(g)
     return index
 end
 
-local function fits(g,r,x,z)
-    if x+r.w>g.w or z+r.h>g.h then return false end
+local function fits(g,r,x,z,firstCell)
+    local rw,rh=r.w,r.h
+    if x+rw>g.w or z+rh>g.h then return false end
+    local cells=r.cells
+    local building=r.building
     local door=false
-    for i,signature in ipairs(r.cells) do
-        local u,v=x+(i-1)%r.w,z+math.floor((i-1)/r.w)
-        local cell=g:cell(u,v)
-        if not cell or cell.signature~=signature then return false end
-        if r.building and (cell.door or cell.coll==0x71 or cell.coll==0x79)
-            and (cell.warp or g:warp(u,v)) then door=true end
+    if building and (firstCell.door or firstCell.coll==0x71 or firstCell.coll==0x79)
+        and (firstCell.warp or g:warp(x,z)) then door=true end
+    local idx=1
+    for dz=0,rh-1 do
+        local v=z+dz
+        for dx=0,rw-1 do
+            if idx>1 then
+                local u=x+dx
+                local cell=g:cell(u,v)
+                if not cell or cell.signature~=cells[idx] then return false end
+                if building and (cell.door or cell.coll==0x71 or cell.coll==0x79)
+                    and (cell.warp or g:warp(u,v)) then door=true end
+            end
+            idx=idx+1
+        end
     end
-    return not r.building or door
+    return not building or door
 end
 
 local function before(a,b)
@@ -206,30 +218,41 @@ function Rules.match(g)
     local index=indexFor(g)
     if not next(index) then return {} end
     local candidates={}
-    for z=0,g.h-1 do
-        for x=0,g.w-1 do
+    local gw,gh=g.w,g.h
+    for z=0,gh-1 do
+        local row=z*gw
+        for x=0,gw-1 do
             local c=g:cell(x,z)
             local group=c and index[c.signature]
             if group then
-                for _,r in ipairs(group) do
-                    if fits(g,r,x,z) then candidates[#candidates+1]={rule=r,start=z*g.w+x,x=x,z=z} end
+                for i=1,#group do
+                    local r=group[i]
+                    if fits(g,r,x,z,c) then candidates[#candidates+1]={rule=r,start=row+x,x=x,z=z} end
                 end
             end
         end
     end
     table.sort(candidates,before)
     local result,occupied={},{}
-    for _,p in ipairs(candidates) do
+    for ci=1,#candidates do
+        local p=candidates[ci]
         local r=p.rule
-        local function slot(i) return p.start+i%r.w+math.floor(i/r.w)*g.w end
+        local rw,rh=r.w,r.h
         local free=true
-        for i=0,#r.cells-1 do
-            if occupied[slot(i)] then free=false break end
+        for dz=0,rh-1 do
+            local base=p.start+dz*gw
+            for dx=0,rw-1 do
+                if occupied[base+dx] then free=false break end
+            end
+            if not free then break end
         end
         if free then
             -- Claim the whole rectangle, including every door on a double facade.
-            for i=0,#r.cells-1 do occupied[slot(i)]=true end
-            result[#result+1]={key=r.key,x=p.x,z=p.z,w=r.w,h=r.h,art=r.art,builder=r.builder,floor=r.floor,
+            for dz=0,rh-1 do
+                local base=p.start+dz*gw
+                for dx=0,rw-1 do occupied[base+dx]=true end
+            end
+            result[#result+1]={key=r.key,x=p.x,z=p.z,w=rw,h=rh,art=r.art,builder=r.builder,floor=r.floor,
                 building=r.building,root=r.root,map=r.map,ax=r.ax,az=r.az}
         end
     end

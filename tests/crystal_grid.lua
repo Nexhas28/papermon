@@ -74,7 +74,10 @@ for i,want in ipairs({{17,18,21,22,0},{19,20,23,24,1},{25,26,29,30,2},{27,28,31,
     local x,z=(i-1)%2,math.floor((i-1)/2)
     assert(g:cell(x,z).signature==table.concat(want,","))
     assert(g:sample("ALL",x,z)==table.concat(want,","))
+    local a,b,c,d,coll=g:sampleRaw("ALL",x,z)
+    assert(a==want[1] and b==want[2] and c==want[3] and d==want[4] and coll==want[5])
 end
+assert(not g:sampleRaw("ALL",16,0) and not g:sampleRaw("NOWHERE",0,0))
 -- Bank 1 tile bytes keep their value.
 assert(g:cell(0,2).tiles[1]>=128)
 assert(not g:cell(-1,0) and not g:cell(0,16) and not g:warp(16,0) and not g:sample("ALL",16,0) and not g:sample("NOWHERE",0,0))

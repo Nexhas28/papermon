@@ -58,6 +58,22 @@ local sets={
     }
 }
 
+local circleCache={}
+local function unitCircle(segments)
+    local c=circleCache[segments]
+    if not c then
+        local sin,cos={},{}
+        local step=2*math.pi/segments
+        for k=1,segments do
+            local a=step*k
+            sin[k],cos[k]=math.sin(a),math.cos(a)
+        end
+        c={sin=sin,cos=cos}
+        circleCache[segments]=c
+    end
+    return c
+end
+
 -- A ball, drum or trunk turned around a vertical axis. Points take their
 -- colour from the row and column where they appear in the drawing.
 local function turned(p,art,cx,cz,rings,squash,segments,light)
@@ -74,17 +90,20 @@ local function turned(p,art,cx,cz,rings,squash,segments,light)
         local t=max(.5,min(h-.5,foot-y*rise-(r0-z)*slope))
         return {p:pt(cx+x,y,cz+z),p.u+(u+s)/16,p.v+(v+t)/16}
     end
+    local trig=unitCircle(segments)
+    local sinT,cosT=trig.sin,trig.cos
     local last
-    for i,ring in ipairs(rings) do
+    for i=1,#rings do
+        local ring=rings[i]
+        local ry,rr,rs=ring[1],ring[2],ring[2]*squash
         local points={}
         for k=1,segments do
-            local a=2*math.pi*k/segments
-            points[k]=point(ring[1],ring[2]*math.sin(a),ring[2]*squash*math.cos(a))
+            points[k]=point(ry,rr*sinT[k],rs*cosT[k])
         end
         if last then p.m:artBand(points,last,(ring[3] or 1)*(light or 1),region) end
         last=points
         if i==#rings then
-            local top=point(ring[1]+(ring[4] or 0),0,0)
+            local top=point(ry+(ring[4] or 0),0,0)
             for k=1,segments do
                 local a,b=points[k],points[k%segments+1]
                 p.m:tri(top[1],a[1],b[1],top[2],top[3],a[2],a[3],b[2],b[3],light or 1,nil,nil,region)
@@ -219,17 +238,18 @@ local function reach(f,dirt)
         if e.x and e.y then for _,d in ipairs(steps) do push(e.x+d[1],e.y+d[2]) end end
     end
     -- Paths also enter from joined maps, but never across bare rock.
-    for x=0,g.w-1 do
-        for _,z in ipairs({0,g.h-1}) do
-            local c=g:cell(x,z)
-            if c and not bare(c) then push(x,z) end
-        end
+    local gw,gh=g.w,g.h
+    for x=0,gw-1 do
+        local c=g:cell(x,0)
+        if c and not bare(c) then push(x,0) end
+        c=g:cell(x,gh-1)
+        if c and not bare(c) then push(x,gh-1) end
     end
-    for z=0,g.h-1 do
-        for _,x in ipairs({0,g.w-1}) do
-            local c=g:cell(x,z)
-            if c and not bare(c) then push(x,z) end
-        end
+    for z=0,gh-1 do
+        local c=g:cell(0,z)
+        if c and not bare(c) then push(0,z) end
+        c=g:cell(gw-1,z)
+        if c and not bare(c) then push(gw-1,z) end
     end
     local i=1
     while queue[i] do
@@ -351,31 +371,44 @@ end
 -- continues whatever surrounds it. A map without lawn simply never offers any.
 local function donors(f,taken,only)
     local g=f.g
-    local from,queue={},{}
+    local gw,gh,fw=g.w,g.h,f.w
+    local from,qx,qz={}, {}, {}
+    local tail=0
     local function scan(strict)
-        for z=0,g.h-1 do
-            for x=0,g.w-1 do
+        for z=0,gh-1 do
+            local row=z*gw
+            local trow=z*2*fw
+            for x=0,gw-1 do
                 local c=g:cell(x,z)
-                local clean=c and not c.warp and not taken[z*2*f.w+x*2] and (not strict or c.walkable and c.coll==0)
-                for i=1,4 do clean=clean and only[c.tiles[i]] end
+                local clean=c and not c.warp and not taken[trow+x*2] and (not strict or c.walkable and c.coll==0)
                 if clean then
-                    from[z*g.w+x]={x,z}
-                    queue[#queue+1]={x,z}
+                    local t=c.tiles
+                    if only[t[1]] and only[t[2]] and only[t[3]] and only[t[4]] then
+                        from[row+x]={x,z}
+                        tail=tail+1
+                        qx[tail],qz[tail]=x,z
+                    end
                 end
             end
         end
     end
     scan(true)
-    if #queue==0 then scan(false) end
+    if tail==0 then scan(false) end
     local i=1
-    while queue[i] do
-        local x,z=queue[i][1],queue[i][2]
+    while i<=tail do
+        local x,z=qx[i],qz[i]
         i=i+1
-        for _,d in ipairs(steps) do
+        local src=from[z*gw+x]
+        for s=1,4 do
+            local d=steps[s]
             local a,b=x+d[1],z+d[2]
-            if g:inBounds(a,b) and not from[b*g.w+a] then
-                from[b*g.w+a]=from[z*g.w+x]
-                queue[#queue+1]={a,b}
+            if a>=0 and b>=0 and a<gw and b<gh then
+                local k=b*gw+a
+                if not from[k] then
+                    from[k]=src
+                    tail=tail+1
+                    qx[tail],qz[tail]=a,b
+                end
             end
         end
     end
@@ -387,8 +420,10 @@ local hops={
     [0xa0]={1,0},[0xa1]={-1,0},[0xa2]={0,-1},[0xa3]={0,1},
     [0xa4]={1,1},[0xa5]={-1,1},[0xa6]={1,-1},[0xa7]={-1,-1}
 }
+local dropDirs={{0,-1},{-1,0},{1,0},{0,1},{0,0}}
 function Land.drop(f,x,z)
-    for _,d in ipairs({{0,-1},{-1,0},{1,0},{0,1},{0,0}}) do
+    for i=1,5 do
+        local d=dropDirs[i]
         local c=f.cell(x+d[1],z+d[2])
         local hop=c and hops[c.coll]
         if hop and (d[1]==0 and d[2]==0 or hop[1]==-d[1] and d[1]~=0 or hop[2]==-d[2] and d[2]~=0) then return hop end
@@ -554,10 +589,13 @@ function Land.build(g,matches)
     Facades.clear(places,spots)
     local open=donors(f,taken,T.ground)
     local lawn=donors(f,taken,T.lawn)
-    local function queue(foot,build)
+    local function queue(foot,tag,a,b,c,d,e,q,r,s,t)
         local row=rows[foot]
-        if not row then row={}; rows[foot]=row end
-        row[#row+1]=build
+        if not row then row={n=0}; rows[foot]=row end
+        local n=row.n
+        row[n+1]=tag;row[n+2]=a;row[n+3]=b;row[n+4]=c;row[n+5]=d
+        row[n+6]=e;row[n+7]=q;row[n+8]=r;row[n+9]=s;row[n+10]=t
+        row.n=n+10
     end
 
     local stone
@@ -598,10 +636,10 @@ function Land.build(g,matches)
         else p:top(u,u+size,v,v+size,0,u,v,size,size,1) end
     end
 
+    local sk={}
     for z=0,g.h-1 do
         for x=0,g.w-1 do
             local c=g:cell(x,z)
-            local p=Parts.at(base,nil,x,z)
             local plain,buried,mass=true,true,true
             for j=0,1 do
                 for i=0,1 do
@@ -610,29 +648,34 @@ function Land.build(g,matches)
                     local t=f.tiles[k]
                     local covered=taken[k] or under[k]
                     if not covered then buried=false end
+                    local kind=Shores.kind(f,tx,tz)
+                    sk[j*2+i+1]=kind
                     if covered or T.grass[t] or T.long and T.long[t] or t==T.flower or rim[k] or high[k]
                         or T.kerb==t or T.plank and T.plank[t] or T.track and T.track[t] or T.hoop
                         or T.void and (T.void[t] or T.tiles[t] or T.beam[t])
-                        or Shores.kind(f,tx,tz) and Shores.kind(f,tx,tz)~="deck" then plain=false end
-                    local a,b,q,d=corners(tx,tz)
-                    if not (high[k] and a==T.height and b==a and q==a and d==a) then mass=false end
+                        or kind and kind~="deck" then plain=false end
+                    if mass then
+                        local a,b,q,d=corners(tx,tz)
+                        if not (high[k] and a==T.height and b==a and q==a and d==a) then mass=false end
+                    end
                 end
             end
-            if plain then p:top(0,16,0,16,0,0,0,16,16,1)
-            elseif buried then patch(p,x*2,z*2,16)
+            if plain then Parts.at(base,nil,x,z):top(0,16,0,16,0,0,0,16,16,1)
+            elseif buried then patch(Parts.at(base,nil,x,z),x*2,z*2,16)
             elseif mass then
-                queue((z+1)*16,function() Parts.at(front,nil,x,z):top(0,16,0,16,T.height,0,0,16,16,1) end)
+                queue((z+1)*16,1,x,z)
             else
+                local p=Parts.at(base,nil,x,z)
                 for j=0,1 do
                     for i=0,1 do
                         local tx,tz=x*2+i,z*2+j
                         local k=tz*W+tx
                         local t,u,v=f.tiles[k],i*8,j*8
-                        local kind=Shores.kind(f,tx,tz)
+                        local kind=sk[j*2+i+1]
                         if taken[k] or under[k] then patch(p,tx,tz,8)
                         elseif kind and kind~="deck" then
                             if kind=="pile" and t==T.pile and i==0 and j==0 then
-                                queue((z+1)*16,function() props.pile(Parts.at(front,nil,x,z)) end)
+                                queue((z+1)*16,2,x,z)
                             end
                         elseif high[k] or rim[k] then
                             local a,b,q,d=corners(tx,tz)
@@ -641,9 +684,7 @@ function Land.build(g,matches)
                                 -- A cave mouth stays behind whoever stands in it.
                                 if c.warp or T.mouth[t] then slab(p,u,v,8,a,b,q,d,false)
                                 else
-                                    queue((z+1)*16,function()
-                                        slab(Parts.at(front,nil,x,z),u,v,8,a,b,q,d,rock)
-                                    end)
+                                    queue((z+1)*16,3,x,z,u,v,a,b,q,d,rock)
                                 end
                             elseif T.mouth[t] then p:top(u,u+8,v,v+8,0,u,v,8,8,1)
                             else
@@ -678,33 +719,50 @@ function Land.build(g,matches)
             local k=z*W+x
             local _,_,b,a=corners(x,z)
             if (high[k] or rim[k]) and a+b>0 then
-                queue(f.h*8,function()
-                    local p=Parts.at(front,nil,x/2,z/2)
-                    p:plane(p:pt(0,a,8),p:pt(8,b,8),p:pt(8,0,8),p:pt(0,0,8),0,0,8,8,.9)
-                end)
+                queue(f.h*8,4,x/2,z/2,a,b)
             end
         end
     end
 
     local firs,rounds=detail(items)
-    for _,o in ipairs(items) do
-        queue(o.foot,function()
-            local p=Parts.at(front,nil,o.x/2,o.z/2)
-            if o.kind=="rail" then rail(p,0,0)
-            elseif o.kind=="stake" then stake(p,0,0)
-            elseif o.kind=="post" then props.post(p,o,8,0)
-            else props[o.kind](p,o,o.kind=="fir" and firs or rounds,o.extra) end
-        end)
+    for i=1,#items do
+        local o=items[i]
+        queue(o.foot,5,o)
     end
-    for _,o in ipairs(places) do
-        queue((o.z+o.h)*16+(o.over or 0),function() Facades.draw(Parts.at(front,nil,o.x,o.z),o) end)
+    for i=1,#places do
+        local o=places[i]
+        queue((o.z+o.h)*16+(o.over or 0),6,o)
     end
 
     local feet,ranges={},{}
     for foot in pairs(rows) do feet[#feet+1]=foot end
     table.sort(feet)
-    for _,foot in ipairs(feet) do
-        for _,build in ipairs(rows[foot]) do build() end
+    for fi=1,#feet do
+        local foot=feet[fi]
+        local row=rows[foot]
+        for i=1,row.n,10 do
+            local tag=row[i]
+            if tag==1 then
+                Parts.at(front,nil,row[i+1],row[i+2]):top(0,16,0,16,T.height,0,0,16,16,1)
+            elseif tag==2 then
+                props.pile(Parts.at(front,nil,row[i+1],row[i+2]))
+            elseif tag==3 then
+                slab(Parts.at(front,nil,row[i+1],row[i+2]),row[i+3],row[i+4],8,row[i+5],row[i+6],row[i+7],row[i+8],row[i+9])
+            elseif tag==4 then
+                local p=Parts.at(front,nil,row[i+1],row[i+2])
+                p:plane(p:pt(0,row[i+3],8),p:pt(8,row[i+4],8),p:pt(8,0,8),p:pt(0,0,8),0,0,8,8,.9)
+            elseif tag==5 then
+                local o=row[i+1]
+                local p=Parts.at(front,nil,o.x/2,o.z/2)
+                if o.kind=="rail" then rail(p,0,0)
+                elseif o.kind=="stake" then stake(p,0,0)
+                elseif o.kind=="post" then props.post(p,o,8,0)
+                else props[o.kind](p,o,o.kind=="fir" and firs or rounds,o.extra) end
+            else
+                local o=row[i+1]
+                Facades.draw(Parts.at(front,nil,o.x,o.z),o)
+            end
+        end
         local stop=#front.indices
         if stop>(ranges[#ranges] and ranges[#ranges].endIndex or 0) then
             ranges[#ranges+1]={footPx=foot,endIndex=stop}

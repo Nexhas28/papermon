@@ -128,7 +128,23 @@ end
 -- Values are the clean repeating tile and optional half-open shadow rows
 -- and columns. A terminal can share its solid cell with a patch of floor.
 -- Retain machine feet and cabinet faces in the other half of a mixed cell.
-local shadows={
+local function pack4(t)
+    local a,b,c,d=t[1],t[2],t[3],t[4]
+    if a and b and c and d then return ((a*256+b)*256+c)*256+d end
+end
+local function compilePatterns(tbl)
+    local out={}
+    for set,entries in pairs(tbl) do
+        local sub={}
+        for k,v in pairs(entries) do
+            local a,b,c,d=k:match("^(%d+),(%d+),(%d+),(%d+)$")
+            sub[((tonumber(a)*256+tonumber(b))*256+tonumber(c))*256+tonumber(d)]=v
+        end
+        out[set]=sub
+    end
+    return out
+end
+local shadows=compilePatterns({
     [7]={["1,1,17,17"]={17},["1,1,32,33"]={17,0,8}},
     [8]={["17,17,1,1"]={1},["17,17,17,1"]={1},["17,1,17,1"]={1}},
     [13]={["151,151,135,135"]={135},["191,191,197,197"]={197,4,8}},
@@ -144,34 +160,39 @@ local shadows={
         ["1,1,17,17"]={17},["1,17,1,17"]={17},["1,1,1,17"]={17},
         ["80,81,1,1"]={17,8,16},["37,37,48,48"]={48},
     },
-}
-local terminals={
+})
+local terminals=compilePatterns({
     [7]={["1,15,3,37"]={17,0,8,0,8},["15,1,15,17"]={17,0,8,8,16}},
     [21]={
         ["177,1,3,37"]={17,0,8,8,16},["1,177,3,37"]={17,0,8,0,8},
         ["182,1,151,17"]={17,0,8,8,16},["1,1,174,175"]={17,0,8},
     },
-}
+})
+local matPattern=((27*256+27)*256+1)*256+1
 
 -- Prefer repeated walkable floor on the same scanline. Neither a shadow
 -- nor the red mat outside department-store elevators is a floor donor.
 function Mask.swatches(g,claimed)
     local counts,choices={},{}
-    local rules=shadows[g.tilesetId]
+    local gw,gh=g.w,g.h
+    local setId=g.tilesetId
+    local rules=shadows[setId]
+    local term=terminals[setId]
     local plain,marked={},{}
-    for z=0,g.h-1 do
-        for x=0,g.w-1 do
+    for z=0,gh-1 do
+        local rowKey=z*gw
+        for x=0,gw-1 do
             local c=g:cell(x,z)
             if c and not (c.water or c.warp or c.ice or c.stair or c.door or c.caveExit) then
                 local tile=c.tiles
-                local key=z*g.w+x
-                local pattern=tile and (rules or g.tilesetId==12) and table.concat(tile,",")
-                local wall=c.coll==7 and terminals[g.tilesetId]
+                local key=rowKey+x
+                local pattern=tile and pack4(tile)
+                local wall=c.coll==7 and term
                 local walk=c.coll==0 and c.walkable
                 local strip=wall and wall[pattern] or walk and rules and rules[pattern]
                 if strip then
                     marked[key]=strip
-                elseif walk and not claimed[key] and pattern~="27,27,1,1" then
+                elseif walk and not claimed[key] and not (setId==12 and pattern==matPattern) then
                     counts[c.signature]=(counts[c.signature] or 0)+1
                     choices[#choices+1]=c
                     if tile and tile[1]==tile[2] and tile[1]==tile[3] and tile[1]==tile[4] then
@@ -181,18 +202,54 @@ function Mask.swatches(g,claimed)
             end
         end
     end
+    local byRow={}
+    for i=1,#choices do
+        local c=choices[i]
+        local row=byRow[c.z]
+        if not row then row={};byRow[c.z]=row end
+        local n=#row
+        row[n+1]=c.x
+        row[n+2]=16/counts[c.signature]
+        row[n+3]=c
+        row[n+4]=i
+    end
     local function swatch(x,z)
-        local mask=claimed[z*g.w+x]
+        local mask=claimed[z*gw+x]
         if type(mask)=="table" and plain[mask.floorTile] then return plain[mask.floorTile] end
-        local best,score
-        for _,c in ipairs(choices) do
-            local d=math.abs(c.x-x)+math.abs(c.z-z)*4+16/counts[c.signature]
-            if not best or d<score then best,score=c,d end
+        local best,score,bestOrder=nil,math.huge,math.huge
+        local maxDz=max(z,gh-1-z)
+        for dz=0,maxDz do
+            local base=dz*4
+            if base>=score then break end
+            local r1=byRow[z-dz]
+            if r1 then
+                for i=1,#r1,4 do
+                    local dx=r1[i]-x
+                    if dx<0 then dx=-dx end
+                    local d=dx+base+r1[i+1]
+                    if d<score or (d==score and r1[i+3]<bestOrder) then
+                        best,score,bestOrder=r1[i+2],d,r1[i+3]
+                    end
+                end
+            end
+            if dz>0 then
+                local r2=byRow[z+dz]
+                if r2 then
+                    for i=1,#r2,4 do
+                        local dx=r2[i]-x
+                        if dx<0 then dx=-dx end
+                        local d=dx+base+r2[i+1]
+                        if d<score or (d==score and r2[i+3]<bestOrder) then
+                            best,score,bestOrder=r2[i+2],d,r2[i+3]
+                        end
+                    end
+                end
+            end
         end
         return best
     end
     local function clean(x,z)
-        local strip=marked[z*g.w+x]
+        local strip=marked[z*gw+x]
         if strip then return plain[strip[1]],strip[2] or 0,strip[3] or 16,strip[4] or 0,strip[5] or 16 end
     end
     return swatch,clean
@@ -258,7 +315,7 @@ local solids={
 -- Cells that the majority of their tiles would misname, or that hold two
 -- things. {name,top,bottom,left,right} is the painted part of the solid.
 -- With a top edge there is still wall above and behind it.
-local mixed={
+local mixed=compilePatterns({
     [5]={["0,0,64,65"]={"case",8}},
     [6]={["17,17,6,7"]={"case",8},["17,17,32,33"]={"case",8},["48,49,12,13"]={"case"}},
     [7]={["2,2,2,15"]={"counter",8,16,8,16},["2,2,15,2"]={"counter",8,16,0,8},
@@ -287,14 +344,14 @@ local mixed={
     [27]={["1,138,1,139"]={"glass",0,16,8,16},["66,138,66,139"]={"glass",0,16,8,16},["17,17,46,47"]={"case",8},
         ["17,17,48,49"]={"glass",8},["32,33,37,38"]={"glass"},["32,33,7,6"]={"glass"}},
     [28]={["4,4,78,79"]={"desk",8},["4,4,64,65"]={"desk",8}},
-}
+})
 
 -- Doors drawn upright in an inner wall, whatever their collision says.
-local doors={[13]={["32,33,48,49"]=true},
+local doors=compilePatterns({[13]={["32,33,48,49"]=true},
     [15]={["72,73,74,75"]=true},[18]={["184,185,188,189"]=true,["186,187,190,191"]=true},
-    [19]={["14,15,30,31"]=true}}
+    [19]={["14,15,30,31"]=true}})
 function Mask.door(set,c)
-    return c.door or doors[set] and c.tiles and doors[set][table.concat(c.tiles,",")] or false
+    return c.door or doors[set] and c.tiles and doors[set][pack4(c.tiles)] or false
 end
 -- The roof hut and the low table share the tiles of their tops.
 function Mask.hut(set,c) return set==13 and c.tiles and (c.tiles[1]==92 or c.tiles[2]==93) or false end
@@ -337,37 +394,52 @@ end
 
 local wall,object={name="wall",rows=13},{name="object",rows=4}
 local counter={name="counter",rows=8}
+local VOID,FLAT={name="void"},{name="flat"}
+local votes,voteKeys={},{}
 -- Returns the kind, whether a face ends here, and the painted part if it
 -- isn't the whole cell. A kind without rows lies on the floor.
 function Mask.solid(set,c,edge,hut)
     local tiles=c.tiles
     local known=tilesOf(set)
     if not tiles then return edge and wall or c.counter and counter or object,true end
-    local part=mixed[set] and mixed[set][table.concat(tiles,",")]
+    local setMixed=mixed[set]
+    local part=setMixed and setMixed[pack4(tiles)]
     if part and hut and part[1]=="desk" then part=nil end
     if part then return known.kinds[part[1]],part[1]=="hut" or part[3]==8,part end
-    local votes,best,score={},nil,0
+    local best,score,nkeys=nil,0,0
     local blank=true
-    for i,tile in ipairs(tiles) do
-        local entry=known[tile]
+    for i=1,#tiles do
+        local entry=known[tiles[i]]
         blank=blank and entry and entry.name=="void"
         if entry and entry.name~="void" then
+            local name=entry.name
             -- The lower half holds the face, so it settles a draw.
-            votes[entry.name]=(votes[entry.name] or 0)+(i>2 and 1.1 or 1)
-            if votes[entry.name]>score then best,score=entry,votes[entry.name] end
+            local v=votes[name]
+            if not v then
+                nkeys=nkeys+1
+                voteKeys[nkeys]=name
+                v=0
+            end
+            v=v+(i>2 and 1.1 or 1)
+            votes[name]=v
+            if v>score then best,score=entry,v end
         end
     end
-    if blank then return {name="void"} end
+    for i=1,nkeys do votes[voteKeys[i]]=nil end
+    if blank then return VOID end
     if not best then return edge and wall or c.counter and counter or object,edge end
     -- The brick course along the top of a pit room is its back wall.
-    if best.name=="flat" and not (edge and (set==10 or set==15 and tiles[1]==57)) then return {name="flat"} end
+    if best.name=="flat" and not (edge and (set==10 or set==15 and tiles[1]==57)) then return FLAT end
     if best.name=="flat" then return wall,true end
     if set==13 and (best.name=="hut" or best.name=="desk") then
         best=known[hut and 55 or 42]
     end
     local low=known[tiles[3]]
     local roof=false
-    for _,tile in ipairs(tiles) do roof=roof or known[tile] and known[tile].roof end
+    for i=1,#tiles do
+        local e=known[tiles[i]]
+        if e and e.roof then roof=true break end
+    end
     return best.kind,low and low.kind==best.kind and low.ends or false,nil,roof
 end
 return Mask
