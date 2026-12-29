@@ -1,4 +1,4 @@
-# Papermon Battle Scenes 1.13.2
+# Papermon Battle Scenes 1.13.3
 
 An add-on for Papermon. Single battles in FireRed and LeafGreen take place inside a 3D scene that matches the place.
 
@@ -9,7 +9,7 @@ You need [Papermon](https://github.com/Nexhas28/papermon/releases/latest) 1.10.7
 For animated sprites on Windows, macOS, Linux, Android and Xbox, you also need your own Pokémon Black or White: an untrimmed `.nds` dump of the cartridge. You don’t need it if you choose the game’s original sprites. No ROM or game data is included. The launcher can’t import it on iOS, Switch or PS4, so without an import the add-on uses the original sprites there.
 
 1. Install and enable Papermon for your game first.
-2. Download `papermon_battles-1.13.2.zip` from the [same release as Papermon](https://github.com/Nexhas28/papermon/releases/latest) and drop it onto **Mods** in the Gen1Recomp launcher.
+2. Download `papermon_battles-1.13.3.zip` from the [same release as Papermon](https://github.com/Nexhas28/papermon/releases/latest) and drop it onto **Mods** in the Gen1Recomp launcher.
 3. Enable **Papermon • Battle Scenes** for the same game. It does not load without Papermon.
 4. On Windows, macOS, Linux, Android and Xbox, open **Extra Importers** in the launcher’s settings, choose Pokémon Black or White and select your dump. Skip this step on iOS, Switch and PS4, or if you want the original sprites.
 5. Start the game. For the original sprites, open **Options → PAPERMON** and set **BATTLE SPRITES** to **ORIGINAL**.
@@ -36,7 +36,9 @@ Under **Options → PAPERMON**, **BATTLE SPRITES** chooses between **ANIMATED**,
 
 With **ANIMATED** and the Pokémon Black or White import, you see both Pokémon with their animations, and your own from head to toe. On computers, the add-on fills in the poses between the original frames. The Pokémon and moving scenery animate at up to 30 frames per second. This leaves the game’s controls, menus and move effects at their usual speed. Phones show the original poses against a still background.
 
-With **ORIGINAL**, 3D battles use the game’s own sprites for both Pokémon, even if you have the import. On iOS, Switch and PS4, battles without the import also use them with **ANIMATED**. Unown, Spinda, Castform and Deoxys always use them, because the import has only one look of each. Both games crop back sprites at the waist, so they stand at the lower edge of the screen. A mod that replaces the game’s sprites works too: tall Pokémon keep their full height, and animated ones keep a steady size.
+With **ORIGINAL**, 3D battles use the game’s own sprites for both Pokémon, even if you have the import. On iOS, Switch and PS4, battles without the import also use them with **ANIMATED**. Unown, Spinda, Castform and Deoxys always use them, because the import has only one look of each. Both games crop back sprites at the waist, so they stand at the lower edge of the screen.
+
+If a sprite mod provides a full back view and marks where the feet are, Battle Scenes places your Pokémon on the ground and uses your **POKÉDEX SIZES** setting. Animated sprites keep a steady size as they move.
 
 ## Turn it off
 

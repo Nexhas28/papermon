@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.13.3
+
+- Battle Scenes now shows your Pokémon from head to toe when a compatible sprite mod provides a full back view. Its feet rest on the ground, and the game’s original back sprites keep their usual framing. (@poooooby)
+- In FireRed and LeafGreen, compatible battle mods can now stage battles in the 3D scenery around you, with their own camera angles and Papermon’s time-of-day lighting. Battle Scenes keeps its own arenas. (@poooooby)
+
 ## 1.13.2
 
 - In FireRed and LeafGreen, the wooden partitions in Saffron City’s Fighting Dojo now stand upright. The scrolls hang on the back wall, the flower sits in its vase, and the entrance pedestals have round stone tops. (@Nexhas28)
