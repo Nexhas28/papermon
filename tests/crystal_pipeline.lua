@@ -32,7 +32,8 @@ function G.getSupported() return {glsl3=true} end
 function G.ellipse() ellipses=ellipses+1 end
 function G.newCanvas(w,h,options)
     if refuseFormat and options.format==refuseFormat then error("out of target memory",0) end
-    local c={w=w,h=h,options=options,release=function(self) assert(not self.released);self.released=true end,setFilter=noop}
+    local c={w=w,h=h,options=options,release=function(self) assert(not self.released);self.released=true end,
+        setFilter=function(self,min) self.filter=min end}
     function c:getWidth() return self.w end
     function c:getHeight() return self.h end
     function c:getDimensions() return self.w,self.h end
@@ -47,6 +48,7 @@ function G.newShader(source)
     return {name=name,source=source,hasUniform=function(_,n) return has(n)~=nil end,send=function(_,key,value)
         sent[name]=sent[name] or {}
         sent[name][key]=type(value)=="table" and {unpack(value)} or value
+        if name=="lens" and key=="atmosphere" then sent.lens.atmosphereFilter=value.filter end
         -- The plain shader's focus is the lit one's centre: the camera target in the map drawn next.
         if key==(name=="plain" and "focus" or "centre") then focus={value[1],value[2]} elseif key=="camera" then camera=value end
     end,release=function(self) assert(not self.released);self.released=true end}
@@ -436,6 +438,7 @@ for _,row in ipairs({{"TOWN",0,0,"DAY"},{"TOWN",0,0,"MORN"},{"TOWN",0,0,"NITE"},
     frame()
     assert(#casts>0 and only("lit") and count("air")==1 and count("lens")==1,row[1].." is not lit")
     assert(sent.lit.indoors==row[2] and sent.lit.cave==row[3] and sent.lens.outdoors==1-row[2])
+    assert(sent.lens.atmosphereFilter==(row[2]==0 and "nearest" or "linear"),"indoor lens early-out requires linear atmosphere")
     assert(sent.lens.timeShade[1]==0 and sent.lens.timeShade[2]==0 and sent.lens.timeShade[3]==0,"lens night flare must not trigger in Crystal")
     assert((sent.lens.shaftDim>0)==(row[2]==0),"Crystal lens shaftDim must track outdoor look.glow")
     for _,d in ipairs(casts) do

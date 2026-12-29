@@ -855,13 +855,21 @@ local function render(ctx)
         air:send("sunSlope",slope)
         air:send("moment",t)
         G.draw(view,0,0,0,volume:getWidth()/w,volume:getHeight()/h)
-        if buffers.resolved then
+        if buffers.resolved and grid.outdoor then
             beginLighting(buffers.resolved)
             U.viewSize[1],U.viewSize[2]=volume:getDimensions()
             air:send("viewSize",U.viewSize)
             air:send("outdoors",-1)
             G.draw(volume)
             volume=buffers.resolved
+        elseif not mobile then
+            -- Outdoors reads sixteen nearest centres; indoors averages
+            -- 2x2 quads first to skip empty neighbourhoods.
+            local mode=grid.outdoor and "nearest" or "linear"
+            if loadState.volumeFiltered~=volume or loadState.volumeFilter~=mode then
+                volume:setFilter(mode,mode)
+                loadState.volumeFiltered,loadState.volumeFilter=volume,mode
+            end
         end
     end
     local lensScale=Camera.lensScale(height,indoors)
@@ -899,6 +907,7 @@ local function render(ctx)
 end
 local function disposeField(release)
     shot.grid=nil
+    loadState.volumeFiltered,loadState.volumeFilter=nil,nil
     Targets.release(startup)
     release(doorMesh,door,output)
     Targets.release(buffers)

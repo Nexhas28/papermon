@@ -55,7 +55,7 @@ end
 
 local owned,known,shaders,maps,buffers,device={},{},nil,nil,nil,nil
 local contact,radiance,filled
-local last,frame,extent,centre
+local last,frame,extent,centre,volumeFiltered,volumeFilter
 local retry=0
 
 local function own(resource)
@@ -130,6 +130,7 @@ local function forget(release)
         if type(resource)~="number" then release(resource) end
     end
     owned,known,shaders,maps,buffers,contact,radiance,filled,last={},{},nil,nil,nil,nil,nil,nil,nil
+    volumeFiltered,volumeFilter=nil,nil
 end
 function L.disposeField(release)
     forget(release)
@@ -423,12 +424,20 @@ function L.finish()
         send(s,"sunSlope",f.slope)
         send(s,"moment",f.moment)
         G.draw(b.view,0,0,0,volume:getWidth()/room.w,volume:getHeight()/room.h)
-        if b.resolved then
+        if b.resolved and outdoors>.5 then
             beginLighting(b.resolved)
             send(s,"viewSize",{volume:getDimensions()})
             send(s,"outdoors",-1)
             G.draw(volume)
             volume=b.resolved
+        elseif not device.mobile then
+            -- Outdoors reads sixteen nearest centres; indoors averages
+            -- 2x2 quads first to skip empty neighbourhoods.
+            local mode=outdoors>.5 and "nearest" or "linear"
+            if volumeFiltered~=volume or volumeFilter~=mode then
+                volume:setFilter(mode,mode)
+                volumeFiltered,volumeFilter=volume,mode
+            end
         end
     end
     local scale=Camera.lensScale(room.span,outdoors==0)
