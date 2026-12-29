@@ -1790,6 +1790,7 @@ do
 
     -- 2. Tween fast-paths t<=0 and t>=1, applies topRow draw range, and caches uniforms.
     local tSends,tHasU,tShaderCalls,tGridDraws,tPoseDraws,tRange=0,0,0,0,0,nil
+    local tCurShader,tCurCanvas,tRawCopies,tCanvases=nil,nil,0,{}
     local aPose,bPose={getWidth=function() return 128 end,setFilter=noop,release=noop},
         {getWidth=function() return 128 end,setFilter=noop,release=noop}
     local gridObj={
@@ -1798,11 +1799,25 @@ do
     }
     local tg=setmetatable({
         getCanvasFormats=function() return {rg16f=true,rgba16f=true} end,
-        setShader=function() tShaderCalls=tShaderCalls+1 end,
+        setCanvas=function(c) tCurCanvas=c end,
+        setShader=function(sh) tCurShader=sh;tShaderCalls=tShaderCalls+1 end,
         draw=function(obj)
-            if obj==gridObj then tGridDraws=tGridDraws+1 else tPoseDraws=tPoseDraws+1 end
+            if obj==gridObj then
+                tGridDraws=tGridDraws+1
+            else
+                tPoseDraws=tPoseDraws+1
+                -- raw[1] and raw[2] are the 1st and 2nd 128x128 rgba16f canvases created by T.solver().
+                if tCurCanvas and (tCurCanvas==tCanvases[7] or tCurCanvas==tCanvases[8]) then
+                    assert(tCurShader==nil,"seek() copied flow to raw output with a shader still bound")
+                    tRawCopies=tRawCopies+1
+                end
+            end
         end,
-        newCanvas=function(w) return {getWidth=function() return w end,setFilter=noop,release=noop} end,
+        newCanvas=function(w)
+            local c={getWidth=function() return w end,setFilter=noop,release=noop}
+            tCanvases[#tCanvases+1]=c
+            return c
+        end,
         newMesh=function() return gridObj end,
         newShader=function()
             return {
@@ -1815,8 +1830,9 @@ do
     local T=setfenv(assert(loadfile("mods/papermon_battles/tween.lua")),setmetatable({love={graphics=tg}},{__index=_G}))({read=function() return "" end})
     local solve,releaseSolve=T.solver()
     local ways=T.ways()
-    tHasU,tSends,tShaderCalls=0,0,0
+    tHasU,tSends,tShaderCalls,tRawCopies=0,0,0,0
     solve(aPose,bPose,ways,noop)
+    assert(tRawCopies==2,"expected 2 plain-copy draws into raw[1]/raw[2], got "..tRawCopies)
     assert(tHasU==0,"tween queried hasUniform during solve")
     assert(tSends<320,"tween did not skip redundant uniforms during solve: "..tSends)
     tGridDraws,tPoseDraws,tShaderCalls=0,0,0

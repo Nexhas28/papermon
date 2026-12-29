@@ -6,7 +6,7 @@ local G=love.graphics
 local T={}
 local size,levels=128,4
 local shaders,grid
-local curShader
+local curShader=false
 
 local function releaseObj(o)
     if o and o.release then o:release() end
@@ -49,7 +49,7 @@ local function setup()
         error(err,0)
     end
     shaders=set
-    curShader=nil
+    curShader=false
 end
 
 function T.dispose()
@@ -58,7 +58,7 @@ function T.dispose()
         shaders=nil
     end
     releaseObj(grid);grid=nil
-    curShader=nil
+    curShader=false
 end
 
 local function useShader(sh)
@@ -161,10 +161,11 @@ local function seek(ladder,here,there,out,rest)
             passSeek(shRefine,b,a,hi,ti,1,.5,still,together); a=b
         end
         flow=a
-        curShader=nil
+        curShader=false
         rest()
     end
-    useShader(nil)
+    G.setShader()
+    curShader=nil
     G.setCanvas(out)
     G.draw(flow)
 end
@@ -211,7 +212,7 @@ function T.solver()
     local strides={1,2,4,8,4,2,1,1}
     local nStrides=#strides
     local function solve(from,to,ways,rest)
-        curShader=nil
+        curShader=false
         shrink(a,from)
         shrink(b,to)
         seek(ladder,a,b,raw[1],rest)
@@ -224,7 +225,7 @@ function T.solver()
                 work,spare=spare,work
             end
         end
-        curShader=nil
+        curShader=false
     end
     return solve,releaseAll
 end
