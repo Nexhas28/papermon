@@ -105,4 +105,5 @@ hall("tower",{floor={style=4,base={.330,.295,.400},deep={.280,.245,.350},bright=
         end
     end})
 module("arenagyms")(hall,tint)
+module("arenajohto")(V,hall,tint)
 return V
