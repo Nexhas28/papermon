@@ -1,6 +1,6 @@
 -- Live Game3 poses. Keep the engine's frame selection, palette, offsets and
 -- scripted visibility. Only the positions of the textured quads change.
-local _,module = ...
+local mod,module = ...
 local Mesh = module("mesh")
 local Camera = module("camera")
 local Idle = module("idle")
@@ -309,24 +309,33 @@ local function boxSize(a)
     w=math.min(128,math.max(48,math.ceil(w)))
     return w+w%2,math.min(128,math.max(48,math.ceil(h))),math.min(4,math.max(.25,tonumber(k) or 1))
 end
-local function custom(m,g,a,grid)
-    local w,h,k=boxSize(a)
+local function poseBox(w,h)
     local u,v=slot(w,h)
     if not u then return end
-    local cx,cy=a.x+8-u-w/2,a.y+16-v-h
     lg.setColor(1,1,1,1)
     lg.setScissor(u,v,w,h)
+    return u,v,u+w/2-8,v+h-16
+end
+local function stand(m,g,px,py,u,v,w,h,k,hidden,dx,dy)
+    local grid=g.grid
+    local x,z=(px+(dx or 0))/16+.5,py/16+.78
+    local support=grid:actorSurface(px/16,py/16)
+    local lift=-(dy or 0)
+    -- Custom renderers supply a centred pose but no readable source sheet.
+    m:actorQuad(x,support+.02+lift*sy,z,u,v,w,h,sx*k,sy*k,actorKind(hidden),0,support)
+    if not grid.outdoor then
+        g:contactShadow(grid,x,z,1,support,lift,{u=u,v=v,w=w,h=h})
+    end
+end
+local function custom(m,g,a)
+    local w,h,k=boxSize(a)
+    local u,v,x,y=poseBox(w,h)
+    if not u then return end
+    local cx,cy=a.x-x,a.y-y
     if a.renderer then a.renderer:draw(a.x,a.y,cx,cy,a.facing,a.walkPhase or 0,false)
     else a:draw(cx,cy) end
     lg.setScissor()
-    local x,z=a.x/16+.5,a.y/16+.78
-    local support=grid:actorSurface(a.x/16,a.y/16)
-    local hidden=a.hideReflection or a.eventObject and a.eventObject.hideReflection
-    -- Custom renderers supply a centred pose but no readable source sheet.
-    m:actorQuad(x,support+.02,z,u,v,w,h,sx*k,sy*k,actorKind(hidden),0,support)
-    if not grid.outdoor then
-        g:contactShadow(grid,x,z,1,support,0,{u=u,v=v,w=w,h=h})
-    end
+    stand(m,g,a.x,a.y,u,v,w,h,k,a.hideReflection or a.eventObject and a.eventObject.hideReflection)
 end
 
 -- A stationary event has the same billboard, contact footprint and prop
@@ -388,8 +397,61 @@ local function reach(obj,px,py,bounds,compact)
     end
     return visible,tx,tz
 end
+
+-- Untamed Advanced only appends its actors to Objects.forDraw during
+-- FieldView.draw. Our field runs after that call, so read its live pools.
+local function untamed()
+    local other=mod.find and mod.find("untamed_advanced")
+    local engine=other and other.exports and other.exports.engine
+    if type(engine)=="table" and type(engine.actors)=="table" then return engine end
+end
+local function inView(a,bounds,grid)
+    if not a.active or not a.visible or a.hidden or a.invisible or not a.draw then return false end
+    local visible,tx,tz=reach(a,a.px,a.py,bounds,grid and grid.compact)
+    return visible and (not grid or grid:at(tx,tz))
+end
+local function encounter(m,g,a,flush)
+    -- Allow a 64px pose to jump and an emote to bounce above it.
+    local w,h=a.fx and 16 or 64,a.fx and 64 or 88
+    local u,v,x,y=poseBox(w,h)
+    if not u then return end
+    local drawn=a:draw(x,y)
+    -- Untamed queues icons for the native front pass. Give each its
+    -- own strip so it doesn't appear in the actor's shadow or reflection.
+    local iconU,iconV
+    if flush then
+        if (a.emote or a.icon or -1)>=0 then
+            iconU,iconV=slot(16,h)
+            if iconU then
+                lg.setScissor(iconU,iconV,16,h)
+                lg.translate(iconU-x,iconV-v)
+            end
+        end
+        flush()
+        if iconU then lg.origin() end
+    end
+    lg.setScissor()
+    if drawn==false then return end
+    if not a.fx then stand(m,g,a.px,a.py,u,v,w,h,1,a.hideReflection) end
+    if a.fx or iconU then
+        local level=g.grid:actorSurface(a.px/16,a.py/16)
+        local z=a.py/16+(a.fx and .78 or .83)
+        billboard(m,a.px/16+.5,level+.02,z,iconU or u,iconV or v,16,h,8)
+    end
+end
+-- Untamed replaces existing map sprites in Sprites.draw. The native
+-- sheet cache would bypass that hook and freeze the idle animation.
+local function reskin(m,g,obj,gid,px,py,phase)
+    local u,v,x,y=poseBox(64,64)
+    if not u then return end
+    local drawn=Sprites.draw(gid,x,y,0,0,obj.facing,phase,obj.stepFlip)
+    lg.setScissor()
+    if drawn then stand(m,g,px,py,u,v,64,64,1,obj.hideReflection,obj.raiseX,obj.raiseY) end
+    return drawn
+end
+
 local npcOpts={}
-local function people(m,g,list,ox,oy,grid,bounds,motion)
+local function people(m,g,list,ox,oy,grid,bounds,motion,reskins)
     for _,obj in ipairs(list) do
         local px=(obj.px or obj.cellX*16)+ox
         local py=(obj.py or obj.cellY*16)+oy
@@ -406,11 +468,12 @@ local function people(m,g,list,ox,oy,grid,bounds,motion)
             local phase=Objects.walkPhase(obj)
             if obj.foreign and obj.draw then
                 custom(m,g,{eventObject=obj,draw=obj.draw,x=px,y=py,facing=obj.facing,
-                    walkPhase=phase,stepFlip=obj.stepFlip},grid)
+                    walkPhase=phase,stepFlip=obj.stepFlip})
             else
                 local gid=obj.graphicsId
                 if not gid and obj.def then gid=Script.resolveObjectGraphicsId(obj.def) end
-                if gid then
+                local replaced=reskins and reskins[tonumber(gid)] and reskin(m,g,obj,gid,px,py,phase)
+                if gid and not replaced then
                     local bow=obj.bowFrames or 0
                     npcOpts.frame=obj.customFrame
                     npcOpts.alpha=Objects.fadeAlpha(obj)
@@ -547,7 +610,7 @@ local function attachedEffects(m,g,ctx,grid)
     for _,a in ipairs(effects) do
         local blades=a.kind=="field_effect_grass" or a.kind=="field_effect_npc_grass"
         if a.renderer and not a.draw then
-            custom(m,g,a,grid)
+            custom(m,g,a)
         elseif a.kind=="field_effect_hot_springs" then
             local x,z=a.x/16,a.y/16
             local cell=grid:at(math.floor(x+.5),math.floor(z+.5))
@@ -590,6 +653,12 @@ end
 function A.walking(bounds)
     if FieldView.hideActors then return false end
     if steps(Objects.forDraw(),0,0,bounds) then return true end
+    local engine=untamed()
+    if engine then
+        for _,a in ipairs(engine.actors) do
+            if a.moving and inView(a,bounds) then return true end
+        end
+    end
     for _,entry in ipairs(World.world or {}) do
         local list=entry.id~=World.current and Neighbors.forDraw(entry.id)
         if list and steps(list,entry.ox*16,entry.oy*16,bounds) then return true end
@@ -637,12 +706,24 @@ local function pack(ctx,grid,bounds,reset,motion,prior)
             outline={first,#m.indices-first+1}
         end
         local buddy=Follower.actor()
-        if buddy then custom(m,g,buddy,grid) end
-        people(m,g,Objects.forDraw(),0,0,grid,bounds,motion)
+        if buddy then custom(m,g,buddy) end
+        local engine=untamed()
+        local reskins=engine and engine.C and engine.C.OW_STATIC_RESKIN and engine.V and engine.V.reskin
+        people(m,g,Objects.forDraw(),0,0,grid,bounds,motion,reskins)
         for _,entry in ipairs(World.world or {}) do
             if entry.id~=World.current then
                 local list=Neighbors.forDraw(entry.id)
-                if list then people(m,g,list,entry.ox*16,entry.oy*16,grid,bounds,motion) end
+                if list then people(m,g,list,entry.ox*16,entry.oy*16,grid,bounds,motion,reskins) end
+            end
+        end
+        if engine then
+            for _,a in ipairs(engine.actors) do
+                if inView(a,bounds,grid) then encounter(m,g,a,engine.flushOverlays) end
+            end
+            if engine.Owe and engine.Owe.fx then
+                for _,a in ipairs(engine.Owe.fx) do
+                    if inView(a,bounds,grid) then encounter(m,g,a) end
+                end
             end
         end
         if m.tags and playerIndex then anchor(m,playerIndex,nil,playerGid) end
