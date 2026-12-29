@@ -95,12 +95,15 @@ local lastLevel, toastText, toastUntil
 -- keeps the field's last size. The caller picks the spot and may tilt,
 -- widen and turn the camera. Only the 3D view takes a battle camera.
 local battleCtx={cam={x=0,y=0},battle={}}
+local battleProject
 local function battleScene()
     field=field or module("renderer")
     if imports.timeofday then imports.timeofday.update() end
     return field.render(battleCtx)
 end
 local function battleView(x,y,tall,pitch,fov,yaw)
+    -- Even an early return before the renderer runs retires the last view.
+    battleProject=nil
     if not battleCtx.game or not ownsField or type(x)~="number" or type(y)~="number" then return end
     if battleCtx.level~=1 then return end
     if not hasDepth() or not Pipelines.worldPipeline or Pipelines.worldPipeline()~="papermon:hd" then return end
@@ -113,7 +116,10 @@ local function battleView(x,y,tall,pitch,fov,yaw)
     love.graphics.push("all")
     local ok,result=pcall(battleScene)
     love.graphics.pop()
-    if ok then return result end
+    if ok then
+        if result then battleProject=field.project end
+        return result
+    end
     if not failed[result] then
         failed[result]=true
         print("[papermon] Battle view failed: "..tostring(result))
@@ -122,13 +128,13 @@ end
 if not gen2 and type(mod.exports)=="table" then
     mod.exports.battle={api=1,tilt=true,turn=true,draw=battleView,
         project=function(x,y,lift)
-            if field and field.project then return field.project(x,y,lift) end
+            if battleProject then return battleProject(x,y,lift) end
         end}
 end
 
 local function invalidate()
     destination=nil
-    battleCtx.game=nil
+    battleCtx.game,battleProject=nil,nil
     local discarded=imports
     field,imports,failed=nil,{timeofday=imports.timeofday},{}
     dispose(discarded)

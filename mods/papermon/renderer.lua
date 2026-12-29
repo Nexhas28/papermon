@@ -584,16 +584,16 @@ local function selectScene(reflected,displayLight,trayLight)
     if grid.hasSpray then sceneMaps(plainScene,reflected,displayLight,trayLight) end
 end
 local function render(ctx)
-    local sess=Runtime.getSession()
-    local def=sess and ctx.game.data.maps[sess.map]
-    if not def or not def.midLayout or not Player.px then return end
-    local now=love.timer.getTime()
     local battle=ctx.battle
     if battle then
         keep()
         -- The compact path caches its projection per level and scale.
         if compact then return end
     end
+    local sess=Runtime.getSession()
+    local def=sess and ctx.game.data.maps[sess.map]
+    if not def or not def.midLayout or not Player.px then return end
+    local now=love.timer.getTime()
     local flash=not battle and Effects.bgFlashAlpha() or 0
     G.origin()
     G.setColor(1,1,1,1)

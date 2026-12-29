@@ -191,6 +191,11 @@ do
     assert(renderer.render(ctx),"no view")
     local u,v,size=renderer.project(20,20)
     assert(u and v and size and size>0,"no figure on a finished view")
+    -- The map may be unavailable before the next render sets up its camera.
+    session.map="missing"
+    assert(renderer.render(ctx)==nil and renderer.project(20,20)==nil,"projected onto the previous map")
+    session.map="here"
+    assert(renderer.render(ctx) and renderer.project(20,20),"no projection after the map returned")
     -- A later failure takes the finished view's place away too.
     failing=true
     assert(not pcall(renderer.render,ctx) and renderer.project(20,20)==nil,"projected onto a failed view")

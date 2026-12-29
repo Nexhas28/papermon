@@ -78,6 +78,7 @@ assert(u==6 and v==8 and size==.5,"project goes to the renderer")
 -- No depth buffer: no view.
 depth=false
 assert(api.draw(10,20)==nil and #BATTLE_VIEWS==6,"drew without depth")
+assert(api.project(3,4)==nil,"reused a battle camera after losing depth")
 depth=true
 
 -- The Original and HGSS views have no battle camera.
@@ -89,14 +90,19 @@ definition.drawWorld(host)
 assert(#BATTLE_VIEWS==8)
 
 -- A failing view returns nothing, logs once and restores the graphics state.
+assert(api.draw(10,20)=="battle" and api.project(10,20)==20,"no projection after depth recovered")
 BATTLE_FAIL=true
 assert(api.draw(10,20)==nil and api.draw(10,20)==nil and pushed==0,"failure leaked")
+assert(api.project(10,20)==nil,"reused a battle camera after a draw error")
 assert(#printed==1 and printed[1]:find("broken view",1,true),"failure not logged once")
 BATTLE_FAIL=nil
 
 -- Invalidation forgets the field until it draws again.
+assert(api.draw(10,20)=="battle" and api.project(10,20)==20,"no projection after a draw error cleared")
 definition.invalidate()
+assert(api.project(10,20)==nil,"reused a battle camera after invalidation")
 assert(api.draw(10,20)==nil,"drew after invalidation")
 definition.drawWorld(host)
+assert(api.project(10,20)==nil,"projected before a new battle view")
 assert(api.draw(10,20)=="battle","no view after the field returned")
 print("battleview ok")
