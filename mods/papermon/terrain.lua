@@ -28,8 +28,8 @@ local Fountains=module("fountains")
 
 local Plateau=module("plateau")
 local Banks=module("banks")
-local function surface(m,g,x,z)
-    local c=g:at(x,z)
+local function surface(m,g,x,z,c)
+    c=c or g:at(x,z)
     if c.distant then return end
     local id=c.mid
     if c.infill then
@@ -77,7 +77,7 @@ local function surface(m,g,x,z)
     if c.gatePath and not fence then return Art.ground(m,g,x,z,c.gatePath,1,c.pair) end
     if fence or id>=0x280 and Parks.tile(m,g,x,z,c) or Terrace.tile(m,g,x,z,c) or Masonry.tile(m,g,x,z,c)
         or Walkways.timber(m,g,x,z,c) or Street.sign(m,g,x,z,c) then return end
-    if c.pair:find("4b3c",1,true) and id>=0x2cd and id<=0x2d8 then
+    if id>=0x2cd and id<=0x2d8 and c.pair:find("4b3c",1,true) then
         if g.sward then c.basin=true; Fountains.verge(g,x,z,c) end
         grass(m,g,x,z,1)
         if id==0x2d1 then Fountains.garden(m,g,x,z) end
@@ -109,8 +109,15 @@ end
 -- solid trim still in the queue.
 local function rearEdge(m,first,box)
     local rear=math.huge
-    for i=first,#m.vertices do rear=math.min(rear,m.vertices[i][3]) end
-    for i=box,#m.solids do rear=math.min(rear,m.solids[i].lo[3]) end
+    local verts,solids=m.vertices,m.solids
+    for i=first,#verts do
+        local z=verts[i][3]
+        if z<rear then rear=z end
+    end
+    for i=box,#solids do
+        local z=solids[i].lo[3]
+        if z<rear then rear=z end
+    end
     return rear
 end
 -- B.draw depends on the fully surveyed building, including its foundation,
@@ -231,16 +238,37 @@ local function build(m,g,previous)
     -- Only the actual ground pass owns lawn. Model parts, material samples
     -- and later overlays may also emit flat faces.
     if g.sward then m.lawnGrid=g end
-    for z=g.z0,g.z1 do
-        for x=g.x0,g.x1 do
-            if g.checkpoint and (x-g.x0)%8==0 then g.checkpoint(g) end
-            local c=g.high and not g.grade and g:at(x,z)
-            if c and c.plate then
-                Plateau.begin(m,g,c)
+    local checkpoint=g.checkpoint
+    if g.grade then
+        local curX,curZ,curC
+        local function gradedSurface() surface(m,g,curX,curZ,curC) end
+        for z=g.z0,g.z1 do
+            for x=g.x0,g.x1 do
+                if checkpoint and (x-g.x0)%8==0 then checkpoint(g) end
+                curX,curZ,curC=x,z,g:at(x,z)
+                Terrace.level(m,g,curC,z,gradedSurface)
+            end
+        end
+    elseif g.high then
+        for z=g.z0,g.z1 do
+            for x=g.x0,g.x1 do
+                if checkpoint and (x-g.x0)%8==0 then checkpoint(g) end
+                local c=g:at(x,z)
+                if c and c.plate then
+                    Plateau.begin(m,g,c)
+                    surface(m,g,x,z,c)
+                    Plateau.finish(m,g,c,x,z)
+                else
+                    surface(m,g,x,z,c)
+                end
+            end
+        end
+    else
+        for z=g.z0,g.z1 do
+            for x=g.x0,g.x1 do
+                if checkpoint and (x-g.x0)%8==0 then checkpoint(g) end
                 surface(m,g,x,z)
-                Plateau.finish(m,g,c,x,z)
-            elseif g.grade then Terrace.level(m,g,g:at(x,z),z,function() surface(m,g,x,z) end)
-            else surface(m,g,x,z) end
+            end
         end
     end
     m.lawnGrid=nil

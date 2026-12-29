@@ -5,8 +5,16 @@ local G=love.graphics
 local Art=module("art")
 local ReefArt,Reefs=module("reefart"),module("reefs")
 local Instances,Targets,Mesh=module("instances"),module("targets"),module("mesh")
+local min,max,floor,ceil,sin,cos,pi,huge=math.min,math.max,math.floor,math.ceil,math.sin,math.cos,math.pi,math.huge
 local Water={}
 local mirror,reflected
+local distBuf,depthBuf,flagBuf={},{},{}
+local rp1,rp2,rp3,rp4={},{},{},{}
+local ring12Sin,ring12Cos={},{}
+for i=0,12 do
+    local a=2*pi*(i%12)/12
+    ring12Sin[i],ring12Cos[i]=sin(a),cos(a)
+end
 
 -- The two sides of the strip follow the same flight. Use a pair of
 -- diverging normals to catch the light across even a thin rock spring.
@@ -32,7 +40,11 @@ end
 -- holds the launch point, .z selects a waterfall's slower spray,
 -- and Pigment stores travel and peak height.
 function Water.bead(m,x,y,z,r,dx,peak,dz,fall)
-    m:quad({x-r,y+r,z},{x+r,y+r,z},{x+r,y-r,z},{x-r,y-r,z},m.ox,m.oz,1,1,1,nil,32)
+    rp1[1],rp1[2],rp1[3]=x-r,y+r,z
+    rp2[1],rp2[2],rp2[3]=x+r,y+r,z
+    rp3[1],rp3[2],rp3[3]=x+r,y-r,z
+    rp4[1],rp4[2],rp4[3]=x-r,y-r,z
+    m:quad(rp1,rp2,rp3,rp4,m.ox,m.oz,1,1,1,nil,32)
     local vs=m.vertices
     for i=#vs-3,#vs do
         local p=vs[i]
@@ -47,7 +59,11 @@ function Water.ripple(m,x,y,z,inner,outer,ratio,segments)
     -- open rings, with their bodies visible through the middle.
     if inner==0 then
         local r,d=outer,outer*ratio
-        m:quad({x-r,y,z-d},{x+r,y,z-d},{x+r,y,z+d},{x-r,y,z+d},m.ox,m.oz,1,1,1,nil,31)
+        rp1[1],rp1[2],rp1[3]=x-r,y,z-d
+        rp2[1],rp2[2],rp2[3]=x+r,y,z-d
+        rp3[1],rp3[2],rp3[3]=x+r,y,z+d
+        rp4[1],rp4[2],rp4[3]=x-r,y,z+d
+        m:quad(rp1,rp2,rp3,rp4,m.ox,m.oz,1,1,1,nil,31)
         local vs=m.vertices
         for i=#vs-3,#vs do
             local p=vs[i]
@@ -58,12 +74,31 @@ function Water.ripple(m,x,y,z,inner,outer,ratio,segments)
         Water.bead(m,x,y,z,.021,r*.61,.092,-d*.25)
         return
     end
-    local function point(j,r)
-        local a=2*math.pi*(j%segments)/segments
-        return {x+r*math.sin(a),y,z+r*ratio*math.cos(a)}
+    local ir,or_=inner*ratio,outer*ratio
+    rp1[2],rp2[2],rp3[2],rp4[2]=y,y,y,y
+    local ox,oz=m.ox,m.oz
+    if segments==12 then
+        for i=0,11 do
+            local s0,c0,s1,c1=ring12Sin[i],ring12Cos[i],ring12Sin[i+1],ring12Cos[i+1]
+            rp1[1],rp1[3]=x+inner*s0,z+ir*c0
+            rp2[1],rp2[3]=x+inner*s1,z+ir*c1
+            rp3[1],rp3[3]=x+outer*s1,z+or_*c1
+            rp4[1],rp4[3]=x+outer*s0,z+or_*c0
+            m:quad(rp1,rp2,rp3,rp4,ox,oz,1,1,1,nil,18)
+        end
+        return
     end
-    for i=0,segments-1 do
-        m:quad(point(i,inner),point(i+1,inner),point(i+1,outer),point(i,outer),m.ox,m.oz,1,1,1,nil,18)
+    local step=2*pi/segments
+    local s0,c0=0,1
+    for i=1,segments do
+        local a=i<segments and step*i or 0
+        local s1,c1=sin(a),cos(a)
+        rp1[1],rp1[3]=x+inner*s0,z+ir*c0
+        rp2[1],rp2[3]=x+inner*s1,z+ir*c1
+        rp3[1],rp3[3]=x+outer*s1,z+or_*c1
+        rp4[1],rp4[3]=x+outer*s0,z+or_*c0
+        m:quad(rp1,rp2,rp3,rp4,ox,oz,1,1,1,nil,18)
+        s0,c0=s1,c1
     end
 end
 
@@ -428,47 +463,102 @@ function Water.prepare(g)
         g.water.low,g.water.high=0,0
     end
     local w,h=g.x1-g.x0+1,g.z1-g.z0+1
-    local d,src={},love.image.newImageData(w,h)
+    local src=love.image.newImageData(w,h)
     g.water.src=src
-    local depth=g.water.deep and {} or nil
     local stride=w+2
+    local d=distBuf
+    local depth=g.water.deep and depthBuf or nil
+    local flags=flagBuf
+    -- Pad a one-cell border with distance 5 so both sweeps stay in a dense
+    -- 1-based array with zero nil checks or negative-index hash probes.
+    for i=1,stride do
+        d[i]=5
+        d[(h+1)*stride+i]=5
+    end
+    if depth then
+        for i=1,stride do
+            depth[i]=5
+            depth[(h+1)*stride+i]=5
+        end
+    end
     local runs={}
     g.water.runs=runs
-    local function step(a,j,dx,dz,maxDistance)
-        return math.min(maxDistance,(a[j+dx] or 5)+1,(a[j+dz] or 5)+1,
-            (a[j+dz+dx] or 5)+1.414,(a[j+dz-dx] or 5)+1.414)
-    end
+    local x0,z0,checkpoint=g.x0,g.z0,g.checkpoint
     for z=0,h-1 do
-        if g.checkpoint and z%3==0 then g.checkpoint(g) end
+        if checkpoint and z%3==0 then checkpoint(g) end
+        local rowBase=(z+1)*stride
+        d[rowBase+1],d[rowBase+stride]=5,5
+        if depth then depth[rowBase+1],depth[rowBase+stride]=5,5 end
+        local gz=z0+z
         local run
         for x=0,w-1 do
-            local j=z*stride+x
-            local c=g:at(g.x0+x,g.z0+z)
+            local j=rowBase+x+2
+            local c=g:at(x0+x,gz)
             if c.water or c.polished then
                 if not run then
-                    run={x=g.x0+x,z=g.z0+z}
+                    run={x=x0+x,z=gz}
                     runs[#runs+1]=run
                 end
-                run.right=g.x0+x+1
+                run.right=x0+x+1
             else run=nil end
-            d[j]=c.water and step(d,j,-1,-stride,5) or 0
-            if depth then depth[j]=c.deep and step(depth,j,-1,-stride,5) or 0 end
+            local beh=c.beh
+            flags[j]=beh==0x13 and 1 or (beh==0x16 or beh==0x10 or beh==0x1b) and 2 or 0
+            if c.water then
+                local v=5
+                local n1=d[j-1]+1; if n1<v then v=n1 end
+                local n2=d[j-stride]+1; if n2<v then v=n2 end
+                local n3=d[j-stride-1]+1.414; if n3<v then v=n3 end
+                local n4=d[j-stride+1]+1.414; if n4<v then v=n4 end
+                d[j]=v
+            else
+                d[j]=0
+            end
+            if depth then
+                if c.deep then
+                    local v=5
+                    local n1=depth[j-1]+1; if n1<v then v=n1 end
+                    local n2=depth[j-stride]+1; if n2<v then v=n2 end
+                    local n3=depth[j-stride-1]+1.414; if n3<v then v=n3 end
+                    local n4=depth[j-stride+1]+1.414; if n4<v then v=n4 end
+                    depth[j]=v
+                else
+                    depth[j]=0
+                end
+            end
         end
     end
     for z=h-1,0,-1 do
-        if g.checkpoint and z%3==0 then g.checkpoint(g) end
+        if checkpoint and z%3==0 then checkpoint(g) end
+        local rowBase=(z+1)*stride
         for x=w-1,0,-1 do
-            local j=z*stride+x
+            local j=rowBase+x+2
             -- A neighbour is at least one unit away. Dry cells and the
             -- first shoreline ring already have their final distances.
-            if d[j]>1 then d[j]=step(d,j,1,stride,d[j]) end
-            if depth and depth[j]>1 then depth[j]=step(depth,j,1,stride,depth[j]) end
-            local c=g:at(g.x0+x,g.z0+z)
-            src:setPixel(x,z,d[j]/5,c.beh==0x13 and 1 or 0,
-                (c.beh==0x16 or c.beh==0x10 or c.beh==0x1b) and 1 or 0,depth and depth[j]/5 or 0)
+            local dv=d[j]
+            if dv>1 then
+                local n1=d[j+1]+1; if n1<dv then dv=n1 end
+                local n2=d[j+stride]+1; if n2<dv then dv=n2 end
+                local n3=d[j+stride+1]+1.414; if n3<dv then dv=n3 end
+                local n4=d[j+stride-1]+1.414; if n4<dv then dv=n4 end
+                d[j]=dv
+            end
+            local pv=0
+            if depth then
+                pv=depth[j]
+                if pv>1 then
+                    local n1=depth[j+1]+1; if n1<pv then pv=n1 end
+                    local n2=depth[j+stride]+1; if n2<pv then pv=n2 end
+                    local n3=depth[j+stride+1]+1.414; if n3<pv then pv=n3 end
+                    local n4=depth[j+stride-1]+1.414; if n4<pv then pv=n4 end
+                    depth[j]=pv
+                end
+                pv=pv/5
+            end
+            local f=flags[j]
+            src:setPixel(x,z,dv/5,f==1 and 1 or 0,f==2 and 1 or 0,pv)
         end
     end
-    if g.checkpoint then g.checkpoint(g) end
+    if checkpoint then checkpoint(g) end
     g.water.distance=G.newImage(src)
     g.water.distance:setFilter("linear","linear")
     src:release()
@@ -480,14 +570,16 @@ end
 function Water.visible(runs,cam,centre,w,h,low,high)
     local s,c,scale,inv=cam[1],cam[2],cam[3],cam[4]
     local top,bottom=h*cam.originY/scale,h*(1-cam.originY)/scale
-    local half,x=w*.5/scale,centre[1]
+    local half,x,z=w*.5/scale,centre[1],centre[2]
     low,high=(low or 0)-(cam.lift or 0),(high or 0)-(cam.lift or 0)
     local turn=cam.turn
-    for _,run in ipairs(runs) do
-        local left,right,far=run.x-x-1,run.right-x+1,run.z-centre[2]-1
+    local turnBox=turn and Mesh.turnBox
+    for i=1,#runs do
+        local run=runs[i]
+        local left,right,far=run.x-x-1,run.right-x+1,run.z-z-1
         local near=far+3
-        if turn then left,right,far,near=Mesh.turnBox(cam,left,right,far,near) end
-        local k=math.max(.25,1-inv*(far*c+low*s))
+        if turnBox then left,right,far,near=turnBox(cam,left,right,far,near) end
+        local k=max(.25,1-inv*(far*c+low*s))
         if far*s-high*c>bottom*k then
             -- Runs go north to south. A turned view meets them out of order.
             if not turn then break end
@@ -496,96 +588,163 @@ function Water.visible(runs,cam,centre,w,h,low,high)
     return false
 end
 local uSheet,uCam,uRes,uBounds={0,0},{0,0,0,0},{0,0},{minX=0,maxX=0,minZ=0,maxZ=0}
+local uOffset,noTurn,mirrorTarget={0,0},{0,0},{nil,depth=true}
+local bandCache,mirrorState={},{}
 -- Bound every possible reflectedUV lookup, including the clamped edges
 -- of the mirror and the two texels spanning each filtered sample. Runs
 -- include polished stone. Reflection coordinates use the ground plane
 -- even on raised terrain. Keep the camera lift in the projection.
-local bands={left={},right={}}
+local bands={left={},right={},_version=0}
 -- The reflected crown need only reach a band sampled by water or ice.
 -- Include both ends of each perspective interval and a raster pixel.
 function bands:reaches(view,left,right,top,bottom,k0,k1)
     local x,y,p=view.w*.5,view.h*view.cam.originY,view.scale
-    local a=x+math.min(left/k0,left/k1)*p-1
-    local b=x+math.max(right/k0,right/k1)*p+1
-    local first=math.floor((y+math.min(top/k0,top/k1)*p-1)/8)
-    local last=math.floor((y+math.max(bottom/k0,bottom/k1)*p+1)/8)
-    for i=math.max(0,first),math.min(self.last,last) do
-        if a<=self.right[i] and b>=self.left[i] then return true end
+    local a=x+min(left/k0,left/k1)*p-1
+    local b=x+max(right/k0,right/k1)*p+1
+    local first=floor((y+min(top/k0,top/k1)*p-1)/8)
+    local last=floor((y+max(bottom/k0,bottom/k1)*p+1)/8)
+    local bLeft,bRight=self.left,self.right
+    for i=max(0,first),min(self.last,last) do
+        if a<=bRight[i] and b>=bLeft[i] then return true end
     end
     return false
 end
 
 function Water.mirrorBands(runs,cam,centre,w,h,W,H)
     if not runs or not runs[1] then return end
+    local nRuns=#runs
     local s,c,scale,inv=cam[1],cam[2],cam[3],cam[4]
-    local sx,sy=scale*W/w,scale*H/h
-    local x,y=W*.5,H*cam.originY
+    local originY,lift=cam.originY,cam.lift
+    local turn=cam.turn
+    local ts,tc=turn and turn[1] or 0,turn and turn[2] or 0
     local dx,dz=centre[1],centre[2]
-    local lift=cam.lift
+    if bandCache.runs==runs and bandCache.n==nRuns and bandCache.dx==dx and bandCache.dz==dz
+        and bandCache.s==s and bandCache.c==c and bandCache.scale==scale and bandCache.inv==inv
+        and bandCache.originY==originY and bandCache.lift==lift and bandCache.ts==ts and bandCache.tc==tc
+        and bandCache.w==w and bandCache.h==h and bandCache.W==W and bandCache.H==H then
+        return bands
+    end
+    local sx,sy=scale*W/w,scale*H/h
+    local x,y=W*.5,H*originY
     local left,right=bands.left,bands.right
-    bands.last=math.floor((H-1)/8)
-    for i=0,bands.last do left[i],right[i]=math.huge,-math.huge end
+    local lastBand=floor((H-1)/8)
+    bands.last=lastBand
+    for i=0,lastBand do left[i],right[i]=huge,-huge end
     -- pool() offsets at most .043 and .076 cells in the two axes.
     local padX,padY=2+.044*sx,2+.077*sy
-    for _,run in ipairs(runs) do
-        local l,r,z0,z1=run.x-dx,run.right-dx,run.z-dz,run.z-dz+1
-        if cam.turn then l,r,z0,z1=Mesh.turnBox(cam,l,r,z0,z1) end
-        local k0=math.max(.25,1-inv*(z0*c-lift*s))
-        local k1=math.max(.25,1-inv*(z1*c-lift*s))
-        local a=math.min(W-1,x+math.min(l/k0,l/k1)*sx-padX)
-        local b=math.max(0,x+math.max(r/k0,r/k1)*sx+padX)
+    local turnBox=turn and Mesh.turnBox
+    for r=1,nRuns do
+        local run=runs[r]
+        local l,rn,z0,z1=run.x-dx,run.right-dx,run.z-dz,run.z-dz+1
+        if turnBox then l,rn,z0,z1=turnBox(cam,l,rn,z0,z1) end
+        local k0=max(.25,1-inv*(z0*c-lift*s))
+        local k1=max(.25,1-inv*(z1*c-lift*s))
+        local a=min(W-1,x+min(l/k0,l/k1)*sx-padX)
+        local b=max(0,x+max(rn/k0,rn/k1)*sx+padX)
         local lo,hi=z0*s+lift*c,z1*s+lift*c
-        local top=y+math.min(lo/k0,lo/k1)*sy-padY
-        local bottom=y+math.max(hi/k0,hi/k1)*sy+padY
-        local first=math.max(0,math.min(bands.last,math.floor(top/8)))
-        local last=math.max(0,math.min(bands.last,math.floor(bottom/8)))
+        local top=y+min(lo/k0,lo/k1)*sy-padY
+        local bottom=y+max(hi/k0,hi/k1)*sy+padY
+        local first=max(0,min(lastBand,floor(top/8)))
+        local last=max(0,min(lastBand,floor(bottom/8)))
         for i=first,last do
-            left[i],right[i]=math.min(left[i],a),math.max(right[i],b)
+            if a<left[i] then left[i]=a end
+            if b>right[i] then right[i]=b end
         end
     end
+    bandCache.runs,bandCache.n,bandCache.dx,bandCache.dz=runs,nRuns,dx,dz
+    bandCache.s,bandCache.c,bandCache.scale,bandCache.inv=s,c,scale,inv
+    bandCache.originY,bandCache.lift,bandCache.ts,bandCache.tc=originY,lift,ts,tc
+    bandCache.w,bandCache.h,bandCache.W,bandCache.H=w,h,W,H
+    bands._version=bands._version+1
     return bands
 end
-local uOffset={0,0}
 function Water.warmup(source,language)
-    if not mirror then mirror=G.newShader((language or "").."#define MIRROR_PASS\n"..source) end
+    if not mirror then
+        mirror=G.newShader((language or "").."#define MIRROR_PASS\n"..source)
+        mirrorState.shader=nil
+    end
 end
 function Water.render(g,mesh,actors,gate,cam,centre,w,h,t,source,walker,props)
     local wt=g.water
     if not wt then return end
     local dx,dz=.775*w/cam[3]+1,1.52*h/cam[3]+1
-    if cam.reach then dx,dz=math.max(dx,cam.across+1),math.max(dz,cam.reach+1) end
+    if cam.reach then dx,dz=max(dx,cam.across+1),max(dz,cam.reach+1) end
     if cam.turn then dx,dz=Mesh.turnReach(cam,dx,dz) end
-    if wt.x>centre[1]+dx or wt.X+1<centre[1]-dx
-        or wt.z>centre[2]+dz or wt.Z+1<centre[2]-dz then return end
+    local cx,cz=centre[1],centre[2]
+    if wt.x>cx+dx or wt.X+1<cx-dx or wt.z>cz+dz or wt.Z+1<cz-dz then return end
     if wt.low and not Water.visible(wt.runs,cam,centre,w,h,wt.low,wt.high) then return end
     if not mirror then Water.warmup(source) end
-    local W,H=math.ceil(w*.25),math.ceil(h*.25)
+    local W,H=ceil(w*.25),ceil(h*.25)
     reflected=Targets.fit(reflected,W,H)
-    G.setCanvas({reflected,depth=true})
+    mirrorTarget[1]=reflected
+    G.setCanvas(mirrorTarget)
     G.clear(0,0,0,0,0,1)
     G.setDepthMode("lequal",true)
     G.setBlendMode("replace","premultiplied")
     G.setShader(mirror)
+    local st=mirrorState
+    local fresh=st.shader~=mirror
+    if fresh then
+        st.shader=mirror
+        st.hasTurn=mirror:hasUniform("viewTurn")
+    end
     mirror:send("repeated",false)
-    uSheet[1],uSheet[2]=g.texture:getDimensions()
-    mirror:send("sheetSize",uSheet)
-    mirror:send("centre",centre)
-    mirror:send("eyeLevel",cam.lift)
-    uOffset[1],uOffset[2]=g.originX,g.originZ
-    mirror:send("worldOffset",uOffset)
-    mirror:send("originY",cam.originY)
-    uCam[1],uCam[2],uCam[3],uCam[4]=cam[1],cam[2],cam[3]*H/h,cam[4]
-    mirror:send("camera",uCam)
-    if mirror:hasUniform("viewTurn") then mirror:send("viewTurn",cam.turn or {0,0}) end
-    uRes[1],uRes[2]=W,H
-    mirror:send("resolution",uRes)
+    local sw,sh=g.texture:getDimensions()
+    if fresh or st.sw~=sw or st.sh~=sh then
+        uSheet[1],uSheet[2]=sw,sh
+        mirror:send("sheetSize",uSheet)
+        st.sw,st.sh=sw,sh
+    end
+    if fresh or st.cx~=cx or st.cz~=cz then
+        mirror:send("centre",centre)
+        st.cx,st.cz=cx,cz
+    end
+    local lift=cam.lift
+    if fresh or st.lift~=lift then
+        mirror:send("eyeLevel",lift)
+        st.lift=lift
+    end
+    local ox,oz=g.originX,g.originZ
+    if fresh or st.ox~=ox or st.oz~=oz then
+        uOffset[1],uOffset[2]=ox,oz
+        mirror:send("worldOffset",uOffset)
+        st.ox,st.oz=ox,oz
+    end
+    local originY=cam.originY
+    if fresh or st.originY~=originY then
+        mirror:send("originY",originY)
+        st.originY=originY
+    end
+    local c1,c2,c3,c4=cam[1],cam[2],cam[3]*H/h,cam[4]
+    if fresh or st.c1~=c1 or st.c2~=c2 or st.c3~=c3 or st.c4~=c4 then
+        uCam[1],uCam[2],uCam[3],uCam[4]=c1,c2,c3,c4
+        mirror:send("camera",uCam)
+        st.c1,st.c2,st.c3,st.c4=c1,c2,c3,c4
+    end
+    if st.hasTurn then
+        local turn=cam.turn or noTurn
+        local t1,t2=turn[1],turn[2]
+        if fresh or st.t1~=t1 or st.t2~=t2 then
+            mirror:send("viewTurn",turn)
+            st.t1,st.t2=t1,t2
+        end
+    end
+    if fresh or st.W~=W or st.H~=H then
+        uRes[1],uRes[2]=W,H
+        mirror:send("resolution",uRes)
+        st.W,st.H=W,H
+    end
     mirror:send("moment",t)
-    mirror:send("walkAt",walker)
-    local minX,maxX=math.max(wt.x-3,centre[1]-dx),math.min(wt.X+4,centre[1]+dx)
-    local minZ,maxZ=math.max(wt.z-4,centre[2]-dz),math.min(wt.Z+4,centre[2]+dz)
+    local wx,wz=walker[1],walker[2]
+    if fresh or st.wx~=wx or st.wz~=wz then
+        mirror:send("walkAt",walker)
+        st.wx,st.wz=wx,wz
+    end
+    local minX,maxX=max(wt.x-3,cx-dx),min(wt.X+4,cx+dx)
+    local minZ,maxZ=max(wt.z-4,cz-dz),min(wt.Z+4,cz+dz)
     uBounds.minX,uBounds.maxX,uBounds.minZ,uBounds.maxZ=minX,maxX,minZ,maxZ
     -- The same near to far order as the main view (renderer.lua).
-    uBounds.cam,uBounds.centre,uBounds.scale,uBounds.w,uBounds.h=cam,centre,uCam[3],W,H
+    uBounds.cam,uBounds.centre,uBounds.scale,uBounds.w,uBounds.h=cam,centre,c3,W,H
     uBounds.wet=g.hasCanopy and Water.mirrorBands(wt.runs,cam,centre,w,h,W,H)
     Instances.draw(g,mirror,true,false,uBounds)
     Mesh.drawBounds(mesh,g,minX,maxX,minZ,maxZ,nil,"casters")
@@ -597,6 +756,10 @@ function Water.render(g,mesh,actors,gate,cam,centre,w,h,t,source,walker,props)
     return reflected
 end
 function Water.disposeField(release)
+    bandCache.runs=nil
+    mirrorState.shader=nil
+    mirrorTarget[1]=nil
+    distBuf,depthBuf,flagBuf={},{},{}
     release(mirror,reflected)
 end
 return Water

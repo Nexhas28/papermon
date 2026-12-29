@@ -3,7 +3,9 @@
 local _,module=...
 local Art,I=module("art"),module("instances")
 local Lawn={}
-local floor=math.floor
+local floor,max=math.floor,math.max
+local pow2={}
+for i=0,23 do pow2[i]=2^i end
 local fans={}
 local seed=3011
 local function random()
@@ -64,16 +66,21 @@ function mobile.build(m) field(m,mobile) end
 -- Each band carries two 24-bit words. A bit selects an
 -- individual blade so narrow verges can support the central stem alone.
 local function selection(cache,key,phase,green,band,layout)
-    if cache[key] then return cache[key] end
-    local mask={0,0}
+    local cached=cache[key]
+    if cached then return cached end
+    local m1,m2=0,0
     -- On ES, rotate the sixteen rows by whole pixels just as in light.glsl.
     local shift=layout==mobile and floor(phase*16) or 0
-    for i,f in ipairs(fans) do
+    local bands,width=layout.bands,layout.width
+    local stemReach=max(width,.58)
+    for i=1,#fans do
+        local f=fans[i]
         local x=(f.x+phase*f.drift)%1*16
-        local row=16*((floor(16*(band+f.z)/layout.bands)+shift)%16)
+        local row=16*((floor(16*(band+f.z)/bands)+shift)%16)
+        local scale=f.scale
         for side=-1,1 do
-            local centre=x+side*2*f.scale
-            local reach=(side==0 and math.max(layout.width,.58) or 1.33)*f.scale
+            local centre=x+side*2*scale
+            local reach=(side==0 and stemReach or 1.33)*scale
             local lo,hi=floor(centre-reach),floor(centre+reach)
             local fits=lo>=0 and hi<16
             if fits and green then
@@ -83,11 +90,12 @@ local function selection(cache,key,phase,green,band,layout)
             end
             if fits then
                 local index=(i-1)*3+side+1
-                local word=index<24 and 1 or 2
-                mask[word]=mask[word]+2^(index%24)
+                if index<24 then m1=m1+pow2[index]
+                else m2=m2+pow2[index-24] end
             end
         end
     end
+    local mask={m1,m2}
     cache[key]=mask
     return mask
 end
@@ -113,7 +121,7 @@ for y=0,5 do for x=0,15 do
     if x<4 then west[i]=true elseif x>=12 then east[i]=true end
 end end
 function Lawn.place(g,x,z,c,under)
-    if c.void or c.distant or c.submerged or c.groveGate or c.beh==0x23 or not Art.lawnPair(c.pair) or g.grade then return end
+    if g.grade or c.void or c.distant or c.submerged or c.groveGate or c.beh==0x23 or not Art.lawnPair(c.pair) then return end
     local b=g.building[g.key(x,z)]
     if b and z<b.z+b.d then
         if z~=(b.back or b).z or g:behavior(x,z-1)==0x65 then return end
@@ -132,19 +140,26 @@ function Lawn.place(g,x,z,c,under)
     c.planted=true
     local level=c.plate or 0
     local interior=not green and continuous(g:at(x-1,z),level) and continuous(g:at(x+1,z),level)
-    if green then green.layouts=green.layouts or {} end
+    local layouts
+    if green then
+        layouts=green.layouts
+        if not layouts then layouts={}; green.layouts=layouts end
+    end
     -- Fixed-point phases keep CPU masks and shader positions in sync.
     local u,v=x+g.originX,z+g.originZ
+    local base=u*73+v*113+u*v*17+u*u*3+v*v*7
     local layout=g.lawnLayout or desktop
-    for band=0,layout.bands-1 do
-        local n=floor(((u*73+v*113+u*v*17+u*u*3+v*v*7+band*97)%257)*32/257)
+    local bands,build,offset=layout.bands,layout.build,layout.offset
+    local x0,z0,place=g.x0,g.z0,I.place
+    for band=0,bands-1 do
+        local n=floor(((base+band*97)%257)*32/257)
         local phase=n/32
         local mask
         if interior then mask=full
-        elseif green then mask=selection(green.layouts,layout.offset+n+band*32,phase,green,band,layout)
-        else mask=selection(open,layout.offset+n,phase,nil,band,layout) end
+        elseif green then mask=selection(layouts,offset+n+band*32,phase,green,band,layout)
+        else mask=selection(open,offset+n,phase,nil,band,layout) end
         if mask[1]+mask[2]>0 then
-            I.place(g,layout.build,x,0,z+band/layout.bands,1,1,1,g.x0+mask[1],g.z0+mask[2],phase)
+            place(g,build,x,0,z+band/bands,1,1,1,x0+mask[1],z0+mask[2],phase)
         end
     end
 end

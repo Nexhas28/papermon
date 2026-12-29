@@ -103,3 +103,20 @@ fx.disposeField(function(...)
 end)
 assert(freed[out] and freed[mirrored],"leaked a canvas")
 assert(released and released.view==bg,"leaked the mosaic backdrop")
+
+-- Consecutive mosaic pulses reuse uniform and target tables with exact values.
+do
+    local sent,bound={},nil
+    local shader={send=function(_,k,v) sent[k]=type(v)=="table" and {v[1],v[2]} or v end}
+    local draw=graphics.draw
+    graphics.draw=function() bound={target[1],target.depthstencil} end
+    local v1,d1,v2,d2={},{},{},{}
+    fx.mosaic({vw=249,vh=394},2,shader,{},v1,d1)
+    assert(sent.gameSize[1]==249 and sent.gameSize[2]==394 and sent.blockSize==3)
+    assert(sent.origin[1]==4%3 and sent.origin[2]==117%3 and bound[1]==v1 and bound[2]==d1)
+    fx.mosaic({vw=260,vh=180},4,shader,{},v2,d2)
+    assert(sent.gameSize[1]==260 and sent.gameSize[2]==180 and sent.blockSize==5)
+    assert(sent.origin[1]==10%5 and sent.origin[2]==10%5 and bound[1]==v2 and bound[2]==d2)
+    assert(target[1]==nil and target.depthstencil==nil,"mosaic target retained canvases after draw")
+    graphics.draw=draw
+end

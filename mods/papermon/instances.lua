@@ -3,6 +3,7 @@
 local _,module = ...
 local Mesh = module("mesh")
 local G = love.graphics
+local min, max, abs, floor, ceil, huge = math.min, math.max, math.abs, math.floor, math.ceil, math.huge
 local I = {}
 local format = {
     {"Placement","float",4}, -- centre.xyz, brightness
@@ -120,11 +121,13 @@ local function buildModel(pool,build,g)
 end
 local function measureBatch(rows,box)
     if rows.batchBounds then return rows.batchBounds end
-    local minX,maxX,minZ,maxZ=math.huge,-math.huge,math.huge,-math.huge
-    for _,row in ipairs(rows) do
+    local minX,maxX,minZ,maxZ=huge,-huge,huge,-huge
+    local b1,b3,b4,b6=box[1],box[3],box[4],box[6]
+    for i=1,#rows do
+        local row=rows[i]
         local rx,rz,sx,sz=row[1],row[3],row[5],row[7]
-        local x0,x1=rx+box[1]*sx-.25,rx+box[4]*sx+.25
-        local z0,z1=rz+box[3]*sz-.25,rz+box[6]*sz+.25
+        local x0,x1=rx+b1*sx-.25,rx+b4*sx+.25
+        local z0,z1=rz+b3*sz-.25,rz+b6*sz+.25
         if x0<minX then minX=x0 end
         if x1>maxX then maxX=x1 end
         if z0<minZ then minZ=z0 end
@@ -223,12 +226,49 @@ end
 -- needs an upload. On the fallback path draw directly from these rows.
 local function publish(batch,visible,count,changed)
     if not changed then return end
+    batch.visibleRev=(batch.visibleRev or 0)+1
     for i=#visible,count+1,-1 do visible[i]=nil end
     if batch.stream then
         batch.visible=nil
         batch.stream:setVertices(visible)
     end
     batch.visible=visible
+end
+
+-- World-space bounding boxes for 16-row runs in batch.rows. Adjacent rows
+-- come from adjacent tiles, so rejecting a chunk skips 16 rows at once
+-- without depending on camera angle, turn, lift, reflection or sun slope.
+local function rowChunks(batch)
+    local rows,b=batch.rows,batch.bounds
+    local n=#rows
+    if batch.rowChunks and batch.chunkRows==n and batch.chunkBounds==b then return batch.rowChunks end
+    local chunks={}
+    local b1,b2,b3,b4,b5,b6=b[1],b[2],b[3],b[4],b[5],b[6]
+    local g=0
+    for i0=1,n,16 do
+        local i1=i0+15
+        if i1>n then i1=n end
+        local gx0,gx1,gy0,gy1,gz0,gz1=huge,-huge,huge,-huge,huge,-huge
+        for i=i0,i1 do
+            local row=rows[i]
+            local rx,ry,rz,rsx,rsy,rsz=row[1],row[2],row[3],row[5],row[6],row[7]
+            local x0,x1=rx+b1*rsx,rx+b4*rsx
+            local y0,y1=ry+b2*rsy,ry+b5*rsy
+            local z0,z1=rz+b3*rsz,rz+b6*rsz
+            if x0<gx0 then gx0=x0 end
+            if x1>gx1 then gx1=x1 end
+            if y0<gy0 then gy0=y0 end
+            if y1>gy1 then gy1=y1 end
+            if z0<gz0 then gz0=z0 end
+            if z1>gz1 then gz1=z1 end
+        end
+        chunks[g+1],chunks[g+2]=gx0,gx1
+        chunks[g+3],chunks[g+4]=gy0,gy1
+        chunks[g+5],chunks[g+6]=gz0,gz1
+        g=g+6
+    end
+    batch.rowChunks,batch.chunkRows,batch.chunkBounds=chunks,n,b
+    return chunks
 end
 
 -- Select a camera-visible prefix followed by offscreen shadow casters.
@@ -238,34 +278,97 @@ local function selectRows(batch,x,z,cam,width,height,slope,extent,across,reflect
     local visible,casters=batch.visible or {},batch.casters or {}
     local count,extra,changed=0,0,false
     local b=batch.bounds
+    local b1,b2,b3,b4,b5,b6=b[1],b[2],b[3],b[4],b[5],b[6]
     local s,c,inv=cam[1],cam[2],cam[4]
+    local lift=cam.lift
     local top,bottom=height*cam.originY,height*(1-cam.originY)
     local half=width*.5
     local sx,sz=slope[1],slope[2]
     local rx,rz=across*.5+2,extent*.5+2
     local turn=cam.turn
-    for _,row in ipairs(batch.rows) do
-        local dx,dz=row[1]-x,row[3]-z
-        local left,right=dx+b[1]*row[5],dx+b[4]*row[5]
-        local far,near=dz+b[3]*row[7],dz+b[6]*row[7]
-        -- The sun's casters stay on the world axes; the view may be turned.
-        local vl,vr,vf,vn=left,right,far,near
-        if turn then vl,vr,vf,vn=Mesh.turnBox(cam,left,right,far,near) end
-        local lo,hi=row[2]+b[2]*row[6],row[2]+b[5]*row[6]
-        local low,high=lo-cam.lift,hi-cam.lift
-        if reflect then
-            local rise=math.max(math.abs(lo),math.abs(hi))
-            low,high=-rise-cam.lift,rise-cam.lift
+    local fieldOnly=batch.fieldOnly
+    local rows=batch.rows
+    local nRows=#rows
+    local turnBox=turn and Mesh.turnBox
+    if nRows>=32 and inv>=0 and c>=0 and s>=0 and top>=0 and bottom>=0 then
+        local chunks=rowChunks(batch)
+        local ci=0
+        for i0=1,nRows,16 do
+            local left,right=chunks[ci+1]-x,chunks[ci+2]-x
+            local lo,hi=chunks[ci+3],chunks[ci+4]
+            local far,near=chunks[ci+5]-z,chunks[ci+6]-z
+            ci=ci+6
+            local vl,vr,vf,vn=left,right,far,near
+            if turnBox then vl,vr,vf,vn=turnBox(cam,left,right,far,near) end
+            local low,high=lo-lift,hi-lift
+            if reflect then
+                local rise=max(abs(lo),abs(hi))
+                low,high=-rise-lift,rise-lift
+            end
+            local k=max(.25,1-inv*((vf-1.5)*c+low*s))
+            local inView=vl<=half*k+1.5 and vr>=-half*k-1.5
+                and (vf-1.5)*s-high*c<=bottom*k and (vn+1.5)*s-low*c>=-top*k
+            local inSun=not fieldOnly and left-max(lo*sx,hi*sx)<=rx and right-min(lo*sx,hi*sx)>=-rx
+                and far-max(lo*sz,hi*sz)<=rz and near-min(lo*sz,hi*sz)>=-rz
+            if inView or inSun then
+                local i1=i0+15
+                if i1>nRows then i1=nRows end
+                for i=i0,i1 do
+                    local row=rows[i]
+                    local dx,dz=row[1]-x,row[3]-z
+                    local rl,rr=dx+b1*row[5],dx+b4*row[5]
+                    local rf,rn=dz+b3*row[7],dz+b6*row[7]
+                    local rlo,rhi=row[2]+b2*row[6],row[2]+b5*row[6]
+                    local hit=false
+                    if inView then
+                        local rvl,rvr,rvf,rvn=rl,rr,rf,rn
+                        if turnBox then rvl,rvr,rvf,rvn=turnBox(cam,rl,rr,rf,rn) end
+                        local rlow,rhigh=rlo-lift,rhi-lift
+                        if reflect then
+                            local rise=max(abs(rlo),abs(rhi))
+                            rlow,rhigh=-rise-lift,rise-lift
+                        end
+                        local rk=max(.25,1-inv*((rvf-1.5)*c+rlow*s))
+                        if rvl<=half*rk+1.5 and rvr>=-half*rk-1.5
+                            and (rvf-1.5)*s-rhigh*c<=bottom*rk and (rvn+1.5)*s-rlow*c>=-top*rk then
+                            count=count+1
+                            if visible[count]~=row then visible[count],changed=row,true end
+                            hit=true
+                        end
+                    end
+                    if not hit and inSun and rl-max(rlo*sx,rhi*sx)<=rx and rr-min(rlo*sx,rhi*sx)>=-rx
+                        and rf-max(rlo*sz,rhi*sz)<=rz and rn-min(rlo*sz,rhi*sz)>=-rz then
+                        extra=extra+1
+                        casters[extra]=row
+                    end
+                end
+            end
         end
-        local k=math.max(.25,1-inv*((vf-1.5)*c+low*s))
-        if vl<=half*k+1.5 and vr>=-half*k-1.5
-            and (vf-1.5)*s-high*c<=bottom*k and (vn+1.5)*s-low*c>=-top*k then
-            count=count+1
-            if visible[count]~=row then visible[count],changed=row,true end
-        elseif not batch.fieldOnly and left-math.max(lo*sx,hi*sx)<=rx and right-math.min(lo*sx,hi*sx)>=-rx
-            and far-math.max(lo*sz,hi*sz)<=rz and near-math.min(lo*sz,hi*sz)>=-rz then
-            extra=extra+1
-            casters[extra]=row
+    else
+        for i=1,nRows do
+            local row=rows[i]
+            local dx,dz=row[1]-x,row[3]-z
+            local left,right=dx+b1*row[5],dx+b4*row[5]
+            local far,near=dz+b3*row[7],dz+b6*row[7]
+            -- The sun's casters stay on the world axes; the view may be turned.
+            local vl,vr,vf,vn=left,right,far,near
+            if turnBox then vl,vr,vf,vn=turnBox(cam,left,right,far,near) end
+            local lo,hi=row[2]+b2*row[6],row[2]+b5*row[6]
+            local low,high=lo-lift,hi-lift
+            if reflect then
+                local rise=max(abs(lo),abs(hi))
+                low,high=-rise-lift,rise-lift
+            end
+            local k=max(.25,1-inv*((vf-1.5)*c+low*s))
+            if vl<=half*k+1.5 and vr>=-half*k-1.5
+                and (vf-1.5)*s-high*c<=bottom*k and (vn+1.5)*s-low*c>=-top*k then
+                count=count+1
+                if visible[count]~=row then visible[count],changed=row,true end
+            elseif not fieldOnly and left-max(lo*sx,hi*sx)<=rx and right-min(lo*sx,hi*sx)>=-rx
+                and far-max(lo*sz,hi*sz)<=rz and near-min(lo*sz,hi*sz)>=-rz then
+                extra=extra+1
+                casters[extra]=row
+            end
         end
     end
     batch[2],batch.sunCount=count,count+extra
@@ -338,7 +441,7 @@ end
 function I.prepare(g,centre,cam,width,height,slope,extent,compact,across)
     if not g.filterInstances then return end
     local step=compact and 1 or 2
-    local x,z=step*math.floor(centre[1]/step+.5),step*math.floor(centre[2]/step+.5)
+    local x,z=step*floor(centre[1]/step+.5),step*floor(centre[2]/step+.5)
     -- A turned view turns about its own centre, not a rounded one.
     local turn=cam.turn
     if turn then x,z=centre[1],centre[2] end
@@ -350,14 +453,20 @@ function I.prepare(g,centre,cam,width,height,slope,extent,compact,across)
         and (compact or last.sx==slope[1] and last.sz==slope[2] and last.extent==extent and last.across==across) then return end
     -- A rejected stream write leaves only a subset of batches updated.
     g.instanceView=nil
-    for _,batch in ipairs(g.draws) do
+    local draws=g.draws
+    for i=1,#draws do
+        local batch=draws[i]
         if batch.rows then
             if compact then selectField(batch,x,z,cam,width,height)
             else selectRows(batch,x,z,cam,width,height,slope,extent,across or extent,g.water) end
         end
     end
-    g.instanceView={x=x,z=z,w=width,h=height,lift=cam.lift,inv=cam[4],sin=cam[1],cos=cam[2],origin=cam.originY,
-        sx=slope[1],sz=slope[2],extent=extent,across=across,compact=compact,ts=ts,tc=tc}
+    last=last or {}
+    last.x,last.z,last.w,last.h,last.lift=x,z,width,height,cam.lift
+    last.inv,last.sin,last.cos,last.origin=cam[4],cam[1],cam[2],cam.originY
+    last.sx,last.sz,last.extent,last.across=slope[1],slope[2],extent,across
+    last.compact,last.ts,last.tc=compact,ts,tc
+    g.instanceView=last
 end
 
 local function intersects(a,b)
@@ -383,55 +492,98 @@ local function selectCanopy(batch,view,reflection)
     local model=batch.canopy
     local key=reflection and "mirror" or crop and "crop" or "field"
     local pass=model.views[key]
-    if not pass or pass.stream:getVertexCount()<batch[2] then
-        local stream=G.newMesh(format,math.max(32,math.ceil(batch[2]*1.25)),"points","dynamic")
+    local inCount=batch[2]
+    if not pass or pass.stream:getVertexCount()<inCount then
+        local stream=G.newMesh(format,max(32,ceil(inCount*1.25)),"points","dynamic")
         if pass then pass.stream:release() end
         pass={stream=stream,visible={}}
         model.views[key]=pass
     end
-    local rows=pass.visible or {}
     local cam,centre=view.cam,view.centre
     local s,c,pixels,inv=cam[1],cam[2],view.scale,cam[4]
     local x,z=centre[1],centre[2]
+    local lift,originY=cam.lift,cam.originY
+    local turn=cam.turn
+    local ts,tc=turn and turn[1] or 0,turn and turn[2] or 0
+    local viewW,viewH=view.w,view.h
+    local cLeft,cTop,cR=crop and crop.left,crop and crop.top,crop and crop.r
+    local visRev=batch.visibleRev or 0
+    local wet=reflection and view.wet or nil
+    local wetVer=wet and wet._version
+    if pass.batch==batch and pass.visRev==visRev and pass.inCount==inCount
+        and pass.x==x and pass.z==z and pass.s==s and pass.c==c and pass.pixels==pixels
+        and pass.inv==inv and pass.lift==lift and pass.originY==originY and pass.ts==ts and pass.tc==tc
+        and pass.w==viewW and pass.h==viewH and pass.cLeft==cLeft and pass.cTop==cTop and pass.cR==cR
+        and (not reflection or (not wet and not pass.wet) or (wet and pass.wet==wet and wetVer~=nil and pass.wetVer==wetVer)) then
+        if pass.count>0 then bind(model,pass.stream) end
+        return pass.count
+    end
+    local rows=pass.visible or {}
     -- Use each target's actual pixel grid. The mirror rounds its two
     -- dimensions independently and the cutout need not be centred.
-    local left=(crop and crop.left or 0)-view.w*.5
-    local top=(crop and crop.top or 0)-view.h*cam.originY
-    local right=(left+(crop and 2*crop.r or view.w)+1)/pixels
-    local bottom=(top+(crop and 2*crop.r or view.h)+1)/pixels
+    local left=(cLeft or 0)-viewW*.5
+    local top=(cTop or 0)-viewH*originY
+    local right=(left+(cR and 2*cR or viewW)+1)/pixels
+    local bottom=(top+(cR and 2*cR or viewH)+1)/pixels
     left,top=(left-1)/pixels,(top-1)/pixels
     local b=batch.bounds
+    local b1,b2,b3,b4,b5,b6=b[1],b[2],b[3],b[4],b[5],b[6]
+    local vis=batch.visible
     local count,changed=0,false
-    local turn=cam.turn
-    for i=1,batch[2] do
-        local row=batch.visible[i]
-        local dx,dz=row[1]-x,row[3]-z
-        local west,east=dx+b[1]*row[5],dx+b[4]*row[5]
-        local far,near=dz+b[3]*row[7],dz+b[6]*row[7]
-        if turn then west,east,far,near=Mesh.turnBox(cam,west,east,far,near) end
-        local low,high=row[2]+b[2]*row[6],row[2]+b[5]*row[6]
-        if reflection then low,high=-high,-low end
-        low,high=low-cam.lift,high-cam.lift
-        -- Bound both sides of the perspective divide, even when the
-        -- crop is entirely to one side of the optical axis.
-        local k0=math.max(.25,1-inv*(near*c+high*s))
-        local k1=math.max(.25,1-inv*(far*c+low*s))
-        -- light.glsl adds two sine waves of amplitude 1 and .25.
-        local wind=.0125*math.max(0,b[5]*row[6]-.8)
-        if west-wind<=math.max(right*k0,right*k1)
-            and east+wind>=math.min(left*k0,left*k1)
-            and far*s-high*c<=math.max(bottom*k0,bottom*k1)
-            and near*s-low*c>=math.min(top*k0,top*k1)
-            and (not reflection or not view.wet or view.wet:reaches(view,west-wind,
-                east+wind,far*s-high*c,near*s-low*c,k0,k1)) then
-            count=count+1
-            if rows[count]~=row then rows[count],changed=row,true end
+    local turnBox=turn and Mesh.turnBox
+    if inv==0 and not turnBox and not wet then
+        for i=1,inCount do
+            local row=vis[i]
+            local dx,dz=row[1]-x,row[3]-z
+            local west,east=dx+b1*row[5],dx+b4*row[5]
+            local far,near=dz+b3*row[7],dz+b6*row[7]
+            local low,high=row[2]+b2*row[6],row[2]+b5*row[6]
+            if reflection then low,high=-high,-low end
+            low,high=low-lift,high-lift
+            local wind=.0125*max(0,b5*row[6]-.8)
+            if west-wind<=right and east+wind>=left
+                and far*s-high*c<=bottom and near*s-low*c>=top then
+                count=count+1
+                if rows[count]~=row then rows[count],changed=row,true end
+            end
+        end
+    else
+        for i=1,inCount do
+            local row=vis[i]
+            local dx,dz=row[1]-x,row[3]-z
+            local west,east=dx+b1*row[5],dx+b4*row[5]
+            local far,near=dz+b3*row[7],dz+b6*row[7]
+            if turnBox then west,east,far,near=turnBox(cam,west,east,far,near) end
+            local low,high=row[2]+b2*row[6],row[2]+b5*row[6]
+            if reflection then low,high=-high,-low end
+            low,high=low-lift,high-lift
+            -- Bound both sides of the perspective divide, even when the
+            -- crop is entirely to one side of the optical axis.
+            local k0=max(.25,1-inv*(near*c+high*s))
+            local k1=max(.25,1-inv*(far*c+low*s))
+            -- light.glsl adds two sine waves of amplitude 1 and .25.
+            local wind=.0125*max(0,b5*row[6]-.8)
+            local yTop,yBot=far*s-high*c,near*s-low*c
+            if west-wind<=max(right*k0,right*k1)
+                and east+wind>=min(left*k0,left*k1)
+                and yTop<=max(bottom*k0,bottom*k1)
+                and yBot>=min(top*k0,top*k1)
+                and (not wet or wet:reaches(view,west-wind,east+wind,yTop,yBot,k0,k1)) then
+                count=count+1
+                if rows[count]~=row then rows[count],changed=row,true end
+            end
         end
     end
+    pass.batch=nil
     if count>0 then
         publish(pass,rows,count,changed)
         bind(model,pass.stream)
     end
+    pass.batch,pass.visRev,pass.inCount,pass.count=batch,visRev,inCount,count
+    pass.x,pass.z,pass.s,pass.c,pass.pixels,pass.inv=x,z,s,c,pixels,inv
+    pass.lift,pass.originY,pass.ts,pass.tc=lift,originY,ts,tc
+    pass.w,pass.h,pass.cLeft,pass.cTop,pass.cR=viewW,viewH,cLeft,cTop,cR
+    pass.wet,pass.wetVer=wet,wetVer
     return count
 end
 
@@ -439,11 +591,13 @@ function I.draw(g,shader,reflection,sun,bounds,opaque)
     if not (g and g.draws) then return end
     local step=g.unit or 16
     if not g.tileSize then g.tileSize={step/g.texture:getWidth(),step/g.texture:getHeight()} end
+    local draws=g.draws
     if g.manual then
         shader:send("tileSize",g.tileSize)
         shader:send("repeated",true)
         shader:send("manual",true)
-        for _,pair in ipairs(g.draws) do
+        for d=1,#draws do
+            local pair=draws[d]
             if not pair.fieldOnly and not (reflection and pair.hideReflection) and intersects(pair[4],bounds) then
                 local list=pair.visible or pair.rows or pair[3]
                 local count=sun and pair.sunCount or pair[2]
@@ -463,7 +617,8 @@ function I.draw(g,shader,reflection,sun,bounds,opaque)
         shader:send("manual",false)
     else
         local started=false
-        for _,pair in ipairs(g.draws) do
+        for d=1,#draws do
+            local pair=draws[d]
             local count=sun and pair.sunCount or pair[2]
             if count>0 and (not pair.fieldOnly or not (sun or reflection)) and (opaque==nil or pair.opaque==opaque)
                 and not (reflection and pair.hideReflection) and intersects(pair[4],bounds) then

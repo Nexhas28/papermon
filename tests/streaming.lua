@@ -568,4 +568,38 @@ do
     end
 end
 
+-- Finalised numeric check lists in Scenery/Grid still catch every edit and
+-- tileset swap, and Grid:surface fast-path matches surfaceMix across all tx.
+do
+    local h=newHost()
+    local town=map(2,10,10,"town")
+    local road=map(3,10,10,"road")
+    h.world.world={{id="ROAD",def=road,ox=10,oy=0}}
+    h.world.pinnedPairs={}
+    local g=h.scenery.acquire(town,5,5,14,9)
+    assert(g and g._connList and g._sourceList,"real grid did not freeze check lists")
+    assert(h.scenery.acquire(town,5,5,14,9)==g)
+    assert(h.world.pinnedPairs.town==h.time and h.world.pinnedPairs.road==h.time,"frozen pinSources missed sheet")
+    road.midLayout._revision=2
+    assert(not h.scenery.canReuse(town),"frozen _connList missed neighbor layout revision")
+    local g2=h.scenery.acquire(town,5,5,14,9)
+    assert(g2~=g and g.released)
+    h.tiles._pairs.road={image={}}
+    assert(not h.scenery.canReuse(town),"frozen _sourceList missed tileset swap")
+    local g3=h.scenery.acquire(town,5,5,14,9)
+    assert(g3~=g2 and g2.released)
+    -- Verify Grid:surface fast-path (tx <= 0.21 and tx >= 0.79) matches exact smoothstep.
+    g3:stand(2,3,1.0)
+    g3:stand(3,3,2.0)
+    local function refMix(a,b,t)
+        local k=math.max(0,math.min(1,(t-.21)/.58))
+        return a+(b-a)*k*k*(3-2*k)
+    end
+    for _,tx in ipairs({0,0.1,0.21,0.22,0.5,0.78,0.79,0.99}) do
+        local got=g3:surface(2+tx,3)
+        local want=refMix(1.0,2.0,tx)
+        assert(math.abs(got-want)<1e-12,"Grid:surface mismatch at tx="..tx)
+    end
+end
+
 print("Verified terrain streaming, sheet pinning and map origins")

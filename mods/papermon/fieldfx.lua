@@ -73,16 +73,21 @@ function FX.background(view,final,depth)
     backdrop=Targets.group(backdrop,w,h,backgroundTargets)
     return backdrop.view,backdrop.depth
 end
+local uGameSize,uOrigin,mosaicTarget={0,0},{0,0},{nil,depthstencil=nil}
 function FX.mosaic(ctx,level,shader,background,view,depth)
     local block=level+1
     local ox,oy=math.floor((ctx.vw-Display.W)/2),math.floor((ctx.vh-Display.H)/2)
-    shader:send("gameSize",{ctx.vw,ctx.vh})
-    shader:send("origin",{ox%block,oy%block})
+    uGameSize[1],uGameSize[2]=ctx.vw,ctx.vh
+    uOrigin[1],uOrigin[2]=ox%block,oy%block
+    shader:send("gameSize",uGameSize)
+    shader:send("origin",uOrigin)
     shader:send("blockSize",block)
-    G.setCanvas({view,depthstencil=depth})
+    mosaicTarget[1],mosaicTarget.depthstencil=view,depth
+    G.setCanvas(mosaicTarget)
     G.setDepthMode()
     G.setShader(shader)
     G.draw(background)
+    mosaicTarget[1],mosaicTarget.depthstencil=nil,nil
     G.setDepthMode("less",true)
 end
 

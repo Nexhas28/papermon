@@ -530,4 +530,15 @@ do
     event.cellX,event.moving=4,false
     local four=pack(three)
     assert(four.body.vertices[5]==idle and idle[1]==4,"recycled a stationary event")
+    -- Distinct indoor actors sharing scratch shadowPose keep their own contact UVs.
+    local tall={width=16,height=32,quads={[0]={}},image={}}
+    local wide={width=32,height=16,quads={[0]={}},image={}}
+    local origGetDraw=host.ow_sprites.getDraw
+    host.ow_sprites.getDraw=function(gid) return gid==2 and wide or tall end
+    host.list={{cellX=2,cellY=2,graphicsId=2,moving=true},{cellX=5,cellY=2,graphicsId=1,moving=true}}
+    local five=pack(four)
+    local v1,v2=five.marks.vertices[5],five.marks.vertices[9]
+    assert(v1 and v2 and (v1[15]-v1[13])~=0 and (v2[15]-v2[13])~=0
+        and (v1[15]-v1[13])>(v2[15]-v2[13]),"shared shadowPose corrupted distinct actor shadows")
+    host.ow_sprites.getDraw=origGetDraw
 end

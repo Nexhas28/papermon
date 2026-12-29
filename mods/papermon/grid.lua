@@ -7,6 +7,9 @@ local Steps=module("steps")
 local Lakes=module("lakes")
 local Strata=module("strata")
 local G=love.graphics
+local min,max,floor,ceil,huge=math.min,math.max,math.floor,math.ceil,math.huge
+local okNew,newTable=pcall(require,"table.new")
+local allocMap=okNew and function(n) return newTable(0,n) end or function() return {} end
 local World=require("src.core.game3.map")
 local Tiles=require("src.core.game3.tileset_native")
 local Stream=require("src.core.game3.asset_stream")
@@ -82,7 +85,7 @@ end
 -- A foot crossing a raised landing approaches both adjacent surfaces.
 -- Interpolate only near the edge, so idle poses rest exactly on the tread.
 local function surfaceMix(a,b,t)
-    local k=math.max(0,math.min(1,(t-.21)/.58))
+    local k=max(0,min(1,(t-.21)/.58))
     return a+(b-a)*k*k*(3-2*k)
 end
 local function surfaceColumn(self,q,j,z)
@@ -92,25 +95,28 @@ local function surfaceColumn(self,q,j,z)
     local stairs=a and a.approach or b and b.approach
     if stairs and not stairs.dir then
         local depth=(z+.78-stairs.z)*16
-        local level=math.ceil(((stairs.outer or 16)-depth)/stairs.stride)
-        return math.max(0,math.min(stairs.count,level))*stairs.rise/16
+        local level=ceil(((stairs.outer or 16)-depth)/stairs.stride)
+        return max(0,min(stairs.count,level))*stairs.rise/16
     end
     return surfaceMix(a and a.support or 0,b and b.support or 0,z-j)
 end
 function Grid:surface(x,z)
-    local i,j=math.floor(x),math.floor(z)
+    local i,j=floor(x),floor(z)
     local height=self.grade and self.grade(z+.78) or (self.steps or self.high) and Steps.height(self,x,z) or 0
     if self.groundOffset then height=height+self:groundOffset(x+.5,z+.78) end
     -- Side gates rise across a single cell, mirrored at the west wall.
-    local col=math.floor(x+.5)
-    local cell=self:at(col,math.floor(z+.5))
+    local col=floor(x+.5)
+    local cell=self:at(col,floor(z+.5))
     local side=cell and cell.approach
     if side and side.dir then
         local depth=8+side.dir*(x-col)*16
-        local level=math.ceil((side.outer-depth)/side.stride)
-        return height+math.max(0,math.min(side.count,level))*side.rise/16
+        local level=ceil((side.outer-depth)/side.stride)
+        return height+max(0,min(side.count,level))*side.rise/16
     end
-    return surfaceMix(surfaceColumn(self,i,j,z),surfaceColumn(self,i+1,j,z),x-i)+height
+    local tx=x-i
+    if tx<=.21 then return surfaceColumn(self,i,j,z)+height end
+    if tx>=.79 then return surfaceColumn(self,i+1,j,z)+height end
+    return surfaceMix(surfaceColumn(self,i,j,z),surfaceColumn(self,i+1,j,z),tx)+height
 end
 -- During a connected crossing the live engine has changed its origin
 -- while the previous mesh still covers both sides. Translate queries into
@@ -170,8 +176,8 @@ end
 local function edgeDistance(l,u,v,outdoor)
     local w,h=l.width,l.height
     if outdoor then w,h=l.trueWidth or w,l.trueHeight or h end
-    local dx=math.max(0,-u,u-w+1)
-    local dz=math.max(0,-v,v-h+1)
+    local dx=max(0,-u,u-w+1)
+    local dz=max(0,-v,v-h+1)
     return dx*dx+dz*dz
 end
 -- Imported layouts can have an extra row or column for block packing.
@@ -179,10 +185,14 @@ end
 function Grid:source(x,z)
     local l=self.def.midLayout
     local u,v=x,z
-    local best,id=edgeDistance(l,x,z,self.outdoor),self.mapId or ""
+    local outdoor=self.outdoor
+    local best=edgeDistance(l,x,z,outdoor)
+    local id=self.mapId or ""
     local pair=l.pair or self.def.pair
-    if self.gates then
-        for _,n in ipairs(self.gates) do
+    local gates=self.gates
+    if gates then
+        for i=1,#gates do
+            local n=gates[i]
             local other=n.def.midLayout
             local a,b=x-n.ox,z-n.oy
             if (best>0 and not n.bounded or n.across(x,z)) and edgeDistance(other,a,b,true)==0 then
@@ -191,15 +201,19 @@ function Grid:source(x,z)
         end
     end
     if best==0 then return l,u,v,pair,best end
-    for _,n in ipairs(self.neighbors or self.world or {}) do
-        local other=n.def and n.def.midLayout
-        if other and not n.across and not n.passage then
-            local a,b=x-n.ox,z-n.oy
-            local d=edgeDistance(other,a,b,self.outdoor)
-            local host=other.pair or n.def.pair or self.hostPrimary
-            if d==0 then return other,a,b,host,0 end
-            if self.outdoor and (d<best or d==best and (n.id or "")<id) then
-                l,u,v,pair,best,id=other,a,b,host,d,n.id or ""
+    local entries=self.neighbors or self.world
+    if entries then
+        for i=1,#entries do
+            local n=entries[i]
+            local other=n.def and n.def.midLayout
+            if other and not n.across and not n.passage then
+                local a,b=x-n.ox,z-n.oy
+                local d=edgeDistance(other,a,b,outdoor)
+                local host=other.pair or n.def.pair or self.hostPrimary
+                if d==0 then return other,a,b,host,0 end
+                if outdoor and (d<best or d==best and (n.id or "")<id) then
+                    l,u,v,pair,best,id=other,a,b,host,d,n.id or ""
+                end
             end
         end
     end
@@ -207,9 +221,11 @@ function Grid:source(x,z)
     -- Only fill gaps, using the nearest exit in the outward half-plane.
     local cross
     if self.coast and best>0 then l,u,v,pair,cross=self.coast(x,z) end
-    if not self.passages then return l,u,v,pair,best,nil,cross end
-    local nearest=math.huge
-    for _,n in ipairs(self.passages) do
+    local passages=self.passages
+    if not passages then return l,u,v,pair,best,nil,cross end
+    local nearest=huge
+    for i=1,#passages do
+        local n=passages[i]
         local p=n.passage
         local dx,dz=x-p.x,z-p.z
         local d=dx*dx+dz*dz
@@ -232,13 +248,20 @@ local function add(g,ts,id,x,z)
         b={under=G.newSpriteBatch(ts.image,512,"static")}
         g.batches[ts]=b
         if ts.overImage then b.over=G.newSpriteBatch(ts.overImage,512,"static") end
+        local list=g.batchList
+        if list then
+            local n=#list
+            list[n+1],list[n+2]=ts,b
+        end
     end
     local px,pz=(x-g.x0)*16,(z-g.z0+(g.atlasRow or 0))*16
     if g.compact or Tiles.ensureAlt then
-        b.positions=b.positions or {}
-        local cells=b.positions[slot] or {}
-        b.positions[slot]=cells
-        cells[#cells+1],cells[#cells+2]=px,pz
+        local positions=b.positions
+        if not positions then positions={}; b.positions=positions end
+        local cells=positions[slot]
+        if not cells then cells={}; positions[slot]=cells end
+        local n=#cells
+        cells[n+1],cells[n+2]=px,pz
     end
     b.under:add(Tiles.quad(ts,slot),px,pz)
     if b.over then b.over:add(Tiles.overQuad(ts,slot),px,pz) end
@@ -340,60 +363,87 @@ end
 -- A host atlas flip leaves the previous image's pending slots describing
 -- the delta. Replay only those stamps, including their upper layer. If the
 -- host cannot describe the change, fall back to the full batch below.
+local refreshDirty={}
+local function clearDirty()
+    for k in pairs(refreshDirty) do refreshDirty[k]=nil end
+end
+local function collectDirty(ts,b,old,current)
+    if old==current then return true end
+    local pending=ts._pend[old]
+    if not pending or pending.full or not pending.slots then return false end
+    local positions=b.positions
+    for slot in pairs(pending.slots) do refreshDirty[slot]=positions[slot] end
+    return true
+end
+local function drawDirty(ts,image,quad)
+    for slot,cells in pairs(refreshDirty) do
+        local q=quad(ts,slot)
+        -- Reuse the placements of common animated tiles across atlas flips.
+        local n=#cells
+        if n<16 then
+            for i=1,n,2 do G.draw(image,q,cells[i],cells[i+1]) end
+        else
+            local batch=cells[quad]
+            if not batch then
+                batch=G.newSpriteBatch(image,n/2,"static")
+                for i=1,n,2 do batch:add(q,cells[i],cells[i+1]) end
+                cells[quad]=batch
+            else batch:setTexture(image) end
+            G.draw(batch)
+        end
+    end
+end
+local function refreshBatch(g,ts,b,painted)
+    local flips,last=ts._papermonFlips or 0,b.lastFlips or 0
+    local multiple=flips-last>1
+    b.lastFlips=flips
+    if multiple or ts.image~=b.lastBase or ts.overImage~=b.lastOver then
+        if not ts._pend or not ts.image or b.over and not ts.overImage or not b.positions then return false,painted end
+        clearDirty()
+        if not collectDirty(ts,b,b.lastBase,ts.image) or not collectDirty(ts,b,b.lastOver,ts.overImage) then
+            clearDirty()
+            return false,painted
+        end
+        if multiple then
+            if not ts._papermonChanged or (ts._papermonFull or 0)>last then
+                clearDirty()
+                return false,painted
+            end
+            local positions=b.positions
+            for slot,flip in pairs(ts._papermonChanged) do
+                if flip>last then refreshDirty[slot]=positions[slot] end
+            end
+        end
+        if next(refreshDirty) then
+            if not painted then
+                G.setCanvas(g.texture)
+                g.paintVersion=(g.paintVersion or 0)+1
+                painted=true
+            end
+            G.setBlendMode("replace","premultiplied")
+            drawDirty(ts,ts.image,Tiles.quad)
+            G.setBlendMode("alpha")
+            if b.over then drawDirty(ts,ts.overImage,Tiles.overQuad) end
+            clearDirty()
+        end
+        if ts.image~=b.lastBase then b.under:setTexture(ts.image) end
+        if b.over and ts.overImage~=b.lastOver then b.over:setTexture(ts.overImage) end
+        b.lastBase,b.lastOver=ts.image,ts.overImage
+    end
+    return true,painted
+end
 local function refresh(g)
-    local painted=false
-    for ts,b in pairs(g.batches) do
-        local flips,last=ts._papermonFlips or 0,b.lastFlips or 0
-        local multiple=flips-last>1
-        b.lastFlips=flips
-        if multiple or ts.image~=b.lastBase or ts.overImage~=b.lastOver then
-            if not ts._pend or not ts.image or b.over and not ts.overImage or not b.positions then return false end
-            local dirty={}
-            local function collect(old,current)
-                if old==current then return true end
-                local pending=ts._pend[old]
-                if not pending or pending.full or not pending.slots then return false end
-                for slot in pairs(pending.slots) do dirty[slot]=b.positions[slot] end
-                return true
-            end
-            if not collect(b.lastBase,ts.image) or not collect(b.lastOver,ts.overImage) then return false end
-            if multiple then
-                if not ts._papermonChanged or (ts._papermonFull or 0)>last then return false end
-                for slot,flip in pairs(ts._papermonChanged) do
-                    if flip>last then dirty[slot]=b.positions[slot] end
-                end
-            end
-            if next(dirty) then
-                if not painted then
-                    G.setCanvas(g.texture)
-                    g.paintVersion=(g.paintVersion or 0)+1
-                    painted=true
-                end
-                local function draw(image,quad)
-                    for slot,cells in pairs(dirty) do
-                        local q=quad(ts,slot)
-                        -- Reuse the placements of common animated tiles across atlas flips.
-                        if #cells<16 then
-                            for i=1,#cells,2 do G.draw(image,q,cells[i],cells[i+1]) end
-                        else
-                            local batch=cells[quad]
-                            if not batch then
-                                batch=G.newSpriteBatch(image,#cells/2,"static")
-                                for i=1,#cells,2 do batch:add(q,cells[i],cells[i+1]) end
-                                cells[quad]=batch
-                            else batch:setTexture(image) end
-                            G.draw(batch)
-                        end
-                    end
-                end
-                G.setBlendMode("replace","premultiplied")
-                draw(ts.image,Tiles.quad)
-                G.setBlendMode("alpha")
-                if b.over then draw(ts.overImage,Tiles.overQuad) end
-            end
-            if ts.image~=b.lastBase then b.under:setTexture(ts.image) end
-            if b.over and ts.overImage~=b.lastOver then b.over:setTexture(ts.overImage) end
-            b.lastBase,b.lastOver=ts.image,ts.overImage
+    local painted,ok=false
+    local list=g.batchList
+    if list then
+        for i=1,#list,2 do
+            ok,painted=refreshBatch(g,list[i],list[i+1],painted)
+            if not ok then return false end
+        end
+    else
+        for ts,b in pairs(g.batches) do
+            ok,painted=refreshBatch(g,ts,b,painted)
+            if not ok then return false end
         end
     end
     if painted then paintTrim(g) end
@@ -410,16 +460,46 @@ local function contacts(ground,raised,scale)
         upperReady=true
     end
 end
+local function drawBatch(ts,b)
+    b.lastFlips=ts._papermonFlips
+    if ts.image and b.lastBase~=ts.image then
+        b.under:setTexture(ts.image)
+        b.lastBase=ts.image
+    end
+    G.setBlendMode("replace","premultiplied")
+    G.draw(b.under)
+    if b.over then
+        if ts.overImage and b.lastOver~=ts.overImage then
+            b.over:setTexture(ts.overImage)
+            b.lastOver=ts.overImage
+        end
+        G.setBlendMode("alpha")
+        G.draw(b.over)
+    end
+end
 -- Retain draw commands, never the contents of a Canvas. A display mode
 -- switch can erase render targets without changing dimensions, tile IDs or
 -- texture references. Replay the already-batched atlas and illumination
 -- before sampling them. It also picks up in-place palette edits.
 local function paintAtlas(self,force)
     local changed=false
-    for ts,b in pairs(self.batches) do
-        if (ts._papermonFlips or 0)~=(b.lastFlips or 0) then changed=true; break end
-        if ts.image and b.lastBase~=ts.image then changed=true; break end
-        if b.over and ts.overImage and b.lastOver~=ts.overImage then changed=true; break end
+    local list=self.batchList
+    if list then
+        for i=1,#list,2 do
+            local ts,b=list[i],list[i+1]
+            if (ts._papermonFlips or 0)~=(b.lastFlips or 0)
+                or ts.image and b.lastBase~=ts.image
+                or b.over and ts.overImage and b.lastOver~=ts.overImage then
+                changed=true
+                break
+            end
+        end
+    else
+        for ts,b in pairs(self.batches) do
+            if (ts._papermonFlips or 0)~=(b.lastFlips or 0) then changed=true; break end
+            if ts.image and b.lastBase~=ts.image then changed=true; break end
+            if b.over and ts.overImage and b.lastOver~=ts.overImage then changed=true; break end
+        end
     end
     self.paintFrame=(self.paintFrame or 0)+1
     if self.painted and not force then
@@ -437,22 +517,10 @@ local function paintAtlas(self,force)
         contacts(self.contactBatch,self.contactBatch,.01)
     end
     G.clear(0,0,0,0)
-    for ts,b in pairs(self.batches) do
-        b.lastFlips=ts._papermonFlips
-        if ts.image and b.lastBase~=ts.image then
-            b.under:setTexture(ts.image)
-            b.lastBase=ts.image
-        end
-        G.setBlendMode("replace","premultiplied")
-        G.draw(b.under)
-        if b.over then
-            if ts.overImage and b.lastOver~=ts.overImage then
-                b.over:setTexture(ts.overImage)
-                b.lastOver=ts.overImage
-            end
-            G.setBlendMode("alpha")
-            G.draw(b.over)
-        end
+    if list then
+        for i=1,#list,2 do drawBatch(list[i],list[i+1]) end
+    else
+        for ts,b in pairs(self.batches) do drawBatch(ts,b) end
     end
     G.setBlendMode("alpha")
     paintTrim(self)
@@ -682,7 +750,7 @@ function Grid.new(def,cx,cz,rx,rz,checkpoint,compact,fringe,trim,maps,parent,mar
     end
     local g=setmetatable({x0=cx-rx,x1=cx+rx,z0=cz-rz,z1=cz+rz,cx=cx,cz=cz,
         mapId=preview and preview.id or World.current,compact=compact,predicting=preview and true,
-        cells={},def=def,layout=l,revision=l._revision,batches={},primary=primary,checkpoint=checkpoint,
+        cells={},def=def,layout=l,revision=l._revision,batches={},batchList={},primary=primary,checkpoint=checkpoint,
         marine=marine,whole=mapType==8 and not marine and rx>=math.ceil(l.width/2)+1 and rz>=math.ceil(l.height/2)+1,
         outdoor=marine or mapType<=3 or mapType==5 or mapType==6, cave=mapType==4,
         building={},contacts={},rx=rx,rz=rz,samples={},sampleCount=0,
@@ -703,10 +771,12 @@ function Grid.new(def,cx,cz,rx,rz,checkpoint,compact,fringe,trim,maps,parent,mar
         for _,n in ipairs(fringe or {}) do includeSpans(g,n.def.midLayout,n.ox,n.oy) end
     end
     if g.cave or margin then g.survey=survey(g,margin or 0) end
+    local s=g.survey or g
+    g.cells=allocMap((s.x1-s.x0+1)*(s.z1-s.z0+1))
     local width,height=g.x1-g.x0+9,g.z1-g.z0+1
     if parent then
         g.mapId="FR_CELADON_CITY"
-        g.texture,g.batches,g.atlasRow=parent.texture,parent.batches,parent.z1-parent.z0+1
+        g.texture,g.batches,g.batchList,g.atlasRow=parent.texture,parent.batches,parent.batchList,parent.z1-parent.z0+1
         g.neighbors={}
         g.originX,g.originZ=0,0
     else
@@ -801,31 +871,39 @@ prepareGrid=function(g,fringe)
 end
 fillGrid=function(g,tiles,trim,lake,inland,previous,preview)
     local def,compact,checkpoint,sources,hostPrimary=g.def,g.compact,g.checkpoint,g.sources,g.hostPrimary
+    local outdoor,cave=g.outdoor,g.cave
+    local gx0,gx1,gz0,gz1=g.x0,g.x1,g.z0,g.z1
+    local cells=g.cells
+    local hostPairs=g.hostPairs
+    local allBehaviors=Interactions.behaviors
     local s=g.survey or g
     local prior=not trim and overlap(g,previous)
+    local prevHostPairs=prior and previous.hostPairs
     -- On a resident road the destination town can need sheets beyond
     -- the host's warm rectangle. Sample its layout while they decode,
     -- just as for a local expansion. Only queue real intersections.
     local town=preview and preview.rush and previous and previous.resident and (tonumber(def.mapType) or 1)<=2
-    if checkpoint and g.outdoor and not g.compact and previous and (town or not g.predicting and previous.def==def) then
+    if checkpoint and outdoor and not compact and previous and (town or not g.predicting and previous.def==def) then
         checkpoint(g)
         primeSheets(g,s)
     end
     local reused,delayed=0
     for z=s.z0,s.z1 do
         if checkpoint then checkpoint(g) end
+        local inZ=z>=gz0 and z<=gz1
+        local rowKey=z*8192
         for x=s.x0,s.x1 do
-            local key=index(x,z)
+            local key=rowKey+x
             local old=prior and prior[key]
             local L,u,v,pair,distance,visualOnly,cross
             local mid,void,coastX,coastZ,host
             if old then
                 reused=reused+1
                 mid,pair,void=old.mid,old.pair,old.void
-                host=previous.hostPairs[pair]
+                host=prevHostPairs[pair]
             else
                 L,u,v,pair,distance,visualOnly,cross=g:source(x,z)
-                if g.outdoor then
+                if outdoor then
                     mid=L:midAt(u,v)
                     if distance>0 then
                         void=true
@@ -839,8 +917,8 @@ fillGrid=function(g,tiles,trim,lake,inland,previous,preview)
                 if void and pair=="sevii_outdoor" then mid=Strata.border(L,mid) end
                 if lake then mid=lake(x,z,mid,L,void) end
             end
-            if not g.hostPairs[pair] then
-                g.hostPairs[pair]=host
+            if not hostPairs[pair] then
+                hostPairs[pair]=host
                 -- Layout sampling doesn't need the image. Keep doing it
                 -- while the worker decodes and the host uploads layers.
                 local native=town and Tiles._stream
@@ -849,7 +927,7 @@ fillGrid=function(g,tiles,trim,lake,inland,previous,preview)
                     delayed[#delayed+1],delayed[pair]=pair,true
                 elseif not bindSheet(g,pair) then return end
             end
-            local behaviors=Interactions.behaviors[host]
+            local behaviors=allBehaviors[host]
             -- Only copy the layout sample. Object ownership, banks, height
             -- and every other result of terrain planning belong to this patch.
             local c={mid=mid,pair=pair,void=void,beh=behaviors and behaviors[mid] or 0,
@@ -865,29 +943,29 @@ fillGrid=function(g,tiles,trim,lake,inland,previous,preview)
             else
                 c.coll,c.elev=L:collAt(u,v),L:elevAt(u,v)
             end
-            g.cells[key]=c
+            cells[key]=c
             if not old and (void or c.coll==255) then
                 -- The real cell this one lies straight out from.
                 local w,h=L.trueWidth or L.width,L.trueHeight or L.height
-                if not g.outdoor then u,v=x,z end
-                c.edgeX=x-u+math.max(0,math.min(u,w-1))
-                c.edgeZ=z-v+math.max(0,math.min(v,h-1))
+                if not outdoor then u,v=x,z end
+                c.edgeX=x-u+max(0,min(u,w-1))
+                c.edgeZ=z-v+max(0,min(v,h-1))
                 if coastX then
                     -- Rock behind a coast continues the coast, not the border.
                     c.edgeX,c.edgeZ,c.inland=coastX,coastZ,true
                 elseif cross then
-                    c.crossX=math.max(cross.x,math.min(x,cross.x+cross.w-1))
-                    c.crossZ=math.max(cross.z,math.min(z,cross.z+cross.h-1))
+                    c.crossX=max(cross.x,min(x,cross.x+cross.w-1))
+                    c.crossZ=max(cross.z,min(z,cross.z+cross.h-1))
                 end
             end
             if trim and void and distance>24*24 then
                 c.distant=true
-            elseif sources[pair] and (g.outdoor or not void) and x>=g.x0 and x<=g.x1 and z>=g.z0 and z<=g.z1 then
+            elseif sources[pair] and (outdoor or not void) and inZ and x>=gx0 and x<=gx1 then
                 add(g,sources[pair],mid,x,z)
             end
             if not void and c.beh==0x23 then g.hasPolish=true end
             if c.beh==0x28 then g.springs=true end
-            if (g.outdoor or g.cave) and not void and not g.high then
+            if (outdoor or cave) and not void and not g.high then
                 g.high=(c.elev and c.elev>=4 and c.elev<=14) and c.coll~=7 and c.coll~=255 or nil
             end
         end

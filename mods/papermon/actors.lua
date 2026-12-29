@@ -19,12 +19,14 @@ local World = require("src.core.game3.map")
 local Neighbors = require("src.core.game3.ghosts")
 local Script = require("src.core.game3.scripting.space")
 local lg = love.graphics
+local floor, ceil, max, min, abs = math.floor, math.ceil, math.max, math.min, math.abs
 local A = {}
 local atlas, oldActors, oldGround
 local poses,full,spareActors,spareGround
 local sx,sy = 1/16,1/16
 local cursor,row,height
 local effects = {}
+local scratch = {a1={},a2={},a3={},a4={},pose={},labels={}}
 local cache,painting,posesReady
 local function paint()
     if painting then return end
@@ -62,9 +64,11 @@ function A.labels(ctx,tags,cam,centre)
         drawTags=ok and api.draw or false
     end
     if not drawTags then return end
-    local visible={}
+    local visible=scratch.labels
+    for i=#visible,1,-1 do visible[i]=nil end
     local sx0,sy0=ctx.vw/ctx.width,ctx.vh/ctx.height
-    for _,a in ipairs(tags) do
+    for i=1,#tags do
+        local a=tags[i]
         local l,r=a.left,a.right
         local px,py,_,unit=Camera.project(cam,(l[1]+r[1])*.5-centre[1],l[2],l[3]-centre[2])
         local x,y=ctx.vw*.5+px*sx0,ctx.vh*cam.originY+py*sy0
@@ -76,7 +80,8 @@ function A.labels(ctx,tags,cam,centre)
     -- The host draws the badge, proximity plate or activity icon and pops
     -- the billboard transform. Preserve its own sprite and name metrics.
     local function billboardAt(x,y)
-        for _,a in ipairs(visible) do
+        for i=1,#visible do
+            local a=visible[i]
             if a.x==x and a.y==y then
                 lg.push()
                 lg.translate(x+8,y+16)
@@ -87,6 +92,7 @@ function A.labels(ctx,tags,cam,centre)
         end
     end
     if #visible>0 then drawTags(visible,nil,0,0,ctx.vw,ctx.vh,billboardAt) end
+    for i=#visible,1,-1 do visible[i]=nil end
 end
 
 -- Pack visible poses below the floor effects.
@@ -95,14 +101,14 @@ local function slot(w,h)
     if cursor+w>511 then cursor,row,height=1,row+height+2,0 end
     if row+h>atlas:getHeight()-1 then return end
     local x=cursor
-    cursor,height=cursor+w+2,math.max(height,h)
+    cursor,height=cursor+w+2,max(height,h)
     return x,row
 end
 
 -- Mesh:quad copies all coordinates before returning. Share the four
 -- temporary corners between upright sprites and stamps on the floor.
-local a1,a2,a3,a4={},{},{},{}
 local function rectangle(m,l,r,top,base,far,near,u,v,w,h,kind)
+    local a1,a2,a3,a4=scratch.a1,scratch.a2,scratch.a3,scratch.a4
     a1[1],a1[2],a1[3]=l,top,far
     a2[1],a2[2],a2[3]=r,top,far
     a3[1],a3[2],a3[3]=r,base,near
@@ -182,8 +188,10 @@ local function sailing(m,g,x,z)
             rectangle(g,a,a+1.54,.012,.012,z-1,z+1,u,v,16,32)
         end
     end
-    if not Voyage._smokeImage or not Voyage._smokeQuads then return end
-    for _,s in ipairs(Voyage._smokes or {}) do
+    local smokes=Voyage._smokes
+    if not Voyage._smokeImage or not Voyage._smokeQuads or not smokes then return end
+    for i=1,#smokes do
+        local s=smokes[i]
         local u,v=slot(16,16)
         local q=Voyage._smokeQuads[s.frame or 0]
         if q and u then
@@ -201,11 +209,11 @@ local function ripples(m,x,z,level)
 end
 local function seatAt(grid,x,z)
     if not grid.seats then return 0 end
-    local i,j=math.floor(x+.5),math.floor(z+.5)
+    local i,j=floor(x+.5),floor(z+.5)
     local c=grid:at(i,j)
     if not c or not c.seat then return 0 end
-    local d=math.max(math.abs(x-i),math.abs(z-j))
-    local t=math.max(0,math.min(1,(.5-d)/.39))
+    local d=max(abs(x-i),abs(z-j))
+    local t=max(0,min(1,(.5-d)/.39))
     return t*t*(3-2*t)
 end
 -- The rendered frame can end above its bounding box. Keep animation
@@ -295,7 +303,9 @@ local function pose(m,g,gid,px,py,dir,phase,flip,opts,dx,dy,mounted,support,seat
     -- Outdoors the sun pass already projects this frame onto the terrain.
     if not g.grid.outdoor and base>=-.02 and not swimming and not mounted and (not opts or (opts.alpha or 1)>.25) then
         local foot=z-.42*seated-gap*sx/Mesh.indoorDepth
-        g:contactShadow(g.grid,centre,foot,1,support or 0,-(dy or 0),{u=u,v=v,w=w,h=h-gap})
+        local sp=scratch.pose
+        sp.u,sp.v,sp.w,sp.h=u,v,w,h-gap
+        g:contactShadow(g.grid,centre,foot,1,support or 0,-(dy or 0),sp)
     end
 end
 
@@ -306,8 +316,8 @@ local function boxSize(a)
     if not (r and r.drawSize) then return 48,48,1 end
     local ok,w,h,k=pcall(r.drawSize,r,a.facing)
     if not (ok and tonumber(w) and tonumber(h)) then return 48,48,1 end
-    w=math.min(128,math.max(48,math.ceil(w)))
-    return w+w%2,math.min(128,math.max(48,math.ceil(h))),math.min(4,math.max(.25,tonumber(k) or 1))
+    w=min(128,max(48,ceil(w)))
+    return w+w%2,min(128,max(48,ceil(h))),min(4,max(.25,tonumber(k) or 1))
 end
 local function poseBox(w,h)
     local u,v=slot(w,h)
@@ -324,7 +334,9 @@ local function stand(m,g,px,py,u,v,w,h,k,hidden,dx,dy)
     -- Custom renderers supply a centred pose but no readable source sheet.
     m:actorQuad(x,support+.02+lift*sy,z,u,v,w,h,sx*k,sy*k,actorKind(hidden),0,support)
     if not grid.outdoor then
-        g:contactShadow(grid,x,z,1,support,lift,{u=u,v=v,w=w,h=h})
+        local sp=scratch.pose
+        sp.u,sp.v,sp.w,sp.h=u,v,w,h
+        g:contactShadow(grid,x,z,1,support,lift,sp)
     end
 end
 local function custom(m,g,a)
@@ -341,9 +353,11 @@ end
 -- A stationary event has the same billboard, contact footprint and prop
 -- placement until its sprite or support changes. Keep draw order intact.
 local function append(dst,src)
-    local n,k=#dst.vertices,#dst.indices
-    for i,v in ipairs(src.vertices) do dst.vertices[n+i]=v end
-    for i,v in ipairs(src.indices) do dst.indices[k+i]=n+v end
+    local dv,sv=dst.vertices,src.vertices
+    local di,si=dst.indices,src.indices
+    local n,k=#dv,#di
+    for i=1,#sv do dv[n+i]=sv[i] end
+    for i=1,#si do di[k+i]=n+si[i] end
 end
 local function event(m,g,obj,gid,px,py,phase,opts,grid,tx,tz)
     if grid.serviceEdges then
@@ -389,7 +403,7 @@ local function stationary(m,g,obj,gid,px,py,phase,opts,grid,tx,tz)
 end
 -- The tile a character stands on, and whether the view can reach it.
 local function reach(obj,px,py,bounds,compact)
-    local tx,tz=math.floor(px/16+.5),math.floor(py/16+.5)
+    local tx,tz=floor(px/16+.5),floor(py/16+.5)
     local visible=not bounds or tx>=bounds.minX and tx<=bounds.maxX and tz>=bounds.minZ and tz<=bounds.maxZ
     -- Ships and scripted offsets can reach well beyond the anchor cell.
     if not visible and not compact then
@@ -452,7 +466,8 @@ end
 
 local npcOpts={}
 local function people(m,g,list,ox,oy,grid,bounds,motion,reskins)
-    for _,obj in ipairs(list) do
+    for i=1,#list do
+        local obj=list[i]
         local px=(obj.px or obj.cellX*16)+ox
         local py=(obj.py or obj.cellY*16)+oy
         if motion and obj.moving and not obj.foreign then
@@ -513,7 +528,10 @@ end
 -- Project the remaining live stamps on their real support, including
 -- elevated sand. Keep all animation clocks and frame choices in game.
 local function groundMarks(m,grid)
-    for _,a in ipairs(Effects._anims or {}) do
+    local anims=Effects._anims
+    if not anims then return end
+    for i=1,#anims do
+        local a=anims[i]
         local track=a.kind=="tracks" and a.visible
         if (track or a.kind=="ripple") and a.cx and a.cy and
                 grid:at(a.cx,a.cy) then
@@ -607,18 +625,19 @@ local function attachedEffects(m,g,ctx,grid)
     -- Collected every frame: mods add upright actors here (a renderer, no draw).
     for i=#effects,1,-1 do effects[i]=nil end
     Effects.collectActors(effects,ctx.cam.x,ctx.cam.y)
-    for _,a in ipairs(effects) do
+    for i=1,#effects do
+        local a=effects[i]
         local blades=a.kind=="field_effect_grass" or a.kind=="field_effect_npc_grass"
         if a.renderer and not a.draw then
             custom(m,g,a)
         elseif a.kind=="field_effect_hot_springs" then
             local x,z=a.x/16,a.y/16
-            local cell=grid:at(math.floor(x+.5),math.floor(z+.5))
+            local cell=grid:at(floor(x+.5),floor(z+.5))
             ripples(m,x+.5,z+.57,cell and cell.plate)
         elseif not blades and a.draw and a.kind~="field_effect_shadow" then
             local origin=(a.sortY or (a.y+.5))-.5
             local emote=a.kind=="field_effect_emote"
-            local h=emote and 16 or math.max(1,math.min(16,origin+16-a.y))
+            local h=emote and 16 or max(1,min(16,origin+16-a.y))
             local u,v=slot(16,h)
             if u then
                 lg.setScissor(u,v,16,h)
@@ -636,14 +655,17 @@ end
 local function frontActive()
     local arrow=require("src.core.game3.warp_arrow")._state
     if not arrow or arrow.visible or flyActive() then return true end
-    for _,a in ipairs(Effects._anims) do
-        if a.kind=="cut_grass_scatter" or a.kind=="deoxys_rock_destroy" then return true end
+    local anims=Effects._anims
+    for i=1,#anims do
+        local k=anims[i].kind
+        if k=="cut_grass_scatter" or k=="deoxys_rock_destroy" then return true end
     end
     return false
 end
 
 local function steps(list,ox,oy,bounds)
-    for _,obj in ipairs(list) do
+    for i=1,#list do
+        local obj=list[i]
         if obj.moving and reach(obj,(obj.px or obj.cellX*16)+ox,(obj.py or obj.cellY*16)+oy,bounds) then return true end
     end
     return false
@@ -655,13 +677,20 @@ function A.walking(bounds)
     if steps(Objects.forDraw(),0,0,bounds) then return true end
     local engine=untamed()
     if engine then
-        for _,a in ipairs(engine.actors) do
+        local actors=engine.actors
+        for i=1,#actors do
+            local a=actors[i]
             if a.moving and inView(a,bounds) then return true end
         end
     end
-    for _,entry in ipairs(World.world or {}) do
-        local list=entry.id~=World.current and Neighbors.forDraw(entry.id)
-        if list and steps(list,entry.ox*16,entry.oy*16,bounds) then return true end
+    local world=World.world
+    if world then
+        local current=World.current
+        for i=1,#world do
+            local entry=world[i]
+            local list=entry.id~=current and Neighbors.forDraw(entry.id)
+            if list and steps(list,entry.ox*16,entry.oy*16,bounds) then return true end
+        end
     end
     return false
 end
@@ -675,6 +704,21 @@ local rows={__index=function(pool,i)
 end}
 local bodyRows,markRows=setmetatable({},rows),setmetatable({},rows)
 local nextBody,nextMarks=setmetatable({},rows),setmetatable({},rows)
+local pools={bv={},bi={},mv={},mi={},nbv={},nbi={},nmv={},nmi={}}
+local function clearArray(t)
+    for i=#t,1,-1 do t[i]=nil end
+    return t
+end
+local function rebasePatch(patch,dx,dz)
+    local verts=patch.vertices
+    for i=1,#verts do
+        local p=verts[i]
+        if not p.rebased then
+            p[1],p[3]=p[1]+dx,p[3]+dz
+            p.rebased=true
+        end
+    end
+end
 local function pack(ctx,grid,bounds,reset,motion,prior)
     prepare(frontActive(),reset,grid)
     local m,g=Mesh.new(atlas,0,0,1),Mesh.new(atlas,0,0,1)
@@ -684,7 +728,13 @@ local function pack(ctx,grid,bounds,reset,motion,prior)
         if prior and prior.body and prior.body.recycled==bodyRows then
             bodyRows,nextBody=nextBody,bodyRows
             markRows,nextMarks=nextMarks,markRows
+            pools.bv,pools.nbv=pools.nbv,pools.bv
+            pools.bi,pools.nbi=pools.nbi,pools.bi
+            pools.mv,pools.nmv=pools.nmv,pools.mv
+            pools.mi,pools.nmi=pools.nmi,pools.mi
         end
+        m.vertices,m.indices=clearArray(pools.bv),clearArray(pools.bi)
+        g.vertices,g.indices=clearArray(pools.mv),clearArray(pools.mi)
         m.recycled,g.recycled=bodyRows,markRows
     end
     g.grid=grid
@@ -710,18 +760,27 @@ local function pack(ctx,grid,bounds,reset,motion,prior)
         local engine=untamed()
         local reskins=engine and engine.C and engine.C.OW_STATIC_RESKIN and engine.V and engine.V.reskin
         people(m,g,Objects.forDraw(),0,0,grid,bounds,motion,reskins)
-        for _,entry in ipairs(World.world or {}) do
-            if entry.id~=World.current then
-                local list=Neighbors.forDraw(entry.id)
-                if list then people(m,g,list,entry.ox*16,entry.oy*16,grid,bounds,motion,reskins) end
+        local world=World.world
+        if world then
+            local current=World.current
+            for i=1,#world do
+                local entry=world[i]
+                if entry.id~=current then
+                    local list=Neighbors.forDraw(entry.id)
+                    if list then people(m,g,list,entry.ox*16,entry.oy*16,grid,bounds,motion,reskins) end
+                end
             end
         end
         if engine then
-            for _,a in ipairs(engine.actors) do
+            local actors=engine.actors
+            for i=1,#actors do
+                local a=actors[i]
                 if inView(a,bounds,grid) then encounter(m,g,a,engine.flushOverlays) end
             end
-            if engine.Owe and engine.Owe.fx then
-                for _,a in ipairs(engine.Owe.fx) do
+            local fx=engine.Owe and engine.Owe.fx
+            if fx then
+                for i=1,#fx do
+                    local a=fx[i]
                     if inView(a,bounds,grid) then encounter(m,g,a) end
                 end
             end
@@ -751,14 +810,8 @@ function A.update(ctx,grid,bounds,reset,frame,prior,motion)
     if grid.dx then
         -- Native sprite packing and movement stay map-local. Rebase the
         -- complete mesh once, including rows shared across stationary frames.
-        for _,patch in ipairs({m,g}) do
-            for _,p in ipairs(patch.vertices) do
-                if not p.rebased then
-                    p[1],p[3]=p[1]+grid.dx,p[3]+grid.dz
-                    p.rebased=true
-                end
-            end
-        end
+        rebasePatch(m,grid.dx,grid.dz)
+        rebasePatch(g,grid.dx,grid.dz)
     end
     -- Don't rewrite the previous frame's geometry while the GPU reads it.
     spareActors,oldActors=oldActors,spareActors

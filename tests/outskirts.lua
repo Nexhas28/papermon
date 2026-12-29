@@ -558,4 +558,24 @@ do
     Outskirts.plan(g,voids,rise,shapes)
     for _,h in pairs(sound(g,voids,"empty")) do assert(near(h,rise),"rock without a map is not level") end
 end
+
+-- Outskirts.view caches identical parameters and invalidates on any argument change,
+-- and Outskirts.plan reuses internal buffers without leaking across grid sizes.
+do
+    local s1,m1=Outskirts.view(18,12,27,26,7.4,8,false)
+    local s2,m2=Outskirts.view(18,12,27,26,7.4,8,false)
+    assert(s1==s2 and m1==m2,"Outskirts.view missed cache hit")
+    local s3,m3=Outskirts.view(40,26,43,43,7.4,8,false)
+    assert(s3~=s1 and (s3.x~=s1.x or s3.z~=s1.z or m3~=m1),"Outskirts.view returned stale sight")
+    local s4,m4=Outskirts.view(40,26,43,43,7.4,8,true)
+    assert(s4~=s3 and m4==8,"Outskirts.view ignored fixed flag")
+    -- Large cliffed world followed by a tiny flat world must not retain old levels.
+    local bigRows={}
+    for z=1,12 do bigRows[z]="dddddddddddd" end
+    world(bigRows,-12,-12,23,23)
+    local small,smallVoids=world({"000","000"},-3,-3,5,4)
+    sound(small,smallVoids,"shrunk buffer")
+    assert(near(corners(small,1,-1)[4],0) and near(corners(small,1,-2)[1],rise),
+        "Outskirts.plan retained stale heights from a larger grid")
+end
 print("Verified borders between maps, continued contours and patch stability")

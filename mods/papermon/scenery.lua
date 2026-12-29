@@ -22,6 +22,7 @@ S.standingGrass=not mod or not mod.options or mod.options:get("standing_grass")~
 -- how much its patches survey for that.
 local sight,survey
 local Outskirts=module("outskirts")
+local viewCache={}
 local margin,desktopStride=7.4,5
 -- Limit the padded terrain before Grid adds complete spans, gatehouses
 -- and the eight extra columns of material samples.
@@ -37,6 +38,36 @@ local function distance(g,x,z)
     return math.max(math.abs(displacement(x-g.cx,g.extraX)),math.abs(displacement(z-g.cz,g.extraZ)))
 end
 
+-- Snapshot finalised revision and sheet maps into flat numeric arrays
+-- once terrain construction and cropping finish so per-frame checks
+-- avoid hash-table walks.
+local function freezeChecks(g)
+    if not g.batchList then return end
+    local conns={}
+    for l,rev in pairs(g.connections) do
+        local n=#conns
+        conns[n+1],conns[n+2]=l,rev
+    end
+    g._connList=conns
+    if g.fringe then
+        local fringe={}
+        for layout,rev in pairs(g.fringe) do
+            local n=#fringe
+            fringe[n+1],fringe[n+2]=layout,rev
+        end
+        g._fringeList=fringe
+    else
+        g._fringeList=false
+    end
+    local sources={}
+    local hostPairs=g.hostPairs
+    for pair,ts in pairs(g.sources) do
+        local n=#sources
+        sources[n+1],sources[n+2]=hostPairs and hostPairs[pair] or pair,ts
+    end
+    g._sourceList=sources
+end
+
 -- A zoomed-out town can use more sheets than the host normally keeps.
 -- Reloading an evicted sheet for the next patch invalidates the visible
 -- one, forcing a synchronous rebuild. Let the host expire pins once a
@@ -45,14 +76,46 @@ local function pinSources(g)
     local pins=World.pinnedPairs
     if not pins then return end
     local stamp=now()
+    local pairsMap=Tiles._pairs
+    local list=g._sourceList
+    if list then
+        for i=1,#list,2 do
+            local host=list[i]
+            if pairsMap[host]==list[i+1] then pins[host]=stamp end
+        end
+        return
+    end
+    local hostPairs=g.hostPairs
     for pair,ts in pairs(g.sources) do
-        local host=g.hostPairs and g.hostPairs[pair] or pair
-        if Tiles._pairs[host]==ts then pins[host]=stamp end
+        local host=hostPairs and hostPairs[pair] or pair
+        if pairsMap[host]==ts then pins[host]=stamp end
     end
 end
 
 local function intact(g,allowEdit)
     if g.layout~=g.def.midLayout or not allowEdit and g.revision~=g.layout._revision then return false end
+    local conns=g._connList
+    if conns then
+        for i=1,#conns,2 do
+            if (conns[i]._revision or 0)~=conns[i+1] then return false end
+        end
+        local fringe=g._fringeList
+        if fringe then
+            for i=1,#fringe,2 do
+                if (fringe[i]._revision or 0)~=fringe[i+1] then return false end
+            end
+        end
+        local sources=g._sourceList
+        local pairsMap=Tiles._pairs
+        local painted=g.painted
+        for i=1,#sources,2 do
+            local ts=sources[i+1]
+            local current=pairsMap[sources[i]]
+            if current and current~=ts then return false end
+            if not ts.image and not painted then return false end
+        end
+        return true
+    end
     for l,rev in pairs(g.connections) do
         if (l._revision or 0)~=rev then return false end
     end
@@ -61,8 +124,10 @@ local function intact(g,allowEdit)
             if (layout._revision or 0)~=rev then return false end
         end
     end
+    local pairsMap=Tiles._pairs
+    local hostPairs=g.hostPairs
     for pair,ts in pairs(g.sources) do
-        local current=Tiles._pairs[g.hostPairs and g.hostPairs[pair] or pair]
+        local current=pairsMap[hostPairs and hostPairs[pair] or pair]
         if current and current~=ts then return false end
         -- A prepared batch retains its texture when the host evicts
         -- a distant source. A batch in progress must finish with it live.
@@ -186,6 +251,7 @@ local function geometry(g,interior)
     if m.hasGlass or #m.indices>768 then m:partition(g,8,S.compact)
     elseif not S.compact then m:reverse() end
     g:prepareContact()
+    freezeChecks(g)
     if not S.compact then Water.prepare(g) end
     g.still=Idle.room(g,m)
     return m
@@ -877,7 +943,13 @@ function S.acquire(def,x,z,width,height,force,maps,requestedDepth,frameSpeed)
         rx=rx+pad
         rz=math.min(rz+pad,math.ceil(Camera.depthReach(height)+limit+1))
     end
-    sight,survey=Outskirts.view(width,height,rx,rz,limit,S.footing,S.mobile or S.compact)
+    local fixed=S.mobile or S.compact
+    if viewCache.w~=width or viewCache.h~=height or viewCache.rx~=rx or viewCache.rz~=rz
+        or viewCache.limit~=limit or viewCache.footing~=S.footing or viewCache.fixed~=fixed then
+        sight,survey=Outskirts.view(width,height,rx,rz,limit,S.footing,fixed)
+        viewCache.w,viewCache.h,viewCache.rx,viewCache.rz=width,height,rx,rz
+        viewCache.limit,viewCache.footing,viewCache.fixed=limit,S.footing,fixed
+    end
     local cx,cz=math.floor(x+.5),math.floor(z+.5)
     local l=def.midLayout
     -- Grow only streamed fields. The first draw after a warp, layout

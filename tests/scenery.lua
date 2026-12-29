@@ -3156,3 +3156,224 @@ do
     assert(time==before and Scenery.canReuse(town),"discarded the predicted strip on a short reversal")
     _G.love=savedLove
 end
+
+-- Chunked selectRows parity (>= 32 rows) and selectCanopy cache invalidation
+-- across mutated centres, crops, turns, reflection bands, and prefix changes.
+do
+    local function noopFn() end
+    local meshMod=assert(loadfile("mods/papermon/mesh.lua"))()
+    local drawnCount,streamWrites=0,0
+    local function makeStream(_,cap)
+        return {
+            getVertexCount=function() return cap end,
+            setVertices=function(self,rows)
+                streamWrites=streamWrites+1
+                self.rows={}
+                for i=1,#rows do self.rows[i]=rows[i] end
+            end,
+            release=noopFn,
+        }
+    end
+    local model={attachAttribute=function(self,_,buf) self.bound=buf end,setTexture=noopFn,release=noopFn}
+    local cast={attachAttribute=model.attachAttribute,setTexture=noopFn,release=noopFn}
+    local gapi={
+        newMesh=makeStream,
+        drawInstanced=function(m,n)
+            drawnCount=n
+            assert(m.bound and #m.bound.rows>=n)
+        end,
+        getSupported=function() return {instancing=true} end,
+        getRendererInfo=noopFn,
+    }
+    local fakeMesh=setmetatable({
+        new=function()
+            return {join=noopFn,reverse=noopFn,vertices={},indices={},
+                upload=function(self) return self.canopy and model or cast end}
+        end,
+        bounds=function() return {-.5,0,-.5,.5,3.5,.5} end,
+        opaqueModel=function() return true end,
+    },{__index=meshMod})
+    local loadI=assert(loadfile("mods/papermon/instances.lua"))
+    setfenv(loadI,setmetatable({love={graphics=gapi}},{__index=_G}))
+    local I=loadI({},function(name) if name=="mesh" then return fakeMesh end end)
+
+    local function canopyShape(s)
+        s.canopy=true
+        s.vertices={{0,0,0,0,0,0,1,0,1,1,1,1,0,0,1,1}}
+        s.indices={1,1,1}
+    end
+    local function lawnShape(s) s.fieldOnly=true end
+    local grid={x0=-30,z0=-30,water={},texture={getWidth=function() return 512 end,getHeight=function() return 512 end}}
+    for z=-20,20,4 do
+        for x=-20,20,4 do
+            I.place(grid,canopyShape,x,(x+z)%3*.5,z,1,1,1)
+            I.place(grid,lawnShape,x,0,z,1,1,1)
+        end
+    end
+    I.upload(grid)
+    -- Brute-force reference matching selectRows exact inequalities.
+    local function bruteRows(batch,x,z,cam,w,h,slope,extent,across,reflect)
+        local vis,cas={},{}
+        local b=batch.bounds
+        local s,c,inv,lift=cam[1],cam[2],cam[4],cam.lift
+        local top,bot,half=h*cam.originY,h*(1-cam.originY),w*.5
+        local sx,sz,rx,rz=slope[1],slope[2],across*.5+2,extent*.5+2
+        for _,row in ipairs(batch.rows) do
+            local left,right=row[1]-x+b[1]*row[5],row[1]-x+b[4]*row[5]
+            local far,near=row[3]-z+b[3]*row[7],row[3]-z+b[6]*row[7]
+            local vl,vr,vf,vn=left,right,far,near
+            if cam.turn then vl,vr,vf,vn=meshMod.turnBox(cam,left,right,far,near) end
+            local lo,hi=row[2]+b[2]*row[6],row[2]+b[5]*row[6]
+            local low,high=lo-lift,hi-lift
+            if reflect then
+                local r=math.max(math.abs(lo),math.abs(hi))
+                low,high=-r-lift,r-lift
+            end
+            local k=math.max(.25,1-inv*((vf-1.5)*c+low*s))
+            if vl<=half*k+1.5 and vr>=-half*k-1.5 and (vf-1.5)*s-high*c<=bot*k and (vn+1.5)*s-low*c>=-top*k then
+                vis[#vis+1]=row
+            elseif not batch.fieldOnly and left-math.max(lo*sx,hi*sx)<=rx and right-math.min(lo*sx,hi*sx)>=-rx
+                and far-math.max(lo*sz,hi*sz)<=rz and near-math.min(lo*sz,hi*sz)>=-rz then
+                cas[#cas+1]=row
+            end
+        end
+        return vis,cas
+    end
+    for _,case in ipairs({
+        {x=0,z=0,inv=0,lift=0,turn=nil,water=false},
+        {x=4,z=-6,inv=1/42,lift=1.5,turn=nil,water=true},
+        {x=-2,z=3,inv=1/42,lift=0,turn={math.sin(.4),1-math.cos(.4)},water=true},
+    }) do
+        grid.water=case.water and {} or nil
+        local cam={.63,.777,80,case.inv,originY=.554,lift=case.lift,turn=case.turn}
+        I.prepare(grid,{case.x,case.z},cam,14,10,{-.84,.48},28,false,24)
+        local cx=case.turn and case.x or 2*math.floor(case.x/2+.5)
+        local cz=case.turn and case.z or 2*math.floor(case.z/2+.5)
+        for _,batch in ipairs(grid.draws) do
+            local vis,cas=bruteRows(batch,cx,cz,cam,14,10,{-.84,.48},28,24,grid.water)
+            assert(batch[2]==#vis and batch.sunCount==#vis+#cas,"chunked selectRows count mismatch")
+            for i=1,#vis do assert(batch.visible[i]==vis[i],"chunked selectRows visible mismatch") end
+            for i=1,#cas do assert(batch.visible[#vis+i]==cas[i],"chunked selectRows caster mismatch") end
+        end
+    end
+    -- selectCanopy cache invalidates on every mutated input and preserves pass binding.
+    grid.water={}
+    local cam={.63,.777,80,1/42,originY=.554,lift=0}
+    local centre={0,0}
+    I.prepare(grid,centre,cam,14,10,{-.84,.48},28,false,24)
+    local shader={send=noopFn}
+    local wetChecks,wetAllow=0,true
+    local wet={_version=1,reaches=function() wetChecks=wetChecks+1; return wetAllow end}
+    local view={minX=-30,maxX=30,minZ=-30,maxZ=30,cam=cam,centre=centre,w=640,h=480,scale=80,wet=wet}
+    I.draw(grid,shader,true,false,view)
+    local firstMirror,checks1=drawnCount,wetChecks
+    assert(firstMirror>0 and checks1>0)
+    -- Stationary reflection hits cache without calling wet:reaches again.
+    I.draw(grid,shader,true,false,view)
+    assert(drawnCount==firstMirror and wetChecks==checks1,"selectCanopy rescanned stationary mirror")
+    -- Bumping wet._version invalidates the cached mirror pass.
+    wetAllow,wet._version=false,2
+    I.draw(grid,shader,true,false,view)
+    assert(wetChecks>checks1,"selectCanopy ignored wet._version bump")
+    wetAllow,wet._version=true,3
+    I.draw(grid,shader,true,false,view)
+    local checks2=wetChecks
+    -- Mutating centre in-place invalidates the cache.
+    centre[1]=2
+    I.draw(grid,shader,true,false,view)
+    assert(wetChecks>checks2,"selectCanopy ignored in-place centre mutation")
+    -- Unversioned wet tables are never falsely cached.
+    local unversionedChecks=0
+    view.wet={reaches=function() unversionedChecks=unversionedChecks+1; return true end}
+    I.draw(grid,shader,true,false,view)
+    local u1=unversionedChecks
+    I.draw(grid,shader,true,false,view)
+    assert(unversionedChecks>u1,"selectCanopy cached unversioned wet band object")
+    I.discard()
+end
+
+-- Water mirrorBands caching, mirror uniform dirty-checking, ripple vertex parity
+-- and reusable Water.prepare scratch buffers across resizing and disposeField.
+do
+    local function noopFn() end
+    local sent={}
+    local mockShader={
+        send=function(_,name,val) sent[name]=(sent[name] or 0)+1; sent["val_"..name]=val end,
+        hasUniform=function() return true end,
+        release=noopFn,
+    }
+    local function mockCanvas(w,h)
+        return {getWidth=function() return w end,getHeight=function() return h end,
+            getDimensions=function() return w,h end,setFilter=noopFn,release=noopFn}
+    end
+    local pixels={}
+    local lgMock={
+        newImage=function() return {setFilter=noopFn,release=noopFn} end,
+        newShader=function() return mockShader end,
+        setCanvas=noopFn,clear=noopFn,setDepthMode=noopFn,setBlendMode=noopFn,
+        setShader=noopFn,draw=noopFn,discard=noopFn,
+    }
+    local imgMock={newImageData=function() return {setPixel=function(_,x,z,...) pixels[z*10+x]={...} end,release=noopFn} end}
+    local meshMod=assert(loadfile("mods/papermon/mesh.lua"))()
+    local loadW=assert(loadfile("mods/papermon/water.lua"))
+    local savedLove=_G.love
+    _G.love={graphics=lgMock,image=imgMock}
+    setfenv(loadW,setmetatable({love=_G.love},{__index=_G}))
+    local W=loadW({},function(name)
+        if name=="mesh" then return meshMod
+        elseif name=="targets" then return {fit=function(p,w,h) return p or mockCanvas(w,h) end}
+        elseif name=="instances" then return {draw=noopFn}
+        else return {} end
+    end)
+    -- Consecutive Water.prepare runs (large -> small -> dispose -> small) stay exact.
+    for _,size in ipairs({6,3}) do
+        pixels={}
+        local g={x0=0,z0=0,x1=size-1,z1=size-1,water={deep=true}}
+        function g:at(x,z)
+            local wet=x>0 and z>0
+            return {water=wet,deep=wet and x>1,beh=wet and 0x15 or 0}
+        end
+        W.prepare(g)
+        assert(math.abs(pixels[1*10+1][1]-.2)<1e-6 and pixels[0][1]==0,"Water.prepare scratch buffer leaked")
+        if size==3 then assert(math.abs(pixels[2*10+2][4]-.2)<1e-6,"Water.prepare deep channel leaked") end
+    end
+    -- mirrorBands caches on stationary camera and invalidates on any scalar change.
+    local runs={{x=-2,right=2,z=-2}}
+    local cam={.63,.777,80,0,originY=.554,lift=0}
+    local centre,walker={0,0},{0,0}
+    local b1=W.mirrorBands(runs,cam,centre,640,480,160,120)
+    local v1=b1._version
+    local b2=W.mirrorBands(runs,cam,centre,640,480,160,120)
+    assert(b1==b2 and b2._version==v1,"mirrorBands recomputed unchanged view")
+    centre[1]=1
+    local b3=W.mirrorBands(runs,cam,centre,640,480,160,120)
+    assert(b3._version==v1+1,"mirrorBands missed in-place centre change")
+    cam.lift=1
+    assert(W.mirrorBands(runs,cam,centre,640,480,160,120)._version==v1+2,"mirrorBands missed lift change")
+    -- Water.render skips unchanged static uniforms and resends on mutation.
+    local wg={water={x=-5,X=5,z=-5,Z=5,runs=runs,low=0,high=0},originX=0,originZ=0,
+        texture=mockCanvas(256,256),hasCanopy=true}
+    W.render(wg,{},nil,nil,cam,centre,640,480,1.0,"",walker,nil)
+    local cCentre,cWalk,cMoment=sent.centre,sent.walkAt,sent.moment
+    W.render(wg,{},nil,nil,cam,centre,640,480,1.5,"",walker,nil)
+    assert(sent.centre==cCentre and sent.walkAt==cWalk and sent.moment==cMoment+1,
+        "Water.render re-sent unchanged uniforms")
+    centre[2]=0.5
+    walker[1]=0.25
+    W.render(wg,{},nil,nil,cam,centre,640,480,2.0,"",walker,nil)
+    assert(sent.centre==cCentre+1 and sent.walkAt==cWalk+1,"Water.render missed mutated uniforms")
+    -- Ripple 12-segment and 8-segment vertex parity.
+    for _,segs in ipairs({12,8}) do
+        local m=meshMod.new(mockCanvas(128,128))
+        W.ripple(m,3,0.5,4,0.2,0.5,0.6,segs)
+        assert(#m.vertices==segs*4)
+        for i=0,segs-1 do
+            local a=2*math.pi*i/segs
+            local v=m.vertices[i*4+1]
+            assert(math.abs(v[1]-(3+0.2*math.sin(a)))<1e-9 and math.abs(v[3]-(4+0.2*0.6*math.cos(a)))<1e-9,
+                "ripple vertex drifted for segs="..segs)
+        end
+    end
+    W.disposeField(noopFn)
+    _G.love=savedLove
+end

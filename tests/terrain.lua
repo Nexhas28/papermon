@@ -79,3 +79,25 @@ end
 for i,index in ipairs(full.indices) do assert(reused.indices[i]==index,"changed index "..i) end
 assert(not patch(1,5,nextGrid).reusedBuildings,"reused a building whose cladding changed")
 print("Verified exact streamed building geometry and invalidation")
+
+-- Graded Terrace.level callback reuses one closure without losing per-cell coordinates.
+do
+    local visited={}
+    local gradedModules={
+        water={tile=function() return false end,polish=noop},
+        buildings={detect=function() return {} end,join=noop},
+        terrace={plan=noop,shelve=noop,tile=function() return false end,finish=noop,
+            level=function(_,_,c,z,fn)
+                assert(c and c.z==z)
+                fn()
+            end},
+    }
+    local GradedTerrain=assert(loadfile("mods/papermon/terrain.lua"))({},function(name) return gradedModules[name] or skip end)
+    local gridCells={}
+    for z=0,2 do for x=0,2 do gridCells[z*8192+x]={mid=8,pair="plain",beh=0,z=z} end end
+    local gg={outdoor=true,x0=0,x1=2,z0=0,z1=2,sources={},building={},grade=function() return 0 end,
+        key=g.key,at=function(_,x,z) return gridCells[z*8192+x] end}
+    local gm={join=noop,align=noop,stitch=noop,floor=function(_,x,z) visited[z*3+x+1]=true end}
+    GradedTerrain.draw(gm,gg)
+    for i=1,9 do assert(visited[i],"graded terrain missed cell "..i) end
+end
