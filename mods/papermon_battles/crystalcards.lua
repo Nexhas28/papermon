@@ -302,13 +302,18 @@ local function ballKind(mon)
     if mon.status then return "status" end
     return "ok"
 end
+local teamPlatePts={12,-16,212,-16,198,16,4,16}
 function C.team(party,visible,edgeX,top,player)
     if not visible then return end
+    G.push()
+    G.translate(edgeX,top)
+    if not player then G.scale(-1,1) end
+    plate(teamPlatePts,navy)
     for i=1,6 do
         local color=balls[ballKind(party and party[i]) or "empty"]
-        local x=edgeX+(player and 1 or -1)*(142+(player and i-1 or 6-i)*28)
-        scratchPts[1],scratchPts[2],scratchPts[3],scratchPts[4]=x,top-9,x+9,top
-        scratchPts[5],scratchPts[6],scratchPts[7],scratchPts[8]=x,top+9,x-9,top
+        local x=36+(i-1)*28
+        scratchPts[1],scratchPts[2],scratchPts[3],scratchPts[4]=x,-8,x+8,0
+        scratchPts[5],scratchPts[6],scratchPts[7],scratchPts[8]=x,8,x-8,0
         if color then
             scratchCol[1],scratchCol[2],scratchCol[3],scratchCol[4]=color[1],color[2],color[3],1
             plate(scratchPts,scratchCol)
@@ -316,6 +321,7 @@ function C.team(party,visible,edgeX,top,player)
             plate(scratchPts,emptyBall)
         end
     end
+    G.pop()
 end
 
 -- Two rows of two buttons that end at x,y. Returns their left edge.

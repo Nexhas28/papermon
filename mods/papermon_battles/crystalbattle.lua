@@ -40,6 +40,9 @@ local textScale=3.3
 
 local layers,swatch,swatchData,sceneShader,layerShader,spriteShader,shadowShader,unit
 local warps={}
+local cutouts={[false]={},[true]={}}
+local cutoutCount=0
+local maxCutouts=256
 local pending,target,used,speaking
 local usedPool,targetPool={},{}
 local current,lost,worked
@@ -91,12 +94,23 @@ local function canvas(w,h,filter,grain)
     return c
 end
 
+local function clearCutouts()
+    for _,bucket in pairs(cutouts) do
+        for k,img in pairs(bucket) do
+            if img then releaseObj(img) end
+            bucket[k]=nil
+        end
+    end
+    cutoutCount=0
+end
+
 function CB.dispose()
     if layers then
         for _,c in pairs(layers) do releaseObj(c) end
         layers=nil
     end
     for k,m in pairs(warps) do releaseObj(m);warps[k]=nil end
+    clearCutouts()
     releaseObj(swatch);releaseObj(swatchData);releaseObj(sceneShader);releaseObj(layerShader)
     releaseObj(spriteShader);releaseObj(shadowShader);releaseObj(unit)
     swatch,swatchData,sceneShader,layerShader,spriteShader,shadowShader,unit=nil,nil,nil,nil,nil,nil,nil
@@ -209,6 +223,136 @@ local function getDraws()
     return info and info.drawcalls
 end
 
+local function beginCapture(layer,alphaMode)
+    G.push("all")
+    G.setCanvas(layer)
+    G.origin()
+    G.setScissor()
+    if G.setColorMask then G.setColorMask(true,true,true,true) end
+    if G.setStencilTest then G.setStencilTest() end
+    G.setShader()
+    G.clear(0,0,0,0)
+    G.setBlendMode("alpha",alphaMode or "alphamultiply")
+    G.setColor(1,1,1,1)
+end
+
+-- Strip ONLY the exterior shade-0 white background of opaque GBC 2bpp pics via
+-- 4-connected border flood-fill so interior white pixels (eyes, teeth, clothes)
+-- stay intact and already-transparent / trueColor art is untouched. On backpics
+-- the bottom edge is cropped at the waist, so seeding skips the bottom row.
+local function cutoutImage(drawable,back,drawFn)
+    if not (drawable and drawable.getDimensions) then return nil end
+    if drawable.typeOf and drawable:typeOf("Canvas") then return nil end
+    local key=back and true or false
+    local bucket=cutouts[key]
+    local cached=bucket[drawable]
+    if cached~=nil then return cached or nil end
+    local w,h=drawable:getDimensions()
+    if not w or not h or w<=0 or h<=0 then
+        bucket[drawable]=false
+        return nil
+    end
+    local prevCanvas=G.getCanvas and G.getCanvas()
+    local prevShader=G.getShader and G.getShader()
+    local tmp=G.newCanvas(w,h,{dpiscale=1})
+    local data
+    G.push("all")
+    local ok=pcall(function()
+        G.setCanvas(tmp)
+        G.origin()
+        G.setScissor()
+        if G.setColorMask then G.setColorMask(true,true,true,true) end
+        if G.setStencilTest then G.setStencilTest() end
+        G.setShader()
+        G.clear(0,0,0,0)
+        G.setBlendMode("alpha","alphamultiply")
+        G.setColor(1,1,1,1)
+        ;(drawFn or G.draw)(drawable,0,0)
+        G.setCanvas()
+        data=tmp:newImageData()
+    end)
+    G.pop()
+    if prevCanvas~=nil and G.setCanvas then G.setCanvas(prevCanvas) end
+    if prevShader~=nil and G.setShader then G.setShader(prevShader) end
+    releaseObj(tmp)
+    if not ok or not data or not data.getPixel or not data.setPixel then
+        releaseObj(data)
+        bucket[drawable]=false
+        return nil
+    end
+    local hasAlpha=false
+    local bg={}
+    for y=0,h-1 do
+        local row=y*w
+        for x=0,w-1 do
+            local r,g,b,a=data:getPixel(x,y)
+            if a<.5 then
+                hasAlpha=true
+                break
+            end
+            if r>=.92 and g>=.92 and b>=.92 then
+                bg[row+x+1]=true
+            end
+        end
+        if hasAlpha then break end
+    end
+    if hasAlpha then
+        releaseObj(data)
+        bucket[drawable]=false
+        return nil
+    end
+    local frameH=(not key and h>w and h%w==0) and w or h
+    local visited,qx,qy={},{},{}
+    local cleared=0
+    for y0=0,h-frameH,frameH do
+        local y1=y0+frameH-1
+        local head,tail=1,0
+        local function seed(x,y)
+            local idx=y*w+x+1
+            if bg[idx] and not visited[idx] then
+                visited[idx]=true
+                tail=tail+1
+                qx[tail],qy[tail]=x,y
+            end
+        end
+        for x=0,w-1 do
+            seed(x,y0)
+            if not key then seed(x,y1) end
+        end
+        for y=y0,y1 do
+            seed(0,y)
+            seed(w-1,y)
+        end
+        while head<=tail do
+            local x,y=qx[head],qy[head]
+            head=head+1
+            data:setPixel(x,y,1,1,1,0)
+            cleared=cleared+1
+            if x>0 then seed(x-1,y) end
+            if x<w-1 then seed(x+1,y) end
+            if y>y0 then seed(x,y-1) end
+            if y<y1 then seed(x,y+1) end
+        end
+    end
+    if cleared==0 then
+        releaseObj(data)
+        bucket[drawable]=false
+        return nil
+    end
+    if cutoutCount>=maxCutouts then clearCutouts() end
+    local imgOk,img=pcall(G.newImage,data)
+    releaseObj(data)
+    if not imgOk or not img then
+        bucket[drawable]=false
+        return nil
+    end
+    if img.setFilter then img:setFilter("nearest","nearest") end
+    bucket[drawable]=img
+    cutoutCount=cutoutCount+1
+    return img
+end
+CB.cutoutImage=cutoutImage
+
 -- Measure an original Crystal frontpic once per species/shiny/Unown form.
 local sized={}
 local function measureFront(st,mon)
@@ -218,7 +362,8 @@ local function measureFront(st,mon)
     local key=tostring(mon.species)..":"..tostring(mon.shiny and 1 or 0)..":"..tostring(mon.unownLetter or "")
     local cached=sized[key]
     if cached~=nil then return cached or nil end
-    local ok,box=pcall(Size.measure,image,false)
+    local cut=cutoutImage(image,false) or image
+    local ok,box=pcall(Size.measure,cut,false)
     if not ok then
         print("[papermon_battles] Sprite size: "..tostring(box))
         box=false
@@ -232,13 +377,7 @@ local PIC_RESIZE_TILES={[0]=6,[1]=4,[2]=2,[3]=7,[4]=5,[5]=3}
 -- Paint a sharper Black/White animated sprite into its layer, keeping Crystal's
 -- intro silhouette, slide, resize, shade and faint sink intact.
 local function drawAnimatedLayer(layer,sprite,cx,sunk,scale,dx,shade,grayscale)
-    G.push("all")
-    G.setCanvas(layer)
-    G.clear(0,0,0,0)
-    G.origin()
-    G.setScissor()
-    G.setShader()
-    G.setBlendMode("alpha","alphamultiply")
+    beginCapture(layer,"premultiplied")
     local foot=sprite.box and sprite.box.foot or 0
     local body=64-foot
     local bottomY=my+footing
@@ -251,9 +390,8 @@ local function drawAnimatedLayer(layer,sprite,cx,sunk,scale,dx,shade,grayscale)
     elseif shade then
         local v3,v0=CB.bgpRange(shade)
         local k=max(.15,min(1,v0))
-        G.setColor(k,k,k,v3>.8 and .5 or 1)
-    else
-        G.setColor(1,1,1,1)
+        local a=v3>.8 and .5 or 1
+        G.setColor(k*a,k*a,k*a,a)
     end
     G.translate(mx+cx+dx,bottomY-body*scale+sunk)
     G.scale(2*scale)
@@ -264,16 +402,16 @@ end
 -- Paint a native Crystal sprite (trainer, Pokémon, substitute doll, lifted band)
 -- into a transparent capture canvas.
 local function drawNativePic(layer,st,mon,back,dx,palByte)
-    G.push("all")
-    G.setCanvas(layer)
-    G.clear(0,0,0,0)
-    G.origin()
-    G.setScissor()
-    G.setShader()
-    G.setBlendMode("alpha","alphamultiply")
-    G.setColor(1,1,1,1)
+    beginCapture(layer,"alphamultiply")
     G.translate(mx+dx,my)
     local prevBgp=GbcPalette and GbcPalette.setBgp and GbcPalette.setBgp(palByte)
+    local prevSliding=st.slidingBackpic
+    st.slidingBackpic=nil
+    local origDraw=G.draw
+    G.draw=function(drawable,...)
+        local cut=cutoutImage(drawable,back,origDraw)
+        return origDraw(cut or drawable,...)
+    end
     local before=getDraws()
     local ok,err=pcall(function()
         st:drawPic(mon,back)
@@ -284,6 +422,9 @@ local function drawNativePic(layer,st,mon,back,dx,palByte)
             st.liftedPass=nil
         end
     end)
+    G.draw=origDraw
+    st.liftedPass=nil
+    st.slidingBackpic=prevSliding
     if GbcPalette and GbcPalette.setBgp then GbcPalette.setBgp(prevBgp) end
     local after=getDraws()
     G.pop()
@@ -297,14 +438,7 @@ local function drawEffectsLayer(layer,st,palByte)
     local hasBurst=st.expBurst and st.drawExpBurst
     local hasOverlay=Runtime and Runtime.wantsHook and Runtime.wantsHook("battle.overlay")
     if not (hasAnim or hasBurst or hasOverlay) then return false end
-    G.push("all")
-    G.setCanvas(layer)
-    G.clear(0,0,0,0)
-    G.origin()
-    G.setScissor()
-    G.setShader()
-    G.setBlendMode("alpha","alphamultiply")
-    G.setColor(1,1,1,1)
+    beginCapture(layer,"alphamultiply")
     G.translate(mx,my)
     local prevBgp=GbcPalette and GbcPalette.setBgp and GbcPalette.setBgp(palByte)
     local before=getDraws()
@@ -344,14 +478,7 @@ local function drawPanelLayer(layer,st)
             return savedPaletteBox(tx,ty,w,h,...)
         end
     end
-    G.push("all")
-    G.setCanvas(layer)
-    G.clear(0,0,0,0)
-    G.origin()
-    G.setScissor()
-    G.setShader()
-    G.setBlendMode("alpha","alphamultiply")
-    G.setColor(1,1,1,1)
+    beginCapture(layer,"alphamultiply")
     G.translate(mx,my)
     local savedPrint=st.printMessage
     if not fullBox then st.printMessage=function() end end
@@ -624,100 +751,111 @@ function CB.prepare(st)
     -- hook was not pre-armed (e.g. toggled on mid-battle), arm it now and let
     -- vanilla draw this single frame so there is never a blank flash.
     if not ensureCompose() then return false end
-    setup()
-    if not Arena.open(venueName) then lost=true;return false end
-    Size.setData(st.game and st.game.data)
-    for k in pairs(usedPool) do usedPool[k]=nil end
-    used=usedPool
-    for k in pairs(targetPool) do targetPool[k]=nil end
-    local frame=Animated.frame()
-    target=targetPool
-    target.venue,target.frame=venueName,frame
-    pending=st
+    G.push("all")
+    G.origin()
+    G.setScissor()
+    if G.setColorMask then G.setColorMask(true,true,true,true) end
+    if G.setStencilTest then G.setStencilTest() end
+    G.setShader()
+    local prepOk,prepRes=pcall(function()
+        setup()
+        if not Arena.open(venueName) then lost=true;return false end
+        Size.setData(st.game and st.game.data)
+        for k in pairs(usedPool) do usedPool[k]=nil end
+        used=usedPool
+        for k in pairs(targetPool) do targetPool[k]=nil end
+        local frame=Animated.frame()
+        target=targetPool
+        target.venue,target.frame=venueName,frame
+        pending=st
 
-    -- Compute intro slide offsets if the battle is still sliding in.
-    local enemySlideDx,playerSlideDx=0,0
-    if st.slideFrame and st.slideFrame<BattleAnimView.SLIDE_FRAMES then
-        local top=BattleAnimView.slideOffsets(st.slideFrame)
-        enemySlideDx=top>128 and (256-top) or -top
-        playerSlideDx=BattleAnimView.slideBackpicOffset(st.slideFrame)
-    end
-
-    -- BG shake and palette flash/fade for the 3D arena backdrop.
-    local bg=st.anim and st.anim.bg
-    target.shakeX=bg and -signed(bg.scx) or 0
-    target.shakeY=bg and -signed(bg.scy) or 0
-    local palByte=(st.exitFadeBgp and st:exitFadeBgp()) or (bg and bg.bgp) or nil
-    local v3,v0,isId=CB.bgpRange(palByte)
-    target.identity=isId and target.shakeX==0 and target.shakeY==0
-    if not isId then updateSwatch(v3,v0) end
-
-    local data=st.game and st.game.data
-    local animated=module("blackwhite").animated()
-    local grayscale=st.introGrayscale and st:introGrayscale()
-
-    -- Capture enemy side (trainer or Pokémon).
-    local enemyMon=st.activeMon and st:activeMon("enemy") or (st.battle and st.battle.enemy)
-    local enemySub=isSubstitute(st,"enemy",enemyMon)
-    local enemyAnim=st.animPicState and st:animPicState("enemy")
-    local enemySunk=st.faintSink and st:faintSink("enemy") or 0
-    local enemyScanDx=scanlineShift(st,0,55)
-    local enemyDx=enemySlideDx+enemyScanDx+(enemyAnim and enemyAnim.slide or 0)
-    target.enemyDx,target.enemySunk,target.enemySub=enemyDx,enemySunk,enemySub
-    if st.showEnemyTrainer and st.enemyTrainerImage then
-        target.enemyDx=enemySlideDx+trainerSlideDx(st)
-        used.rival=drawNativePic(layers.rival,st,enemyMon,false,enemySlideDx,palByte)
-    elseif enemyMon and not isHidden(st,"enemy",enemyMon) then
-        local resized=enemyAnim and enemyAnim.size and PIC_RESIZE_TILES[enemyAnim.size]
-        local resizeScale=resized and (resized/7) or 1
-        local bwFoe=animated and not enemySub and Animated.foe.update(enemyMon,enemyMon.species,frame,data)
-            and Animated.foe or nil
-        if bwFoe then
-            local sunkScale=bwFoe.box and max(1,(bwFoe.box.h+4)/56) or 1
-            local scaledSunk=enemySunk*sunkScale
-            target.foe,target.enemySunk=bwFoe,scaledSunk
-            drawAnimatedLayer(layers.foe,bwFoe,124,scaledSunk,resizeScale,enemyDx,enemyAnim and enemyAnim.shade,grayscale)
-            used.foe=true
-        else
-            target.front=not enemySub and measureFront(st,enemyMon) or nil
-            used.foe=drawNativePic(layers.foe,st,enemyMon,false,enemySlideDx+enemyScanDx,palByte)
+        -- Compute intro slide offsets if the battle is still sliding in.
+        local enemySlideDx,playerSlideDx=0,0
+        if st.slideFrame and st.slideFrame<BattleAnimView.SLIDE_FRAMES then
+            local top=BattleAnimView.slideOffsets(st.slideFrame)
+            enemySlideDx=-top
+            playerSlideDx=BattleAnimView.slideBackpicOffset(st.slideFrame)
         end
-    end
 
-    -- Capture player side (trainer back or Pokémon).
-    local playerMon=st.activeMon and st:activeMon("player") or (st.battle and st.battle.player)
-    local playerSub=isSubstitute(st,"player",playerMon)
-    local playerAnim=st.animPicState and st:animPicState("player")
-    local playerSunk=st.faintSink and st:faintSink("player") or 0
-    local playerScanDx=scanlineShift(st,48,95)
-    local playerDx=playerSlideDx+playerScanDx+(playerAnim and playerAnim.slide or 0)
-    target.playerDx,target.playerSunk,target.playerSub=playerDx,playerSunk,playerSub
-    if st.showPlayerTrainer and st.playerBackImage then
-        used.trainer=drawNativePic(layers.trainer,st,playerMon,true,playerSlideDx,palByte)
-    elseif playerMon and not isHidden(st,"player",playerMon) then
-        local resized=playerAnim and playerAnim.size and PIC_RESIZE_TILES[playerAnim.size]
-        local resizeScale=resized and (resized/6) or 1
-        local bwOwn=animated and not playerSub and Animated.own.update(playerMon,playerMon.species,frame,data)
-            and Animated.own or nil
-        if bwOwn then
-            local sunkScale=bwOwn.box and max(1,(bwOwn.box.h+4)/48) or 1
-            local scaledSunk=playerSunk*sunkScale
-            target.own,target.playerSunk=bwOwn,scaledSunk
-            drawAnimatedLayer(layers.own,bwOwn,40,scaledSunk,resizeScale,playerDx,playerAnim and playerAnim.shade,grayscale)
-            used.own=true
-        else
-            used.own=drawNativePic(layers.own,st,playerMon,true,playerSlideDx+playerScanDx,palByte)
+        -- BG shake and palette flash/fade for the 3D arena backdrop.
+        local bg=st.anim and st.anim.bg
+        target.shakeX=bg and -signed(bg.scx) or 0
+        target.shakeY=bg and -signed(bg.scy) or 0
+        local palByte=(st.exitFadeBgp and st:exitFadeBgp()) or (bg and bg.bgp) or nil
+        local v3,v0,isId=CB.bgpRange(palByte)
+        target.identity=isId and target.shakeX==0 and target.shakeY==0
+        if not isId then updateSwatch(v3,v0) end
+
+        local data=st.game and st.game.data
+        local animated=module("blackwhite").animated()
+        local grayscale=st.introGrayscale and st:introGrayscale()
+
+        -- Capture enemy side (trainer or Pokémon).
+        local enemyMon=st.activeMon and st:activeMon("enemy") or (st.battle and st.battle.enemy)
+        local enemySub=isSubstitute(st,"enemy",enemyMon)
+        local enemyAnim=st.animPicState and st:animPicState("enemy")
+        local enemySunk=st.faintSink and st:faintSink("enemy") or 0
+        local enemyScanDx=scanlineShift(st,0,55)
+        local enemyDx=enemySlideDx+enemyScanDx+(enemyAnim and enemyAnim.slide or 0)
+        target.enemyDx,target.enemySunk,target.enemySub=enemyDx,enemySunk,enemySub
+        if st.showEnemyTrainer and st.enemyTrainerImage then
+            target.enemyDx=enemySlideDx+trainerSlideDx(st)
+            used.rival=drawNativePic(layers.rival,st,enemyMon,false,enemySlideDx,palByte)
+        elseif enemyMon and not isHidden(st,"enemy",enemyMon) then
+            local resized=enemyAnim and enemyAnim.size and PIC_RESIZE_TILES[enemyAnim.size]
+            local resizeScale=resized and (resized/7) or 1
+            local bwFoe=animated and not enemySub and Animated.foe.update(enemyMon,enemyMon.species,frame,data)
+                and Animated.foe or nil
+            if bwFoe then
+                local sunkScale=bwFoe.box and max(1,(bwFoe.box.h+4)/56) or 1
+                local scaledSunk=enemySunk*sunkScale
+                target.foe,target.enemySunk=bwFoe,scaledSunk
+                drawAnimatedLayer(layers.foe,bwFoe,124,scaledSunk,resizeScale,enemyDx,enemyAnim and enemyAnim.shade,grayscale)
+                used.foe=true
+            else
+                target.front=not enemySub and measureFront(st,enemyMon) or nil
+                used.foe=drawNativePic(layers.foe,st,enemyMon,false,enemySlideDx+enemyScanDx,palByte)
+            end
         end
-    end
 
-    -- Capture OAM battle animation objects, EXP burst and overlays.
-    used.fx=drawEffectsLayer(layers.fx,st,palByte)
+        -- Capture player side (trainer back or Pokémon).
+        local playerMon=st.activeMon and st:activeMon("player") or (st.battle and st.battle.player)
+        local playerSub=isSubstitute(st,"player",playerMon)
+        local playerAnim=st.animPicState and st:animPicState("player")
+        local playerSunk=st.faintSink and st:faintSink("player") or 0
+        local playerScanDx=scanlineShift(st,48,95)
+        local playerDx=playerSlideDx+playerScanDx+(playerAnim and playerAnim.slide or 0)
+        target.playerDx,target.playerSunk,target.playerSub=playerDx,playerSunk,playerSub
+        if st.showPlayerTrainer and st.playerBackImage then
+            used.trainer=drawNativePic(layers.trainer,st,playerMon,true,playerSlideDx,palByte)
+        elseif playerMon and not isHidden(st,"player",playerMon) then
+            local resized=playerAnim and playerAnim.size and PIC_RESIZE_TILES[playerAnim.size]
+            local resizeScale=resized and (resized/6) or 1
+            local bwOwn=animated and not playerSub and Animated.own.update(playerMon,playerMon.species,frame,data)
+                and Animated.own or nil
+            if bwOwn then
+                local sunkScale=bwOwn.box and max(1,(bwOwn.box.h+4)/48) or 1
+                local scaledSunk=playerSunk*sunkScale
+                target.own,target.playerSunk=bwOwn,scaledSunk
+                drawAnimatedLayer(layers.own,bwOwn,40,scaledSunk,resizeScale,playerDx,playerAnim and playerAnim.shade,grayscale)
+                used.own=true
+            else
+                used.own=drawNativePic(layers.own,st,playerMon,true,playerSlideDx+playerScanDx,palByte)
+            end
+        end
 
-    -- Capture native sub-prompts when open (Yes/No, Forget Move, Stats Box, Move Swap).
-    if hasNativePrompt(st) then
-        used.panel=drawPanelLayer(layers.panel,st)
-    end
-    return true
+        -- Capture OAM battle animation objects, EXP burst and overlays.
+        used.fx=drawEffectsLayer(layers.fx,st,palByte)
+
+        -- Capture native sub-prompts when open (Yes/No, Forget Move, Stats Box, Move Swap).
+        if hasNativePrompt(st) then
+            used.panel=drawPanelLayer(layers.panel,st)
+        end
+        return true
+    end)
+    G.pop()
+    if not prepOk then error(prepRes,0) end
+    return prepRes
 end
 
 function CB.compose(ctx)
@@ -741,6 +879,8 @@ function CB.compose(ctx)
     local ok,err=pcall(function()
         G.origin()
         G.setScissor()
+        if G.setColorMask then G.setColorMask(true,true,true,true) end
+        if G.setStencilTest then G.setStencilTest() end
         G.setShader()
         uState.shader=nil
         if rx>0 or ry>0 or rw<ctx.ww or rh<ctx.wh then
@@ -794,7 +934,7 @@ function CB.compose(ctx)
             place(layers.rival,rivalSpot)
         end
         if used.foe then
-            local down=target.enemySunk>0 and (target.foe and footing or 56)+2 or nil
+            local down=target.enemySunk>0 and far.v+2 or nil
             local wide=far==foeSpot and front and max(30,min(140,front.w*far.k*.42)) or 74
             stand("foe",far,target.enemyDx,wide,target.enemySunk,front and front.h or 56,down,far==foeSpot and front)
             place(layers.foe,far,nil,0,down)
@@ -825,15 +965,17 @@ function CB.compose(ctx)
         G.push()
         G.scale(hud)
         local hudClear=st.hudCleared
-        if st.showPlayerHud and not (hudClear and hudClear(st,"player")) then
+        local playerCard=st.showPlayerHud and not (hudClear and hudClear(st,"player"))
+        local enemyCard=st.showEnemyHud and not (hudClear and hudClear(st,"enemy"))
+        if playerCard then
             Cards.card(st,"player",cl,ct,time)
         end
-        if st.showEnemyHud and not (hudClear and hudClear(st,"enemy")) then
+        if enemyCard then
             Cards.card(st,"enemy",cr,ct,time)
         end
         local rows=st.ballRows or {}
-        Cards.team(st.battle and st.battle.party,rows.player,cl,ct+30,true)
-        Cards.team(st.battle and st.battle.enemyParty,rows.enemy,cr,ct+30,false)
+        Cards.team(st.battle and st.battle.party,rows.player,cl,playerCard and ct+128 or ct+24,true)
+        Cards.team(st.battle and st.battle.enemyParty,rows.enemy,cr,enemyCard and ct+128 or ct+24,false)
 
         local bottomOk=not st.bottomUIVisible or st:bottomUIVisible()~=false
         local custom=bottomOk and (st.phase=="menu" or (st.phase=="moves" and not st.moveSwapIndex))
