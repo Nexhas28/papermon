@@ -401,12 +401,12 @@ end
 -- Untamed Advanced only appends its actors to Objects.forDraw during
 -- FieldView.draw. Our field runs after that call, so read its live pools.
 local function untamed()
-    local other=mod.find and mod.find("untamed_advanced")
+    local other=mod and mod.find and mod.find("untamed_advanced")
     local engine=other and other.exports and other.exports.engine
     if type(engine)=="table" and type(engine.actors)=="table" then return engine end
 end
 local function inView(a,bounds,grid)
-    if not a.active or not a.visible or a.hidden or a.invisible or not a.draw then return false end
+    if not a.active or not a.visible or a.hidden or a.invisible or not a.draw or not a.px or not a.py then return false end
     local visible,tx,tz=reach(a,a.px,a.py,bounds,grid and grid.compact)
     return visible and (not grid or grid:at(tx,tz))
 end
@@ -420,7 +420,7 @@ local function encounter(m,g,a,flush)
     -- own strip so it doesn't appear in the actor's shadow or reflection.
     local iconU,iconV
     if flush then
-        if (a.emote or a.icon or -1)>=0 then
+        if (a.emote or -1)>=0 or (a.icon or -1)>=0 then
             iconU,iconV=slot(16,h)
             if iconU then
                 lg.setScissor(iconU,iconV,16,h)

@@ -208,16 +208,19 @@ do
         assert(not pending and shiftX==0 and shiftY==0,"the previous actor's icon leaked into this pose")
         if not self.fx then
             assert(w>=64 and h>=76,"large jumping pose clipped")
-            pending={x,y}
+            if (self.emote or -1)>=0 or (self.icon or -1)>=0 then pending={x,y} end
         end
         draws=draws+1
         return true
     end
-    local buddy={active=true,visible=true,px=48,py=64,draw=draw,emote=1}
-    local wild={active=true,visible=true,px=85,py=32,draw=draw,moving=true,hideReflection=true,icon=0}
+    local buddy={active=true,visible=true,px=48,py=64,draw=draw,emote=1,icon=-1}
+    local wild={active=true,visible=true,px=85,py=32,draw=draw,moving=true,hideReflection=true,emote=-1,icon=0}
+    local plain={active=true,visible=true,px=32,py=32,draw=draw,emote=-1,icon=-1}
+    local unplaced={active=true,visible=true,draw=draw}
     local sparkle={active=true,visible=true,px=80,py=33,draw=draw,fx=true}
-    local engine={actors={buddy,wild},Owe={fx={sparkle}}}
+    local engine={actors={buddy,wild,plain,unplaced},Owe={fx={sparkle}}}
     function engine.flushOverlays()
+        if not pending then return end
         local u,v,w,h=unpack(scissor)
         assert(w==16 and pending[1]+shiftX==u and pending[2]+shiftY==v+h-16,"icon missed its atlas strip")
         pending=nil
@@ -233,14 +236,15 @@ do
     assert(#frame()==1,"missing mod changed the scene")
     other={exports={engine=engine}}
     local live=frame()
-    assert(#live==3 and draws==3 and #host.list==0,"missing or duplicate Untamed actors")
+    assert(#live==4 and draws==4 and #host.list==0,"missing or duplicate Untamed actors")
     at(live[2],48,64,"follower misplaced")
     at(live[3],85,32,"mid-step encounter snapped to a tile")
+    at(live[4],32,32,"plain encounter misplaced")
     assert(live[3].kind==26 and Actors.walking(bounds),"moving encounter lost reflection flag or idle pacing")
     local effects=quads("quad")
-    assert(#effects==3 and #quads("shadow")==3,"icons or spawn effect missing or casting shadows")
+    assert(#effects==3 and #quads("shadow")==4,"icons or spawn effect missing or casting shadows")
     for _,effect in ipairs(effects) do assert(effect.kind==8,"effect included in reflections") end
-    buddy.invisible,wild.px,sparkle.active=true,512,false
+    buddy.invisible,wild.px,plain.active,sparkle.active=true,512,false,false
     assert(#frame()==1 and draws==0 and not Actors.walking(bounds),"recalled or distant actor still active")
     wild.px,wild.visible=85,false
     assert(#frame()==1 and not Actors.walking(bounds),"invisible encounter drawn")
