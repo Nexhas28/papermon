@@ -85,17 +85,7 @@ end
 -- picture and from the lowest point. foot is the empty edge below that.
 -- The caller owns the readback and releases it after measuring.
 local places=16
-function S.box(data)
-    local w,h=data:getDimensions()
-    local left,right,top,bottom=w,-1,h,-1
-    local low={}
-    data:mapPixel(function(x,y,r,g,b,a)
-        if a>.5 then
-            left,right,top,bottom=min(left,x),max(right,x),min(top,y),max(bottom,y)
-            low[x]=max(low[x] or -1,y)
-        end
-        return r,g,b,a
-    end)
+local function finishBox(w,h,left,right,top,bottom,low)
     if right<0 then return end
     local box={w=right-left+1,h=bottom-top+1,foot=h-1-bottom,rests={},sink=0}
     for i=1,places do
@@ -112,6 +102,44 @@ function S.box(data)
     -- body behind it. The middle of all that rests stands on the spot.
     box.sink=box.sink/#box.rests
     return box
+end
+function S.box(data)
+    local w,h=data:getDimensions()
+    local left,right,top,bottom=w,-1,h,-1
+    local low={}
+    data:mapPixel(function(x,y,r,g,b,a)
+        if a>.5 then
+            left,right,top,bottom=min(left,x),max(right,x),min(top,y),max(bottom,y)
+            low[x]=max(low[x] or -1,y)
+        end
+        return r,g,b,a
+    end)
+    return finishBox(w,h,left,right,top,bottom,low)
+end
+-- Measure a sub-rectangle of an already-decoded ImageData as placed at (ox, oy)
+-- inside a cw x ch canvas, avoiding a GPU-to-CPU canvas readback.
+function S.boxRegion(data,x0,y0,sw,sh,ox,oy,cw,ch)
+    local left,right,top,bottom=cw,-1,ch,-1
+    local low={}
+    for sy=0,sh-1 do
+        local y=oy+sy
+        if y>=0 and y<ch then
+            for sx=0,sw-1 do
+                local x=ox+sx
+                if x>=0 and x<cw then
+                    local _,_,_,a=data:getPixel(x0+sx,y0+sy)
+                    if a>.5 then
+                        if x<left then left=x end
+                        if x>right then right=x end
+                        if y<top then top=y end
+                        if y>bottom then bottom=y end
+                        low[x]=y
+                    end
+                end
+            end
+        end
+    end
+    return finishBox(cw,ch,left,right,top,bottom,low)
 end
 
 -- again: measure a picture measured before. Another mod may draw a new frame

@@ -6,9 +6,20 @@ local G=love.graphics
 local T={}
 local size,levels=128,4
 local shaders,grid
+local curShader
 
 local function releaseObj(o)
     if o and o.release then o:release() end
+end
+
+local function makePass(sh)
+    return {
+        sh=sh,
+        hSize=sh:hasUniform("size"),hHere=sh:hasUniform("here"),hThere=sh:hasUniform("there"),
+        hGain=sh:hasUniform("gain"),hStride=sh:hasUniform("stride"),hStill=sh:hasUniform("still"),
+        hTogether=sh:hasUniform("together"),hBack=sh:hasUniform("back"),
+        hFlow=sh:hasUniform("flow"),hPart=sh:hasUniform("part"),
+    }
 end
 
 local function setup()
@@ -19,7 +30,7 @@ local function setup()
         for name,head in pairs({
             look="#define REACH 3\n",search="#define REACH 2\n",refine="#define REACH 1\n",
             spread="#define REACH 1\n#define SPREAD\n",trust="#define TRUST\n",mend="#define MEND\n",move="#define MOVE\n",
-        }) do set[name]=G.newShader(head..code) end
+        }) do set[name]=makePass(G.newShader(head..code)) end
         local vertices,map={},{}
         for y=0,size-1 do for x=0,size-1 do
             local n,u,v=#vertices,(x+.5)/size,(y+.5)/size
@@ -33,23 +44,28 @@ local function setup()
         grid:setVertexMap(map)
     end)
     if not ok then
-        for _,sh in pairs(set) do releaseObj(sh) end
+        for _,p in pairs(set) do releaseObj(p.sh) end
         releaseObj(grid);grid=nil
         error(err,0)
     end
     shaders=set
+    curShader=nil
 end
 
 function T.dispose()
     if shaders then
-        for _,sh in pairs(shaders) do releaseObj(sh) end
+        for _,p in pairs(shaders) do releaseObj(p.sh) end
         shaders=nil
     end
     releaseObj(grid);grid=nil
+    curShader=nil
 end
 
-local function sendOne(sh,key,value)
-    if sh:hasUniform(key) then sh:send(key,value) end
+local function useShader(sh)
+    if curShader~=sh then
+        G.setShader(sh)
+        curShader=sh
+    end
 end
 
 function T.pose(s)
@@ -73,40 +89,45 @@ local function shrink(pose,image)
     end
 end
 
-local function passSeek(name,to,from,here,there,gain,stride,still,together)
-    local sh=shaders[name]
+local function passSeek(p,to,from,here,there,gain,stride,still,together)
+    local sh=p.sh
+    local w=to:getWidth()
     G.setCanvas(to)
-    G.setShader(sh)
-    sendOne(sh,"size",to:getWidth())
-    sendOne(sh,"here",here)
-    sendOne(sh,"there",there)
-    sendOne(sh,"gain",gain)
-    sendOne(sh,"stride",stride)
-    sendOne(sh,"still",still)
-    sendOne(sh,"together",together)
-    local s=to:getWidth()/from:getWidth()
+    useShader(sh)
+    if p.vSize~=w then if p.hSize then sh:send("size",w) end;p.vSize=w end
+    if p.vHere~=here then if p.hHere then sh:send("here",here) end;p.vHere=here end
+    if p.vThere~=there then if p.hThere then sh:send("there",there) end;p.vThere=there end
+    if p.vGain~=gain then if p.hGain then sh:send("gain",gain) end;p.vGain=gain end
+    if p.vStride~=stride then if p.hStride then sh:send("stride",stride) end;p.vStride=stride end
+    if p.vStill~=still then if p.hStill then sh:send("still",still) end;p.vStill=still end
+    if p.vTogether~=together then if p.hTogether then sh:send("together",together) end;p.vTogether=together end
+    local s=w/from:getWidth()
     G.draw(from,0,0,0,s,s)
 end
 
 local function passTrust(to,from,here,there,back)
-    local sh=shaders.trust
+    local p=shaders.trust
+    local sh=p.sh
+    local w=to:getWidth()
     G.setCanvas(to)
-    G.setShader(sh)
-    sendOne(sh,"size",to:getWidth())
-    sendOne(sh,"here",here)
-    sendOne(sh,"there",there)
-    sendOne(sh,"back",back)
-    local s=to:getWidth()/from:getWidth()
+    useShader(sh)
+    if p.vSize~=w then if p.hSize then sh:send("size",w) end;p.vSize=w end
+    if p.vHere~=here then if p.hHere then sh:send("here",here) end;p.vHere=here end
+    if p.vThere~=there then if p.hThere then sh:send("there",there) end;p.vThere=there end
+    if p.vBack~=back then if p.hBack then sh:send("back",back) end;p.vBack=back end
+    local s=w/from:getWidth()
     G.draw(from,0,0,0,s,s)
 end
 
 local function passMend(to,from,stride)
-    local sh=shaders.mend
+    local p=shaders.mend
+    local sh=p.sh
+    local w=to:getWidth()
     G.setCanvas(to)
-    G.setShader(sh)
-    sendOne(sh,"size",to:getWidth())
-    sendOne(sh,"stride",stride)
-    local s=to:getWidth()/from:getWidth()
+    useShader(sh)
+    if p.vSize~=w then if p.hSize then sh:send("size",w) end;p.vSize=w end
+    if p.vStride~=stride then if p.hStride then sh:send("stride",stride) end;p.vStride=stride end
+    local s=w/from:getWidth()
     G.draw(from,0,0,0,s,s)
 end
 
@@ -116,32 +137,34 @@ local plain,loose=.01,.06
 -- copies of both and then for larger ones.
 local function seek(ladder,here,there,out,rest)
     local flow
+    local shLook,shSearch,shSpread,shRefine=shaders.look,shaders.search,shaders.spread,shaders.refine
     for i=levels,1,-1 do
         local step=ladder[i]
         local a,b=step[1],step[2]
+        local hi,ti=here[i],there[i]
         local scale=2^(i-2)
-        local function go(name,stride,free)
-            passSeek(name,b,flow or a,here[i],there[i],flow and flow~=a and 2 or 1,
-                stride,plain*scale,free and 0 or loose*scale)
-            a,b=b,a
-            flow=a
-        end
+        local still,together=plain*scale,loose*scale
         if i==levels then
             G.setCanvas(a)
             G.clear(0,0,0,0)
-            go("look",1,true)
+            passSeek(shLook,b,a,hi,ti,1,1,still,0)
         else
-            go("search",1)
+            passSeek(shSearch,b,flow,hi,ti,2,1,still,together)
         end
-        go("spread",2)
-        go("spread",1)
-        go("refine",1)
-        go("spread",2)
-        go("spread",1)
-        if i==1 then go("refine",.5) end
+        a,b=b,a
+        passSeek(shSpread,b,a,hi,ti,1,2,still,together); a,b=b,a
+        passSeek(shSpread,b,a,hi,ti,1,1,still,together); a,b=b,a
+        passSeek(shRefine,b,a,hi,ti,1,1,still,together); a,b=b,a
+        passSeek(shSpread,b,a,hi,ti,1,2,still,together); a,b=b,a
+        passSeek(shSpread,b,a,hi,ti,1,1,still,together); a,b=b,a
+        if i==1 then
+            passSeek(shRefine,b,a,hi,ti,1,.5,still,together); a=b
+        end
+        flow=a
+        curShader=nil
         rest()
     end
-    G.setShader()
+    useShader(nil)
     G.setCanvas(out)
     G.draw(flow)
 end
@@ -186,7 +209,9 @@ function T.solver()
     end)
     if not ok then releaseAll();error(err,0) end
     local strides={1,2,4,8,4,2,1,1}
+    local nStrides=#strides
     local function solve(from,to,ways,rest)
+        curShader=nil
         shrink(a,from)
         shrink(b,to)
         seek(ladder,a,b,raw[1],rest)
@@ -194,33 +219,41 @@ function T.solver()
         for i=1,2 do
             local here,there=i==1 and a or b,i==1 and b or a
             passTrust(work,raw[i],here[1],there[1],raw[3-i])
-            for j,stride in ipairs(strides) do
-                passMend(j==#strides and ways[i] or spare,work,stride)
+            for j=1,nStrides do
+                passMend(j==nStrides and ways[i] or spare,work,strides[j])
                 work,spare=spare,work
             end
         end
+        curShader=nil
     end
     return solve,releaseAll
 end
 
 -- Draw the sprite on its way from a to b, in the pixels of the poses. The
 -- first half shows the old pose on its way, the second half the new one.
-function T.draw(a,b,ways,t)
+function T.draw(a,b,ways,t,topRow)
     local first=t<.5
     local pose=first and a or b
-    if t==0 then
+    if t<=0 or t>=1 then
         pose:setFilter("nearest","nearest")
         G.draw(pose)
         pose:setFilter("linear","linear")
         return
     end
-    local sh=shaders.move
+    local p=shaders.move
+    local sh=p.sh
+    local flow=ways[first and 1 or 2]
+    local part=first and t or 1-t
     G.setShader(sh)
-    sendOne(sh,"flow",ways[first and 1 or 2])
-    sendOne(sh,"here",pose)
-    sendOne(sh,"size",size)
-    sendOne(sh,"part",first and t or 1-t)
+    if p.vFlow~=flow then if p.hFlow then sh:send("flow",flow) end;p.vFlow=flow end
+    if p.vHere~=pose then if p.hHere then sh:send("here",pose) end;p.vHere=pose end
+    if p.vSize~=size then if p.hSize then sh:send("size",size) end;p.vSize=size end
+    if p.vPart~=part then if p.hPart then sh:send("part",part) end;p.vPart=part end
     grid:setTexture(pose)
+    if grid.setDrawRange then
+        local y0=topRow and topRow>0 and topRow<size and topRow or 0
+        grid:setDrawRange(y0*size*6+1,(size-y0)*size*6)
+    end
     pose:setFilter("nearest","nearest")
     G.draw(grid)
     pose:setFilter("linear","linear")

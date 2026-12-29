@@ -36,7 +36,8 @@ vec4 effect(vec4 color,Image view,vec2 uv,vec2 screen) {
 #endif
         vec4 tap=Texel(view,uv+tapAt.xy*stride);
         // Only light which is itself out of focus may reach this far.
-        float w=smoothstep(tapAt.z-.35,tapAt.z+.15,tap.a)+.002;
+        float u=clamp((tap.a-tapAt.z+.35)*2.,0.,1.);
+        float w=u*u*(3.-2.*u)+.002;
         float glint=dot(tap.rgb,vec3(.3,.5,.2));
         w*=1.+1.6*smoothstep(.72,1.,glint);
         sum+=vec4(tap.rgb,1.)*w;

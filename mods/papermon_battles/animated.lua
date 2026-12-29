@@ -97,6 +97,11 @@ local function under(data,x,y,w,h)
     end
 end
 
+local function size(s,density) return math.min(1/density,64/s.width,64/s.height) end
+local function topRowOf(s)
+    return math.max(0,math.floor(128-s.height*size(s,2)*2)-1)
+end
+
 -- An idle too long for one sheet comes as separate moving parts. Every part
 -- repeats on its own: runs of {ticks,state}, and nine numbers for each state,
 -- which are visible, a clip box, and up to four pieces of the sheet.
@@ -145,6 +150,7 @@ local function parts(s)
         end
     end
     p.pace=A.pace(changes,240)
+    p.topRow=topRowOf(p)
     return p
 end
 
@@ -165,7 +171,13 @@ local function load(id,fallback)
     s.kind="frames"
     s.loopStartFrame=s.loopStartFrame or 0
     s.cycleTicks=0
-    for _,ticks in ipairs(s.durations) do s.cycleTicks=s.cycleTicks+ticks end
+    local intro=0
+    for i=1,#s.durations do
+        local ticks=s.durations[i]
+        s.cycleTicks=s.cycleTicks+ticks
+        if i<=s.loopStartFrame then intro=intro+ticks end
+    end
+    s.introTicks=intro
     local ok,err=pcall(function()
         s.image=sheet(id,s.columns*s.width,math.ceil(s.frames/s.columns)*s.height,function(data)
             local list={}
@@ -174,6 +186,11 @@ local function load(id,fallback)
                 if rows then list[#list+1]={rows,s.durations[i+1]} end
             end
             s.ground=A.ground(list)
+            if Size.boxRegion and s.width<=128 and s.height<=128 then
+                local f0=A.index(s,0)
+                local ox,oy=math.floor(64-s.width*.5),128-s.height
+                s.box=Size.boxRegion(data,f0%s.columns*s.width,math.floor(f0/s.columns)*s.height,s.width,s.height,ox,oy,128,128)
+            end
         end)
         s.quad=G.newQuad(0,0,s.width,s.height,s.image:getDimensions())
     end)
@@ -182,16 +199,22 @@ local function load(id,fallback)
         error(err,0)
     end
     s.pace=A.steady(s)
+    s.topRow=topRowOf(s)
     return s
 end
 
 -- The frame for a tick: the opening plays once, then the rest repeats. Also
 -- returns for how long it has been there, and how long it stays.
 function A.index(s,tick)
-    local intro=0
-    for i=1,s.loopStartFrame do intro=intro+s.durations[i] end
+    local durations=s.durations
+    local intro=s.introTicks
+    if not intro then
+        intro=0
+        for i=1,s.loopStartFrame do intro=intro+durations[i] end
+    end
     if tick>=intro then tick=intro+(tick-intro)%(s.cycleTicks-intro) end
-    for i,ticks in ipairs(s.durations) do
+    for i=1,#durations do
+        local ticks=durations[i]
         if tick<ticks then return i-1,tick,ticks end
         tick=tick-ticks
     end
@@ -248,14 +271,17 @@ end
 
 -- The same pose can recur at many ticks. For a sprite made of parts its
 -- track states, in order, identify the exact picture we will paint.
+local chosenScratch={}
 local function poseAt(p,at,byTick)
     if p.kind=="frames" then
         local frame=byTick and A.index(p,at) or at
         return frame,frame
     end
-    local chosen={}
-    for i,track in ipairs(p.meta.tracks) do chosen[i]=A.state(track,at)*9-9 end
-    return chosen,table.concat(chosen,",")
+    local tracks=p.meta.tracks
+    local n=#tracks
+    for i=1,n do chosenScratch[i]=A.state(tracks[i],at)*9-9 end
+    for i=n+1,#chosenScratch do chosenScratch[i]=nil end
+    return chosenScratch,table.concat(chosenScratch,",",1,n)
 end
 
 local function drawParts(p,chosen)
@@ -293,7 +319,6 @@ local function drawParts(p,chosen)
     G.setShader()
 end
 
-local function size(s,density) return math.min(1/density,64/s.width,64/s.height) end
 local function paint(canvas,s,pose,density)
     -- Stand the sprite in the middle of the lower edge.
     local scale=size(s,density)
@@ -320,7 +345,8 @@ A.grain=smooth and 4 or 1
 
 -- One side of the battle: "back" for the player's Pokémon, "front" for a foe.
 local function side(name)
-    local B={}
+    local B={version=0}
+    local sameMove={}
     local current,lastId,lastDex,lastShiny,lastFemale
     -- Twice the density of FireRed's 64 pixels, for the host's own effects on
     -- the sprite. small is the same picture for effects that make copies of it.
@@ -358,6 +384,7 @@ local function side(name)
     end
     local function detach()
         current,lastId,lastDex,lastShiny,lastFemale,drawn=nil,nil,nil,nil,nil,nil
+        B.version=B.version+1
         if full then full.pose=nil end
         if small then small.pose=nil end
         for _,pic in ipairs(pictures) do pic.from,pic.at=nil,nil end
@@ -416,6 +443,7 @@ local function side(name)
         if entry.pose==key then return true end
         if guarded(paint,entry.image,current,pose,density) then
             entry.pose=key
+            if entry==full then B.version=B.version+1 end
             return true
         end
         evictCurrent()
@@ -481,7 +509,10 @@ local function side(name)
         return pic
     end
     local function take(a,b)
-        if a==b then return {from=a.from,to=a.from} end
+        if a==b then
+            sameMove.from,sameMove.to=a.from,a.from
+            return sameMove
+        end
         local move,fresh=slot(moves,Tween.capacity,a.from,b.from)
         if fresh then
             if not solve then solve,releaseSolve=Tween.solver() end
@@ -510,7 +541,8 @@ local function side(name)
         G.origin()
         G.scale(.5)
         G.setBlendMode("replace","premultiplied")
-        Tween.draw(a.image,b.image,now.ways,part)
+        Tween.draw(a.image,b.image,now.ways,part,current.topRow)
+        B.version=B.version+1
         if not current.box then
             local data=a.image:newImageData()
             local box=Size.box(data)

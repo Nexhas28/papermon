@@ -83,6 +83,7 @@ extern float flood;
 extern float ground;
 vec4 corner(Image layer,float x,float y) { return Texel(layer,(vec2(x,y)+sheet.zw)/sheet.xy); }
 vec4 effect(vec4 color,Image layer,vec2 uv,vec2 screen) {
+    if (flood<=0. && spot.y>=ground) return vec4(0.);
     highp vec2 at=(spot+sheet.zw)*grain;
     float wide=max(zoom/grain,1.);
     highp vec2 cell=floor(at);

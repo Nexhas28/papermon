@@ -15,6 +15,19 @@ local instanced=not mobile and G.drawInstanced and G.getSupported and (G.getSupp
 local shader,lens,gather
 local open,previous,sheet
 local mapSize,floorSize=1024,1024
+local defaultMap={-15,1,30,30}
+local defaultFocus={12.5,36,2.6,4.0}
+local defaultMoss={.38,.46,.21}
+local defaultCloud={1,1,1}
+local defaultWarmth={1.03,1.0,.96}
+local defaultTint={1,1,1}
+local lensVec={0,0,0,0}
+local strideVec={0,0}
+local hasCache,uState={},{}
+
+local function resetState()
+    for k in pairs(uState) do uState[k]=nil end
+end
 
 local language=mobile and G.getSupported and G.getSupported().glsl3 and "#pragma language glsl3\n" or ""
 local function releaseObj(o)
@@ -34,8 +47,12 @@ local function setup()
     if not ok then
         releaseObj(gather);releaseObj(lens);releaseObj(A.floor);releaseObj(shader)
         gather,lens,A.floor,shader=nil,nil,nil,nil
+        hasCache={}
+        resetState()
         error(err,0)
     end
+    hasCache={}
+    resetState()
 end
 
 local function mesh(shape)
@@ -50,7 +67,11 @@ function A.project(x,y,z)
 end
 
 local function send(sh,name,...)
-    if sh:hasUniform(name) then sh:send(name,...) end
+    local caps=hasCache[sh]
+    if not caps then caps={};hasCache[sh]=caps end
+    local ok=caps[name]
+    if ok==nil then ok=sh:hasUniform(name) and true or false;caps[name]=ok end
+    if ok then sh:send(name,...) end
 end
 
 -- Each tree, tuft and stone has a fixed placement. Send all the copies
@@ -76,7 +97,10 @@ local function batch(list,own)
     return batches
 end
 local function models(list,shadow)
-    shader:send("shadowPass",shadow)
+    if uState.shadowPass~=shadow then
+        shader:send("shadowPass",shadow)
+        uState.shadowPass=shadow
+    end
     for _,q in ipairs(list) do
         if not shadow or q.cast then
             if q.count then
@@ -118,7 +142,7 @@ local function build(name)
         local cast=options.cast~=false
         local m=shapes[cast][form]
         if not m then m=own(mesh(form));shapes[cast][form]=m end
-        local t=options.tint or {1,1,1}
+        local t=options.tint or defaultTint
         list[#list+1]={mesh=m,site={x,options.y or 0,z,0},
             pose={size,size*(options.tall or 1),options.turn or 0,0},
             tone={t[1],t[2],t[3],not mobile and options.sway or 0},contact=options.contact,cast=cast}
@@ -203,8 +227,9 @@ local function build(name)
         G.setShader(shader)
         scene.light=venue.light
         shader:send("toLight",venue.light)
-        shader:send("mapArea",venue.map or {-15,1,30,30})
+        shader:send("mapArea",venue.map or defaultMap)
         send(shader,"moment",0)
+        uState.moment=0
         G.scale(mapSize,mapSize)
         models(scene.list,true)
     end)
@@ -257,11 +282,14 @@ function A.open(name)
 end
 
 local function uniforms(scene,scale,ox,oy,time)
-    shader:send("moment",time)
+    if uState.moment~=time then
+        shader:send("moment",time)
+        uState.moment=time
+    end
     if boundScene~=scene then
         local v=scene.venue
         shader:send("toLight",v.light)
-        shader:send("mapArea",v.map or {-15,1,30,30})
+        shader:send("mapArea",v.map or defaultMap)
         shader:send("heights",scene.map)
         shader:send("floorArt",scene.floor)
         shader:send("floorArea",scene.area)
@@ -270,14 +298,19 @@ local function uniforms(scene,scale,ox,oy,time)
         shader:send("bounceColor",v.bounce)
         shader:send("hazeColor",v.hazeColor)
         shader:send("haze",v.haze)
-        shader:send("focus",v.focus or {12.5,36,2.6,4.0})
+        shader:send("focus",v.focus or defaultFocus)
         send(shader,"zenith",v.zenith or v.hazeColor)
-        send(shader,"mossColor",v.moss or {.38,.46,.21})
+        send(shader,"mossColor",v.moss or defaultMoss)
         send(shader,"lichen",v.lichen or 1)
-        send(shader,"cloudColor",v.cloud or {1,1,1})
+        send(shader,"cloudColor",v.cloud or defaultCloud)
         boundScene=scene
     end
-    shader:send("lens",{A.focal*scale,oy+A.horizon*scale,ox+A.W/2*scale,A.eye})
+    local l1,l2,l3,l4=A.focal*scale,oy+A.horizon*scale,ox+A.W/2*scale,A.eye
+    if uState.l1~=l1 or uState.l2~=l2 or uState.l3~=l3 or uState.l4~=l4 then
+        lensVec[1],lensVec[2],lensVec[3],lensVec[4]=l1,l2,l3,l4
+        shader:send("lens",lensVec)
+        uState.l1,uState.l2,uState.l3,uState.l4=l1,l2,l3,l4
+    end
 end
 
 -- Limit the multisampled backdrop to a 1080p safe area on dense displays.
@@ -285,8 +318,76 @@ end
 local daylight={0,0,0}
 local function releaseSheet()
     if not sheet then return end
-    for _,canvas in ipairs({sheet.raw,sheet.half,sheet.view}) do releaseObj(canvas) end
+    releaseObj(sheet.raw);releaseObj(sheet.half);releaseObj(sheet.view)
     sheet=nil
+    uState.soft=nil
+end
+local function makeSheet(w,h,hw,hh)
+    local raw,half,view
+    local ok,err=pcall(function()
+        raw=G.newCanvas(w,h,{dpiscale=1,msaa=mobile and 0 or 4})
+        half=G.newCanvas(hw,hh,{dpiscale=1})
+        view=G.newCanvas(w,h,{dpiscale=1})
+        raw:setFilter("linear","linear")
+        half:setFilter("linear","linear")
+        view:setFilter("linear","linear")
+    end)
+    if not ok then
+        releaseObj(raw);releaseObj(half);releaseObj(view)
+        error(err,0)
+    end
+    return {raw=raw,rawTarget={raw,depth=true},half=half,view=view,w=w,h=h,hw=hw,hh=hh}
+end
+local function drawInner(scene,w,h,scale,ox,oy,moment,same,shade)
+    reset()
+    if not sheet or sheet.w~=w or sheet.h~=h then
+        releaseSheet()
+        sheet=makeSheet(w,h,math.ceil(w/2),math.ceil(h/2))
+    end
+    if not same then
+        G.setCanvas(sheet.rawTarget)
+        local back=scene.venue.hazeColor
+        G.clear(back[1],back[2],back[3],1,0,1)
+        G.setDepthMode("less",true)
+        G.setShader(shader)
+        uniforms(scene,scale,ox,oy,moment)
+        models(scene.list,false)
+        reset()
+        G.setCanvas(sheet.half)
+        G.setShader(gather)
+        local sx,sy=8.5*scale/w,8.5*scale/h
+        if uState.sx~=sx or uState.sy~=sy then
+            strideVec[1],strideVec[2]=sx,sy
+            gather:send("stride",strideVec)
+            uState.sx,uState.sy=sx,sy
+        end
+        G.draw(sheet.raw,0,0,0,sheet.hw/w,sheet.hh/h)
+        sheet.scene,sheet.scale,sheet.ox,sheet.oy,sheet.moment=scene,scale,ox,oy,moment
+    end
+    -- A change of hour only affects this last pass. The clock reuses its
+    -- colour table, so keep the three values that were actually drawn.
+    G.setCanvas(sheet.view)
+    G.setShader(lens)
+    local v=scene.venue
+    if uState.soft~=sheet.half then
+        send(lens,"soft",sheet.half)
+        uState.soft=sheet.half
+    end
+    local warmth=v.warmth or defaultWarmth
+    if uState.warmth~=warmth then
+        send(lens,"warmth",warmth)
+        uState.warmth=warmth
+    end
+    if uState.sr~=shade[1] or uState.sg~=shade[2] or uState.sb~=shade[3] then
+        send(lens,"shade",shade)
+        uState.sr,uState.sg,uState.sb=shade[1],shade[2],shade[3]
+    end
+    local vig=v.vignette or .34
+    if uState.vig~=vig then
+        send(lens,"vignette",vig)
+        uState.vig=vig
+    end
+    G.draw(sheet.raw)
 end
 function A.draw(w,h,scale,ox,oy,time,shade)
     local scene=open
@@ -302,50 +403,7 @@ function A.draw(w,h,scale,ox,oy,time,shade)
     shade=shade or daylight
     if same and sheet.r==shade[1] and sheet.g==shade[2] and sheet.b==shade[3] then return sheet.view end
     G.push("all")
-    local ok,err=pcall(function()
-        reset()
-        if not sheet or sheet.w~=w or sheet.h~=h then
-            releaseSheet()
-            local raw,half,view
-            local hw,hh=math.ceil(w/2),math.ceil(h/2)
-            local cok,cerr=pcall(function()
-                raw=G.newCanvas(w,h,{dpiscale=1,msaa=mobile and 0 or 4})
-                half=G.newCanvas(hw,hh,{dpiscale=1})
-                view=G.newCanvas(w,h,{dpiscale=1})
-                for _,canvas in ipairs({raw,half,view}) do canvas:setFilter("linear","linear") end
-            end)
-            if not cok then
-                releaseObj(raw);releaseObj(half);releaseObj(view)
-                error(cerr,0)
-            end
-            sheet={raw=raw,half=half,view=view,w=w,h=h,hw=hw,hh=hh}
-        end
-        if not same then
-            G.setCanvas({sheet.raw,depth=true})
-            local back=scene.venue.hazeColor
-            G.clear(back[1],back[2],back[3],1,0,1)
-            G.setDepthMode("less",true)
-            G.setShader(shader)
-            uniforms(scene,scale,ox,oy,moment)
-            models(scene.list,false)
-            reset()
-            G.setCanvas(sheet.half)
-            G.setShader(gather)
-            gather:send("stride",{8.5*scale/w,8.5*scale/h})
-            G.draw(sheet.raw,0,0,0,sheet.hw/w,sheet.hh/h)
-            sheet.scene,sheet.scale,sheet.ox,sheet.oy,sheet.moment=scene,scale,ox,oy,moment
-        end
-        -- A change of hour only affects this last pass. The clock reuses its
-        -- colour table, so keep the three values that were actually drawn.
-        G.setCanvas(sheet.view)
-        G.setShader(lens)
-        local v=scene.venue
-        send(lens,"soft",sheet.half)
-        send(lens,"warmth",v.warmth or {1.03,1.0,.96})
-        send(lens,"shade",shade)
-        send(lens,"vignette",v.vignette or .34)
-        G.draw(sheet.raw)
-    end)
+    local ok,err=pcall(drawInner,scene,w,h,scale,ox,oy,moment,same,shade)
     G.pop()
     if not ok then error(err,0) end
     sheet.r,sheet.g,sheet.b=shade[1],shade[2],shade[3]
@@ -360,6 +418,8 @@ function A.dispose()
     failed={}
     releaseObj(gather);releaseObj(lens);releaseObj(A.floor);releaseObj(shader)
     gather,lens,A.floor,shader=nil,nil,nil,nil
+    hasCache={}
+    resetState()
 end
 
 -- The row where something stands, given the row for level ground.

@@ -37,6 +37,9 @@ local cardMainPts={62,8,392,8,418,36,392,64,62,64}
 local cardDiaPts={62,-6,120,52,62,110,4,52}
 local scratchPts={0,0,0,0,0,0,0,0}
 local scratchCol={0,0,0,1}
+local lvStrings={}
+local hpCache={player={},enemy={}}
+local ppCache={}
 local outlines={}
 for i=0,7 do
     local a=i*math.pi/4
@@ -89,10 +92,27 @@ local function width(text,size,f,k,px)
     if cached[2] then return cached[1]*k+1,true end
     return cached[1]*size/12,false
 end
--- align: 0 starts at x, .5 centres on it, 1 ends there.
+local function lvText(lv)
+    local s=lvStrings[lv]
+    if not s then
+        s="Lv "..tostring(lv)
+        if type(lv)=="number" and lv>=0 and lv<=255 then lvStrings[lv]=s end
+    end
+    return s
+end
+local function hpText(side,cur,tot)
+    local c=hpCache[side]
+    if c.cur~=cur or c.tot~=tot then c.cur,c.tot,c.s=cur,tot,cur.."/"..tot end
+    return c.s
+end
+local function ppText(pp,most)
+    if ppCache.pp~=pp or ppCache.most~=most then ppCache.pp,ppCache.most,ppCache.s=pp,most,"PP "..pp.."/"..most end
+    return ppCache.s
+end
+-- align: 0 starts at x, .5 centres on it, 1 ends there. Returns unclipped width.
 local function label(text,x,y,size,align,limit,color)
     text=tostring(text)
-    if text=="" then return end
+    if text=="" then return 0 end
     local f,k,px=font(size)
     local w,ok=width(text,size,f,k,px)
     local fit=limit and min(1,limit/w) or 1
@@ -105,7 +125,7 @@ local function label(text,x,y,size,align,limit,color)
         G.scale(size/12*fit,size/12)
         GameFont.draw(text,0,0)
         G.pop()
-        return
+        return w
     end
     G.setFont(f)
     G.setColor(.02,.03,.07,.85)
@@ -118,6 +138,7 @@ local function label(text,x,y,size,align,limit,color)
     G.print(text,x,y,0,sx,sy)
     -- A second pass, half a unit over, makes the built-in font bold.
     G.print(text,x+.7,y,0,sx,sy)
+    return w
 end
 
 local function plate(points,color,line)
@@ -175,12 +196,12 @@ function C.card(st,side,edgeX,top,time)
     end
     local x=player and 130 or -384
     local name,limit=State.displayName(mon),164
-    label(name,x,13,20,0,limit)
+    local nameW=label(name,x,13,20,0,limit)
     local gender=mon.mon.gender or Pokemon.gender(mon.species,mon.mon.personality)
     local male=gender=="M" or gender=="male"
     local female=gender=="F" or gender=="female"
     if male or female then
-        local after=x+min(limit,(width(name,20)))+7
+        local after=x+min(limit,nameW)+7
         local r,g,b=.42,.68,1
         if female then r,g,b=1,.50,.62 end
         G.setColor(r,g,b)
@@ -195,14 +216,14 @@ function C.card(st,side,edgeX,top,time)
             G.line(after+1.4,30.2,after+8.6,30.2)
         end
     end
-    if Levels.visible(mon.mon,"battle."..side,mod.game) then
-        label("Lv "..tostring((pres and pres.displayLevel) or mon.mon.level),x+254,15,16,1)
+    if Levels.visible(mon.mon,player and "battle.player" or "battle.enemy",mod.game) then
+        label(lvText((pres and pres.displayLevel) or mon.mon.level),x+254,15,16,1)
     end
     label("HP",x,41,12,0,nil,goldColor)
     local r,g,b=.30,.88,.36
     if ratio<=.2 then r,g,b=.96,.28,.24 elseif ratio<=.5 then r,g,b=.98,.78,.22 end
     meter(x+30,43,146,11,ratio,r,g,b)
-    label(max(ratio>0 and 1 or 0,floor(hp+.5)).."/"..floor(maximum+.5),x+254,40,13,1,68)
+    label(hpText(side,max(ratio>0 and 1 or 0,floor(hp+.5)),floor(maximum+.5)),x+254,40,13,1,68)
     if player then
         label("EXP",x-6,69,11,0,nil,expColor)
         meter(x+30,72,status and 132 or 186,8,Anim.displayExpRatio(side,mon),.26,.80,.98)
@@ -291,6 +312,6 @@ function C.moves(st,x,y)
     G.setColor(color[1],color[2],color[3],1)
     G.polygon("fill",left-w+10,y-86,left-20,y-86,left-28,y-56,left-w+2,y-56)
     label(Types.name(kind),left-w+48,y-82,17,.5,88)
-    label("PP "..pp.."/"..most,left-w+40,y-40,17,.5,100,pp<=most/4 and lowPpColor or nil)
+    label(ppText(pp,most),left-w+40,y-40,17,.5,100,pp<=most/4 and lowPpColor or nil)
 end
 return C

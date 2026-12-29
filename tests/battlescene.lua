@@ -1733,4 +1733,275 @@ do
     assert(count>0,"missing palm coconut triangles")
 end
 
+-- Performance & cache-invalidation regression tests for battle scenes.
+do
+    -- 1. Arena dirty-checks uniforms and caches hasUniform without stale values
+    -- on camera move, in-place shade mutation, resize, venue switch, or dispose.
+    local sends,hasU={},0
+    local function countSend(_,name,value)
+        sends[name]=(sends[name] or 0)+1
+        if type(value)=="table" then
+            sends["last_"..name]={value[1],value[2],value[3],value[4]}
+        else
+            sends["last_"..name]=value
+        end
+    end
+    local ag=setmetatable({
+        getRendererInfo=function() return "OpenGL" end,
+        getSupported=function() return {instancing=true} end,
+        newCanvas=function(w,h) return {w=w,h=h,setFilter=noop,setMipmapFilter=noop,setWrap=noop,generateMipmaps=noop,release=noop} end,
+        newMesh=function() return {setVertexMap=noop,attachAttribute=noop,release=noop} end,
+        newShader=function()
+            return {hasUniform=function() hasU=hasU+1;return true end,send=countSend,release=noop}
+        end,
+    },{__index=function() return noop end})
+    local aloader=setmetatable({love={graphics=ag},require=function() return {} end},{__index=_G})
+    local A=setfenv(assert(loadfile("mods/papermon_battles/arena.lua")),aloader)({read=function() return "" end},module)
+    local shade={0,0,0}
+    assert(A.open("forest"))
+    A.draw(1280,720,1,0,0,1,shade)
+    sends,hasU={},0
+    -- Animated frame with unchanged camera, resize and daylight only sends moment.
+    A.draw(1280,720,1,0,0,2,shade)
+    assert(hasU==0,"arena queried hasUniform on steady animated frame")
+    assert(sends.moment==1,"arena missed moment update")
+    assert(not sends.lens and not sends.stride and not sends.shadowPass,"arena resent unchanged scene uniforms")
+    assert(not sends.soft and not sends.warmth and not sends.vignette and not sends.shade,"arena resent unchanged lens uniforms")
+    -- In-place shade mutation must re-send shade even with the same table ref.
+    shade[1],shade[2],shade[3]=.3,.2,.1
+    A.draw(1280,720,1,0,0,2,shade)
+    assert(sends.shade==1 and near(sends.last_shade[1],.3),"arena missed in-place shade mutation")
+    -- Camera offset invalidates lens; resize invalidates lens, stride and soft.
+    sends={}
+    A.draw(1280,720,1,5,0,3,shade)
+    assert(sends.lens==1 and sends.last_lens[3]==645,"arena missed camera move")
+    sends={}
+    A.draw(1920,1080,1.5,0,0,4,shade)
+    assert(sends.lens==1 and sends.soft==1 and not sends.stride,"arena missed proportional resize uniform invalidation")
+    sends={}
+    A.draw(1600,1200,1.25,0,0,5,shade)
+    assert(sends.lens==1 and sends.stride==1 and sends.soft==1,"arena missed aspect-change stride invalidation")
+    -- Venue switch updates warmth/vignette when venue differs.
+    assert(A.open("volcano"))
+    sends={}
+    A.draw(1600,1200,1.25,0,0,6,shade)
+    assert(sends.warmth==1 and sends.vignette==1,"arena missed venue lens switch")
+    A.dispose()
+
+    -- 2. Tween fast-paths t<=0 and t>=1, applies topRow draw range, and caches uniforms.
+    local tSends,tHasU,tShaderCalls,tGridDraws,tPoseDraws,tRange=0,0,0,0,0,nil
+    local aPose,bPose={getWidth=function() return 128 end,setFilter=noop,release=noop},
+        {getWidth=function() return 128 end,setFilter=noop,release=noop}
+    local gridObj={
+        setVertexMap=noop,setTexture=noop,release=noop,
+        setDrawRange=function(_,s,c) tRange={s,c} end,
+    }
+    local tg=setmetatable({
+        getCanvasFormats=function() return {rg16f=true,rgba16f=true} end,
+        setShader=function() tShaderCalls=tShaderCalls+1 end,
+        draw=function(obj)
+            if obj==gridObj then tGridDraws=tGridDraws+1 else tPoseDraws=tPoseDraws+1 end
+        end,
+        newCanvas=function(w) return {getWidth=function() return w end,setFilter=noop,release=noop} end,
+        newMesh=function() return gridObj end,
+        newShader=function()
+            return {
+                hasUniform=function() tHasU=tHasU+1;return true end,
+                send=function() tSends=tSends+1 end,
+                release=noop,
+            }
+        end,
+    },{__index=function() return noop end})
+    local T=setfenv(assert(loadfile("mods/papermon_battles/tween.lua")),setmetatable({love={graphics=tg}},{__index=_G}))({read=function() return "" end})
+    local solve,releaseSolve=T.solver()
+    local ways=T.ways()
+    tHasU,tSends,tShaderCalls=0,0,0
+    solve(aPose,bPose,ways,noop)
+    assert(tHasU==0,"tween queried hasUniform during solve")
+    assert(tSends<320,"tween did not skip redundant uniforms during solve: "..tSends)
+    tGridDraws,tPoseDraws,tShaderCalls=0,0,0
+    T.draw(aPose,bPose,ways,0,64)
+    T.draw(aPose,bPose,ways,1,64)
+    assert(tGridDraws==0 and tPoseDraws==2 and tShaderCalls==0,"tween ran MOVE shader at t=0 or t=1")
+    T.draw(aPose,bPose,ways,.5,64)
+    assert(tGridDraws==1 and tRange and tRange[1]==64*128*6+1 and tRange[2]==64*128*6,"tween missed topRow draw range")
+    T.draw(aPose,bPose,ways,.5,0)
+    assert(tRange[1]==1 and tRange[2]==128*128*6,"tween did not restore full draw range")
+    releaseSolve()
+    T.dispose()
+
+    -- 3. Size.boxRegion matches Size.box bit-for-bit and avoids GPU readback in animated.lua.
+    local Size=module("battlesize")
+    for _,dim in ipairs({{40,48},{39,43},{64,64},{95,77}}) do
+        local sw,sh=dim[1],dim[2]
+        local ox,oy=math.floor(64-sw*.5),128-sh
+        local function solid(sx,sy)
+            return sx>=4 and sx<sw-5 and sy>=3 and sy<sh-2 and ((sx+sy)%7~=0 or sy>sh-8)
+        end
+        local sheetData={
+            getPixel=function(_,x,y)
+                local sx,sy=x-sw,y-sh
+                return 1,1,1,(sx>=0 and sx<sw and sy>=0 and sy<sh and solid(sx,sy)) and 1 or 0
+            end,
+        }
+        local canvasData={
+            getDimensions=function() return 128,128 end,
+            mapPixel=function(_,fn)
+                for y=0,127 do for x=0,127 do
+                    local sx,sy=x-ox,y-oy
+                    local a=(sx>=0 and sx<sw and sy>=0 and sy<sh and solid(sx,sy)) and 1 or 0
+                    fn(x,y,1,1,1,a)
+                end end
+            end,
+        }
+        local bFull=Size.box(canvasData)
+        local bReg=Size.boxRegion(sheetData,sw,sh,sw,sh,ox,oy,128,128)
+        assert(bFull and bReg and bFull.w==bReg.w and bFull.h==bReg.h and bFull.foot==bReg.foot
+            and near(bFull.sink,bReg.sink) and #bFull.rests==#bReg.rests,"boxRegion mismatch for "..sw.."x"..sh)
+        for i=1,#bFull.rests do
+            assert(near(bFull.rests[i].x,bReg.rests[i].x) and bFull.rests[i].gap==bReg.rests[i].gap
+                and near(bFull.rests[i].wide,bReg.rests[i].wide),"boxRegion rest mismatch")
+        end
+    end
+    local readbacks=0
+    local animImg={getWidth=function() return 39 end,getHeight=function() return 43 end,
+        getDimensions=function() return 39,43 end,setFilter=noop,setWrap=noop,setViewport=noop,release=noop,
+        newImageData=function() readbacks=readbacks+1;error("unexpected GPU readback for frame sheet") end}
+    local animG=setmetatable({
+        getRendererInfo=function() return "OpenGL ES" end,
+        newImage=function() return animImg end,newQuad=function() return animImg end,newCanvas=function() return animImg end,
+    },{__index=function() return noop end})
+    local animLoader=setmetatable({
+        love={graphics=animG,timer={getTime=function() return 0 end},
+            filesystem={newFileData=function() return {release=noop} end},
+            image={newImageData=function() return {
+                getDimensions=function() return 39,43 end,
+                getPixel=function(_,x,y) return 1,1,1,(x>=4 and x<35 and y>=5 and y<40) and 1 or 0 end,
+                release=noop,
+            } end}},
+        require=function(n)
+            if n:match("pokemon$") then return {national=function(sp) return sp end,gender=function() return "M" end} end
+            return {picArgs=function(b,sp) return sp,false,0,b.mon end}
+        end,
+    },{__index=_G})
+    local animPacks={
+        entry=function() return {sprite={width=39,height=43,frames=1,columns=1,durations={8},loopStartFrame=0}} end,
+        read=function() return "png" end,
+    }
+    local animMod=setfenv(assert(loadfile("mods/papermon_battles/animated.lua")),animLoader)({packs=animPacks},function(n)
+        if n=="battlesize" then return Size end
+        return {}
+    end)
+    assert(animMod.own.update({mon={}},25,0) and readbacks==0,"frame sheet still triggered GPU readback")
+    local v1=animMod.own.version
+    assert(animMod.own.update({mon={}},25,1) and animMod.own.version==v1,"held pose incremented version")
+    animMod.dispose()
+
+    -- 4. Battle uses shadowShader on grain=4 desktop layers and batched shadow meshes (0 ellipses).
+    local ellipses,shadowDraws,layerShadowDraws,bgDraws=0,0,0,1
+    local curSh
+    local bg=setmetatable({
+        getRendererInfo=function() return "OpenGL" end,
+        getCanvasFormats=function() return {depth24=true,rgba16f=true} end,
+        getSupported=function() return {instancing=true} end,
+        getStats=function(t) t=t or {};t.drawcalls=bgDraws;return t end,
+        getColor=function() return 1,1,1,1 end,
+        getShader=function() return curSh end,
+        setShader=function(s) curSh=s end,
+        getBlendMode=function() return "alpha","alphamultiply" end,
+        transformPoint=function() return 0,0 end,
+        ellipse=function() ellipses=ellipses+1;bgDraws=bgDraws+1 end,
+        draw=function()
+            bgDraws=bgDraws+1
+            if curSh and curSh._shadow then shadowDraws=shadowDraws+1 end
+            if curSh and curSh._layer and curSh._inkA and curSh._inkA>0 then layerShadowDraws=layerShadowDraws+1 end
+        end,
+        newCanvas=function(w,h,o)
+            local dpi=o and o.dpiscale or 1
+            return {getWidth=function() return w end,getHeight=function() return h end,
+                getDPIScale=function() return dpi end,setFilter=noop,getFilter=noop,release=noop}
+        end,
+        newImage=function() return {release=noop} end,
+        newMesh=function() return {setTexture=noop,setVertexMap=noop,release=noop} end,
+        newShader=function(src)
+            local obj={_shadow=src and src:find("#define SHADOW",1,true)~=nil,
+                _layer=src and not src:find("#define ",1,true),release=noop}
+            function obj:send(k,v) if k=="ink" and type(v)=="table" then self._inkA=v[4] end end
+            return obj
+        end,
+    },{__index=function() return noop end})
+    local bEnv=setmetatable({
+        love={graphics=bg,timer={getTime=function() return 0 end},
+            image={newImageData=function() return {setPixel=noop,release=noop} end},
+            math={newTransform=function() return {setMatrix=noop} end}},
+        require=function(n) return host[n:match("[^.]+$")] end,
+    },{__index=_G})
+    local composeCb
+    local bMod={
+        options={get=function() return true end},
+        hooks={wrap=function(_,_,fn) composeCb=fn;return function() composeCb=nil end end},
+        read=function(_,n) local f=assert(io.open("mods/papermon_battles/"..n,"r"));local s=f:read("*a");f:close();return s end,
+    }
+    local fakeBox={w=48,h=48,foot=0,sink=1,rests={{x=-10,gap=0,wide=8},{x=10,gap=1,wide=8}}}
+    local bMods={
+        arena={open=function() return true end,draw=function() return {getWidth=function() return 1280 end,getHeight=function() return 720 end} end,
+            stand=function(r) return r end,indoors=function() return true end,dispose=noop},
+        animated={grain=4,fps=30,frame=function() return 0 end,dispose=noop,
+            own={update=function() return false end},foe={update=function() return true end,box=fakeBox,full={image={}}}},
+        blackwhite={animated=function() return true end,scenic=function() return true end},
+        battlecards={begin=noop,card=noop,team=noop,commands=noop,moves=noop,message=noop,dispose=noop},
+        battlesize={foe={},own={},fit=function() return 3.2 end},
+        daylight=noop,arenaprops={dispose=noop},
+    }
+    local B=setfenv(assert(loadfile("mods/papermon_battles/battle.lua")),bEnv)(bMod,function(n) return bMods[n] end)
+    local saveMap,saveTerr,saveSt,savePres,saveHp,saveCenter,saveStage,saveElev,saveBallDraw=
+        host.map.current,host.bg.terrainId,host.ui._st,host.anim.present,host.anim.displayHpRatio,
+        host.ui.battlerSpriteCenter,host.anim.stage,host.pic_coords.elev,host.ball_open.draw
+    host.map.current="FR_PEWTER_CITY_GYM"
+    host.bg.terrainId=function() return 11 end
+    host.ball_open.draw=noop
+    local bst={player={mon={},species=25},enemy={mon={},species=25}}
+    host.ui._st=bst
+    host.anim.present=function() return {visible=true} end
+    host.anim.shownBattler=function(_,b) return b end
+    host.anim.displayHpRatio=function() return 1 end
+    host.ui.battlerSpriteCenter=function(_,_,pos) return pos.x,pos.y end
+    host.anim.stage=function() return {} end
+    host.pic_coords.elev={}
+    host.SafeArea.windowRect=function() return 0,0,1280,720 end
+    host.FaithfulRes.modeSerial=1
+    assert(B.prepare(bst))
+    host.bg.draw();host.anim.beginParticleFrame();host.anim.drawParticles(0,99)
+    host.ui.sidePic(false,false,25,0,false,0,bst.enemy.mon);bg.draw()
+    host.anim.drawParticles(201,999);host.ball_open.draw();host.ui.voiceoverDim()
+    assert(composeCb(noop,nil,{ww=1280,wh=720,uiCanvas={getFilter=noop,setFilter=noop,getDPIScale=function() return 1 end}})==true)
+    assert(shadowDraws>=1 and layerShadowDraws==0,"grain=4 desktop shadow fell back to layerShader")
+    assert(ellipses==0,"ground shadows still used per-ellipse draw calls: "..ellipses)
+    B.leave();B.dispose()
+    host.map.current,host.bg.terrainId,host.ui._st,host.anim.present,host.anim.displayHpRatio,
+        host.ui.battlerSpriteCenter,host.anim.stage,host.pic_coords.elev,host.ball_open.draw=
+        saveMap,saveTerr,saveSt,savePres,saveHp,saveCenter,saveStage,saveElev,saveBallDraw
+
+    -- 5. CrystalVenues.forState caches steady queries and invalidates on any state change.
+    local CV=setfenv(assert(loadfile("mods/papermon_battles/crystalvenues.lua")),setmetatable({require=function() return {} end},{__index=_G}))()
+    local coll=0x10
+    local cvSt={
+        game={world={map={id="ROUTE_29",def={environment="ROUTE",tileset="TILESET_JOHTO"}},
+            playerState="normal",playerCollision=function() return coll end}},
+        battle={battleType=0},
+    }
+    assert(CV.forState(cvSt)=="tallgrass")
+    assert(CV.forState(cvSt)=="tallgrass")
+    coll=0x00
+    assert(CV.forState(cvSt)=="route","crystalvenues cache missed collision change")
+    cvSt.game.world.playerState="surf"
+    assert(CV.forState(cvSt)=="pond","crystalvenues cache missed surf state change")
+    cvSt.game.world.playerState="normal"
+    cvSt.battle.battleType=8
+    assert(CV.forState(cvSt)=="forest","crystalvenues cache missed tree battleType change")
+    cvSt.battle.battleType=0
+    cvSt.game.world.map.id="VIOLET_GYM"
+    assert(CV.forState(cvSt)=="gym.flying","crystalvenues cache missed map change")
+end
+
 print("battle scenes passed")

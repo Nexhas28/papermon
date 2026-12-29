@@ -208,6 +208,8 @@ local function isWater(coll)
     return hi==0x3 or hi==0xc or (hi==0x2 and (b%4)~=3)
 end
 
+local optsScratch={}
+local lastMap,lastEnv,lastTile,lastSurf,lastFish,lastGrass,lastTree,lastContest,lastVenue
 function CV.forState(st)
     local world=type(st)=="table" and type(st.game)=="table" and st.game.world or nil
     local map=type(world)=="table" and world.map or nil
@@ -230,9 +232,18 @@ function CV.forState(st)
     local contest=(type(st)=="table" and st.contest and true) or bt==BATTLETYPE_CONTEST or bt=="contest" or false
     local grass=isGrass(coll)
 
-    return CV.venue(mapId,env,tileset,{
-        surfing=surfing,fishing=fishing,grass=grass,tree=tree,contest=contest,
-    })
+    if lastVenue~=nil and mapId==lastMap and env==lastEnv and tileset==lastTile
+            and surfing==lastSurf and fishing==lastFish and grass==lastGrass
+            and tree==lastTree and contest==lastContest then
+        return lastVenue
+    end
+
+    optsScratch.surfing,optsScratch.fishing,optsScratch.grass,optsScratch.tree,optsScratch.contest=
+        surfing,fishing,grass,tree,contest
+    lastMap,lastEnv,lastTile,lastSurf,lastFish,lastGrass,lastTree,lastContest=
+        mapId,env,tileset,surfing,fishing,grass,tree,contest
+    lastVenue=CV.venue(mapId,env,tileset,optsScratch)
+    return lastVenue
 end
 
 return CV
