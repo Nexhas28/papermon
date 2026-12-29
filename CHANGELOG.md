@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.14.1
+
+- Fixed visual glitches in Pokémon Crystal 3D battles: removed trailing smears behind moving Pokémon and trainers, removed solid white boxes around original trainer and Pokémon sprites (while keeping interior details like shirts and highlights), smoothed the opponent slide-in during battle intros, and anchored the party Poké Ball tray onto its navy plate. (@Nexhas28)
+- Improved performance across FireRed and LeafGreen overworlds with faster shadow, lighting, reflection, water, scenery, and terrain rendering plus much lower memory churn while walking and standing still, with no change to how the game looks. (@Nexhas28)
+- Improved Pokémon Crystal overworld performance both frame-to-frame and while loading maps—especially in interiors, caves, and towns at night—by cutting redundant graphics work and caching still lighting passes, keeping the exact same visuals. (@Nexhas28)
+- Made 3D Battle Scenes run smoother and load Pokémon faster by batching ground shadows, trimming redundant graphics updates and sprite readbacks, and optimizing smooth animation blending without changing the visual quality. (@Nexhas28)
+
 ## 1.14.0
 
 - Battle Scenes now supports Pokémon Crystal across Johto and Kanto, with 3D arenas for all Johto and Kanto gyms, the Indigo Plateau Elite Four and Champion, Ruins of Alph, Sprout Tower, Tin Tower, Burned Tower, Ice Path and Mt. Silver, following Crystal’s time of day and supporting both animated and original sprites. (@Nexhas28)
