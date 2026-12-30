@@ -29,6 +29,8 @@ end
 - It returns Papermon's own canvas, the size of the field. The next view or field frame draws over it, so draw or copy it first.
 - It returns `nil` while Papermon is not the 3D field that is on (the Original and HGSS views included), before the field has drawn once, without a depth buffer, on GPUs that use the compact renderer, or when the view fails. A failure is logged once.
 - `project(x, y, lift)` gives where a figure standing on cell `(x, y)` has its feet in the last view that finished drawing: `u` and `v` as fractions of the image, and `size`, one tile as a fraction of the image height. `lift` raises the point by that many tiles. It gives `nil` before a view, and after a view that failed.
+- If `view.depth` exists, call `local depth, clipScale = view.depth()` after a successful draw. It returns nothing without a current view. The canvas belongs to Papermon. Only sample it, and only until the next draw attempt, field frame or invalidation.
+  - Sample the red channel at the same UVs as the image. Compare `2 * sample.r - 1` with `-clipScale * d / w`, where `d` is camera depth in tiles increasing towards the viewer and `w` is the perspective divisor. Smaller values are nearer.
 - `api.tilt` and `api.turn` are `true`: the view takes `pitch` and `fov`, and `yaw`.
 - A view leaves out the player, people, the host's field overlay and the weather. It keeps the time of day.
 - Drawing costs about one field frame, and a taller view can load more of the map the first time. Draw every frame while your camera moves, then keep the image.
