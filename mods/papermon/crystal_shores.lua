@@ -1,7 +1,7 @@
 -- Water, currents, decks and piers on the outdoor Crystal maps. Water keeps
 -- its own place on the live sheet, so the host's ripples run across it.
 local _,module=...
-local Parts=module("parts")
+local Parts,Grid=module("parts"),module("crystal_grid")
 local S={}
 
 -- The surface lies three pixels below the paths.
@@ -66,49 +66,55 @@ function S.kind(f,x,z)
 end
 local wet={water=true,rail=true,pile=true}
 
--- Look one tile past the edge, into the map joined there. Returns nil when
--- nothing is joined, so an open sea has no wall along the end of the map.
-local sides={west={-1,0},east={1,0},north={0,-1},south={0,1}}
-function S.beyond(f,x,z)
+-- Connections are in 32-pixel blocks. Place direct neighbours first, then
+-- their neighbours, which can fill a corner or the overhang of a short map.
+local sides={"west","east","north","south"}
+local function connected(f)
     local g=f.g
     local maps=g.world and g.world.maps
-    if not maps then return end
-    local conns=g.def and g.def.connections
-    if not conns then return end
-    for name,d in pairs(sides) do
-        local out=d[1]<0 and x<0 or d[1]>0 and x>=f.w or d[2]<0 and z<0 or d[2]>0 and z>=f.h
-        local link=out and conns[name]
-        local id=link and (link.mapId or link.map)
-        local def=id and maps[id]
-        if type(def)=="table" and def.width and def.height then
-            local shift=(link.offset or 0)*4
-            local u,v
-            if d[1]~=0 then u,v=x<0 and def.width*4+x or x-f.w,z-shift
-            else u,v=x-shift,z<0 and def.height*4+z or z-f.h end
-            if g.sampleRaw then
-                local a,b,c,e,coll=g:sampleRaw(id,floor(u/2),floor(v/2))
-                if a then
-                    local sea=seas[def.tileset]
-                    if not sea then return "land" end
-                    local q=u%2+2*(v%2)
-                    local t=q==0 and a or q==1 and b or q==2 and c or e
-                    return classify(sea,t,coll) or "land"
-                end
-            else
-                local signature=g:sample(id,floor(u/2),floor(v/2))
-                if signature then
-                    local a,b,c,e,coll=signature:match("^(%d+),(%d+),(%d+),(%d+),(%d+)$")
-                    if a then
-                        local sea=seas[def.tileset]
-                        if not sea then return "land" end
-                        local q=u%2+2*(v%2)
-                        local t=tonumber(q==0 and a or q==1 and b or q==2 and c or e)
-                        return classify(sea,t,tonumber(coll)) or "land"
-                    end
-                end
+    if not maps or not g.def or not next(g.def.connections or none) then return none end
+    local out,seen={},{}
+    if g.id then seen[g.id]=true end
+    local function add(def,x,z,w,h)
+        local links=def.connections or none
+        for _,side in ipairs(sides) do
+            local link=links[side]
+            local id=link and (link.mapId or link.map)
+            local other=id and maps[id]
+            if other and not seen[id] and other.width and other.height then
+                local W,H,offset=other.width*4,other.height*4,(link.offset or 0)*4
+                local dx=side=="west" and -W or side=="east" and w or offset
+                local dz=side=="north" and -H or side=="south" and h or offset
+                out[#out+1]={id=id,def=other,x=x+dx,z=z+dz,w=W,h=H}
+                seen[id]=true
             end
         end
     end
+    add(g.def,0,0,f.w,f.h)
+    for i=1,#out do
+        local n=out[i]
+        add(n.def,n.x,n.z,n.w,n.h)
+    end
+    return out
+end
+
+local function across(f,x,z)
+    f.neighbours=f.neighbours or connected(f)
+    for _,n in ipairs(f.neighbours) do
+        local u,v=x-n.x,z-n.z
+        if u>=0 and v>=0 and u<n.w and v<n.h then
+            return n.def.tileset,f.g:sampleLive(n.id,floor(u/2),floor(v/2))
+        end
+    end
+end
+function S.beyond(f,x,z)
+    local ts,a,b,c,d,coll=across(f,x,z)
+    if not a then return end
+    -- All offsets are whole blocks, so the quadrant is unchanged.
+    local q=x%2+2*(z%2)
+    local t=q==0 and a or q==1 and b or q==2 and c or d
+    local sea=seas[ts]
+    return sea and classify(sea,t,coll) or "land",t,ts,coll
 end
 
 function S.wet(f,x,z)
@@ -116,12 +122,64 @@ function S.wet(f,x,z)
     local kind
     if inside then kind=S.kind(f,x,z) else kind=S.beyond(f,x,z) end
     if not inside and not kind then return nil end
-    return wet[kind] or false
+    return wet[kind] or false,kind
+end
+
+-- Host feet are at (8,16) in a 16-pixel cell. Blend the heights at the
+-- ends of a step, retaining only this small table after the mesh is uploaded.
+function S.interpolate(w,h,heights,padding)
+    local pad=padding or 0
+    return function(wx,wz)
+        local x=math.max(0,math.min(w-1,(wx-8)/16+pad))
+        local z=math.max(0,math.min(h-1,(wz-16)/16+pad))
+        local i,j=floor(x),floor(z)
+        local k,dx,dz=j*w+i,x-i,z-j
+        local a,b=heights[k] or 0,heights[k+1] or 0
+        local c,d=heights[k+w] or 0,heights[k+w+1] or 0
+        return (a+(b-a)*dx)*(1-dz)+(c+(d-c)*dx)*dz
+    end
+end
+
+-- Mixed shore cells can be surfed even where one corner is a dry stone.
+-- Conversely the hull in the port has water collision but no water surface.
+local function depth(sea,a,b,c,d)
+    if not sea then return end
+    local t=sea.surface
+    if t[a] or t[b] or t[c] or t[d] then return S.low end
+end
+function S.lift(f)
+    local w,h=f.g.w,f.g.h
+    local heights,stride={},w+2
+    for z=0,h-1 do
+        for x=0,w-1 do
+            local c=f.cells[z*w+x]
+            if c and c.water then
+                local t=c.tiles
+                heights[(z+1)*stride+x+1]=depth(f.sea,t[1],t[2],t[3],t[4])
+            end
+        end
+    end
+    -- Include a one-cell margin, so the same crossing has the same height
+    -- on either side of the change of map coordinates.
+    local function edge(x,z)
+        local ts,a,b,c,d,coll=across(f,x*2,z*2)
+        local k=(z+1)*stride+x+1
+        if not a then
+            local i,j=math.max(0,math.min(w-1,x)),math.max(0,math.min(h-1,z))
+            heights[k]=heights[(j+1)*stride+i+1]
+        elseif Grid.permission(coll)=="water" then
+            heights[k]=depth(seas[ts],a,b,c,d)
+        end
+    end
+    for x=-1,w do edge(x,-1);edge(x,h) end
+    for z=0,h-1 do edge(-1,z);edge(w,z) end
+    if next(heights) then return S.interpolate(stride,h+2,heights,1) end
 end
 
 local function pilePost(p,x,v,low)
+    p:top(x,x+1.5,v,v+1.5,0,x,v+3,1,1,1)
     p:front(x,x+1.5,low,0,v+1.5,x,v+3,1,4,.95)
-    p:plane(p:pt(x+1.5,0,v),p:pt(x+1.5,0,v+1.5),p:pt(x+1.5,low,v+1.5),p:pt(x+1.5,low,v),x,v+3,1,4,.7)
+    p:plane(p:pt(x+1.5,0,v+1.5),p:pt(x+1.5,0,v),p:pt(x+1.5,low,v),p:pt(x+1.5,low,v+1.5),x,v+3,1,4,.7)
     p:plane(p:pt(x,0,v),p:pt(x,0,v+1.5),p:pt(x,low,v+1.5),p:pt(x,low,v),x,v+3,1,4,.7)
 end
 
@@ -158,60 +216,49 @@ local function surface(p,u,v,kind,coll,tx,tz)
     end
 end
 
--- The outer row or column of a dry tile, continued down to the water. A
--- south-facing bank is the only one drawn at full height on screen.
-local function bank(p,x,z,dx,dz,inside,light)
-    local l,t=x*8,z*8
-    local low=S.low
-    -- Take the swatch from this side of the map edge.
-    local sx,sz=inside and l+dx*8 or l,inside and t+dz*8 or t
-    if dz<0 then
-        p:plane(p:pt(l,0,t),p:pt(l+8,0,t),p:pt(l+8,low,t),p:pt(l,low,t),sx,sz+(inside and 7 or 0),8,1,light)
-    elseif dx<0 then
-        p:plane(p:pt(l,0,t+8),p:pt(l,0,t),p:pt(l,low,t),p:pt(l,low,t+8),sx+(inside and 7 or 0),sz,1,8,light)
-    else
-        p:plane(p:pt(l+8,0,t),p:pt(l+8,0,t+8),p:pt(l+8,low,t+8),p:pt(l+8,low,t),sx+(inside and 0 or 7),sz,1,8,light)
-    end
-end
-
--- Past an open edge the host's border lies level with the paths. Close the
--- step with the water's own outer pixels, so its ripples carry on up it.
--- The light makes up for the shader's shade on walls that face sideways.
-local function skirt(m,p,x,z,dx,dz)
+-- Face the water, carrying the dry tile's last row or column down the bank.
+-- At map seams the dry tile can belong to a different sheet. A negative
+-- sample width borrows pixels from the water side instead.
+local function bank(p,x,z,dx,dz,width,light)
     local l,t,low=x*8,z*8,S.low
-    if dz<0 then
-        p:plane(p:pt(l,0,t),p:pt(l+8,0,t),p:pt(l+8,low,t),p:pt(l,low,t),l,t,8,2,1)
+    if dz~=0 then
+        local e=dz<0 and t or t+8
+        local a,b=dz<0 and l or l+8,dz<0 and l+8 or l
+        p:plane(p:pt(a,0,e),p:pt(b,0,e),p:pt(b,low,e),p:pt(a,low,e),a,e,b-a,dz*width,light)
     else
         local e=dx<0 and l or l+8
-        local a,b=dx<0 and t+8 or t,dx<0 and t or t+8
-        local u,v=e/16,t/16
-        local U=(dx<0 and l+2 or l+6)/16
-        local box={math.min(u,U),v,math.max(u,U),v+.5}
-        local A,B,C,D=p:pt(e,0,a),p:pt(e,0,b),p:pt(e,low,b),p:pt(e,low,a)
-        m:tri(A,B,C,u,a/16,u,b/16,U,b/16,1.22,nil,nil,box)
-        m:tri(A,C,D,u,a/16,U,b/16,U,a/16,1.22,nil,nil,box)
+        local a,b=dx<0 and t or t+8,dx<0 and t+8 or t
+        p:plane(p:pt(e,0,a),p:pt(e,low,a),p:pt(e,low,b),p:pt(e,0,b),e,a,dx*width,b-a,light)
     end
 end
 
--- A low kerb marks the open side of a bridge or pier.
-local function kerb(p,x,z,dx,dz)
+-- Keep the raised strips on the deck. At a corner, stop the horizontal
+-- strip at the side strip to avoid two overlapping tops.
+local function kerb(p,x,z,dx,dz,west,east)
     local l,t=x*8,z*8
     local X,Z,Y=l+8,t+8,1.6
+    local u,v,w,h
     if dx~=0 then
-        local a=dx<0 and l or X-1.5
-        p:top(a,a+1.5,t,Z,Y,dx<0 and l or X-1,t,1,8,.92)
-        local inner=dx<0 and a+1.5 or a
-        p:plane(p:pt(inner,Y,Z),p:pt(inner,Y,t),p:pt(inner,0,t),p:pt(inner,0,Z),dx<0 and l or X-1,t,1,8,.68)
-        p:front(a,a+1.5,0,Y,Z,dx<0 and l or X-1,Z-1,1,1,.8)
+        u,v,w,h=dx<0 and l or X-1,t,1,8
+        l=dx<0 and l or X-1.5
+        X=l+1.5
     else
-        local a=dz<0 and t or Z-1.5
-        p:top(l,X,a,a+1.5,Y,l,dz<0 and t or Z-1,8,1,.92)
-        p:front(l,X,0,Y,a+1.5,l,dz<0 and t or Z-1,8,1,.72)
+        v,h=dz<0 and t or Z-1,1
+        t=dz<0 and t or Z-1.5
+        Z=t+1.5
+        if west then l=l+1.5 end
+        if east then X=X-1.5 end
+        u,w=l,X-l
     end
+    p:top(l,X,t,Z,Y,u,v,w,h,.92)
+    p:front(l,X,0,Y,Z,u,v+h-1,w,1,.8)
+    p:plane(p:pt(X,Y,t),p:pt(l,Y,t),p:pt(l,0,t),p:pt(X,0,t),u+w,v,-w,1,.72)
+    p:plane(p:pt(l,Y,Z),p:pt(l,0,Z),p:pt(l,0,t),p:pt(l,Y,t),u,v+h,1,-h,.68)
+    p:plane(p:pt(X,Y,t),p:pt(X,0,t),p:pt(X,0,Z),p:pt(X,Y,Z),u+w,v,-1,h,.68)
 end
 
-local deckDirs={{-1,0},{1,0},{0,1}}
-local bankDirs={{0,-1,.8},{-1,0,.68},{1,0,.62}}
+-- Place the side kerbs before fitting the north and south strips.
+local directions={{-1,0,.68},{1,0,.62},{0,-1,.8},{0,1,.92}}
 
 -- Draw every wet tile and the banks and decks around it. `taken` marks the
 -- tiles under a building. Returns what was found, for the tests.
@@ -226,6 +273,11 @@ function S.build(m,f,taken)
     end
     local p=Parts.at(m,nil,0,0)
     local fw,fh=f.w,f.h
+    -- The selected border belongs to the current map. Keep both versions
+    -- of the rim for a neighbour which can be seen with either border.
+    local edges=f.g.edgeMeshes
+    local dry=edges and Parts.at(edges.dry,nil,0,0) or not f.g.waterBorder and p
+    local sea=edges and Parts.at(edges.wet,nil,0,0) or f.g.waterBorder and p
     for z=0,fh-1 do
         local row=z*fw
         for x=0,fw-1 do
@@ -234,10 +286,13 @@ function S.build(m,f,taken)
                 count[kind]=count[kind]+1
                 if kind=="deck" then
                     -- A rail tile already draws the edge above it.
-                    for i=1,3 do
-                        local d=deckDirs[i]
-                        if S.wet(f,x+d[1],z+d[2]) and not (d[2]==1 and S.kind(f,x,z+1)=="rail") then
-                            kerb(p,x,z,d[1],d[2])
+                    local west,east
+                    for i=1,#directions do
+                        local d=directions[i]
+                        local water,nextKind=S.wet(f,x+d[1],z+d[2])
+                        if water and not (d[2]==1 and nextKind=="rail") then
+                            kerb(p,x,z,d[1],d[2],west,east)
+                            if d[1]<0 then west=true elseif d[1]>0 then east=true end
                             count.kerb=count.kerb+1
                         end
                     end
@@ -247,20 +302,32 @@ function S.build(m,f,taken)
                     else
                         surface(p,x*8,z*8,kind,f.cell(x,z).coll,x,z)
                     end
-                    for i=1,3 do
-                        local d=bankDirs[i]
-                        local wetted=S.wet(f,x+d[1],z+d[2])
-                        if wetted==nil and kind~="pile" then
-                            skirt(m,p,x,z,d[1],d[2])
+                    for i=1,#directions do
+                        local d=directions[i]
+                        local u,v=x+d[1],z+d[2]
+                        local wetted=S.wet(f,u,v)
+                        if wetted==nil and dry then
+                            bank(dry,x,z,d[1],d[2],-2,d[2]<0 and 1 or 1.22)
                             count.skirt=count.skirt+1
                         elseif wetted==false then
-                            bank(p,x,z,d[1],d[2],f.tile(x+d[1],z+d[2])~=nil,d[3])
+                            bank(p,x,z,d[1],d[2],f.tile(u,v) and 1 or -1,d[3])
                             count.bank=count.bank+1
                         end
                     end
                 end
             end
         end
+    end
+    if sea then
+        -- Water fill continues the sea at its own level. Only the dry
+        -- sections of an unconnected edge need a wall down to that level.
+        local function step(x,z,dx,dz,light)
+            if not S.wet(f,x,z) and not S.beyond(f,x+dx,z+dz) then
+                bank(sea,x+dx,z+dz,-dx,-dz,1,light)
+            end
+        end
+        for x=0,fw-1 do step(x,0,0,-1,.92);step(x,fh-1,0,1,.8) end
+        for z=0,fh-1 do step(0,z,-1,0,.62);step(fw-1,z,1,0,.68) end
     end
     return count
 end

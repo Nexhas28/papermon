@@ -23,6 +23,11 @@ extern highp float moment;
 extern highp vec2 worldOffset;
 extern highp vec2 resolution;
 extern highp vec4 camera; // sin, cos, pixels per cell, inverse distance
+#ifdef SURVEY
+extern highp float depthScale;
+#else
+const highp float depthScale=.018;
+#endif
 // A battle view turned about its centre: sin, 1-cos (unset: not turned).
 extern highp vec2 viewTurn;
 highp vec2 turned(highp vec2 d) {
@@ -293,7 +298,7 @@ vec4 position(mat4 tp,vec4 vertex) {
     vec2 projected=vec2(d.x, d.y*camera.x-elevation*camera.y);
     // Scale the whole frame at its feet. Keep upright plane depth for
     // occlusion, with affine sprite UVs even at the edge of the DS lens.
-    float clipDepth=-depth*.018;
+    float clipDepth=-depth*depthScale;
     if (livePose) {
         float foot=SampleRect.z;
 #ifdef MIRROR_PASS
@@ -304,7 +309,7 @@ vec4 position(mat4 tp,vec4 vertex) {
 #ifdef MIRROR_PASS
         // Sort the reflected billboard at its feet. Otherwise its head
         // recedes behind the underside of the same elevated walkway.
-        clipDepth=-footDepth*.018;
+        clipDepth=-footDepth*depthScale;
 #else
         clipDepth*=footK/k;
 #endif

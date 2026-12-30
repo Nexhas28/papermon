@@ -8,13 +8,14 @@ attribute vec3 Pigment;
 extern highp vec4 camera;
 extern highp vec2 centre;
 extern highp vec2 focus;
+extern highp float depthScale;
 vec4 position(mat4 tp,vec4 vertex) {
     vec3 p=vertex.xyz-vec3(focus.x,0.,focus.y);
     float d=p.z*camera.y+p.y*camera.x;
     float k=1.-d*camera.w;
     vec2 offset=vec2(p.x,p.z*camera.x-p.y*camera.y)*camera.z;
     vec4 clip=tp*vec4(centre*k+offset,0.,k);
-    clip.z=-d*.025;
+    clip.z=-d*depthScale;
     art=VertexTexCoord.xy;
     paint=Pigment*(1.-.18*abs(Surface.x)-.07*max(0.,-Surface.z));
     return clip;

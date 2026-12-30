@@ -100,6 +100,20 @@ ids[1]=5
 local live=Grid.new(world,"ALL")
 assert(live.map==world.map and live:cell(0,0).tiles[1]==81 and g:cell(0,0).tiles[1]==17)
 assert(live:sample("ALL",0,0)=="17,18,21,22,0")
+-- Terrain follows the actual shared edge. A second edit to the same block
+-- changes the picture again while the host's undo entry remains the same.
+assert(e:sampleLive("ALL",0,0)==81)
+assert(e:neighboursCurrent(world))
+ids[2]=6
+assert(e:neighboursCurrent(world),"unrelated edit rebuilt the neighbour")
+ids[2],ids[1]=2,6
+assert(not e:neighboursCurrent(world) and e:sampleLive("ALL",0,0)==97)
+assert(e:neighboursCurrent(world))
+world.map.blocks={0}
+local first,_,_,_,coll=e:sampleLive("ALL",0,0)
+assert(first==49 and coll==255,"block zero needs border art and wall collision")
+world.map.blocks=ids
+assert(not e:neighboursCurrent(world))
 ids[1]=1
 
 -- Darkness follows the header and Flash.

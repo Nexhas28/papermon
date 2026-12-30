@@ -101,6 +101,11 @@ end
 
 function Scene.build(g)
     local profile=Scene.profile(g)
+    if profile=="caves" and g.ts then
+        local i=g.border+1
+        local kind,height=Scene.borderKind(g.tileset,g.ts.blocks[i],g.ts.collision and g.ts.collision[i])
+        g.waterBorder,g.caveBorder=kind=="water",height
+    end
     local room=special(g)
     local result={profile=profile,matches={},fallback=false}
     local function try(build)
@@ -117,31 +122,92 @@ function Scene.build(g)
     return result
 end
 
--- The void beyond a map repeats one 32-pixel block of the host's border.
--- Known tree blocks grow the field's trees. Others stay flat.
+-- The host repeats a 32-pixel block. Preserve its live palette and animation
+-- while continuing the field's height and silhouettes over the boundary.
 Scene.patch=6
-local firs={TILESET_JOHTO=true,TILESET_JOHTO_MODERN=true,TILESET_BATTLE_TOWER_OUTSIDE=true}
-function Scene.border(image,tileset,block)
+local firs=set("JOHTO JOHTO_MODERN BATTLE_TOWER_OUTSIDE")
+local oaks=set("PARK FOREST")
+function Scene.borderKind(tileset,block,coll)
+    if not block then return "flat",0 end
+    if tileset=="TILESET_CAVE" or tileset=="TILESET_DARK_CAVE" then
+        if block[1]==12 and block[2]==13 and block[5]==28 and block[6]==29 then return "rocks",0 end
+        if block[1]==22 or block[1]==38 then return "shelf",module("crystal_elevation").rise end
+    elseif tileset=="TILESET_ICE_PATH" then
+        if block[1]==132 and block[2]==133 then return "iceberg",0 end
+        if block[1]==170 and block[2]==170 then return "shelf",module("crystal_elevation").rise end
+    end
+    if firs[tileset] and block[1]==30 and block[3]==30 then return "fir",0 end
+    if tileset=="TILESET_KANTO" and block[1]==64 and block[9]==64 then return "bush",0 end
+    if oaks[tileset] and block[1]==12 and block[2]==13 and block[3]==14 and block[4]==15 then return "oak",0 end
+    if block[1]==20 and coll and coll[1]==0x29 and coll[2]==0x29 and coll[3]==0x29 and coll[4]==0x29 then
+        return "water",module("crystal_shores").low
+    end
+    if tileset=="TILESET_TOWER" and block[1]==1 then return "void",module("crystal_land").voidHeight end
+    if landscape[tileset] and (block[1]==17 or block[1]==60) then
+        local height=module("crystal_land").borderHeight(tileset,block)
+        if height then return "cliff",height end
+    end
+    return "flat",0
+end
+
+local function cliff(p,h)
+    -- Connections and map edges are block aligned. Each exposed side
+    -- meets the lower paths at zero even if the whole next block is hidden.
+    p:top(0,32,0,32,h,0,0,32,32,1)
+    p:front(0,32,0,h,32,0,32-h,32,h,.88)
+    p:plane(p:pt(32,h,0),p:pt(0,h,0),p:pt(0,0,0),p:pt(32,0,0),0,0,32,h,.84)
+    p:plane(p:pt(0,h,0),p:pt(0,h,32),p:pt(0,0,32),p:pt(0,0,0),0,0,32,h,.8)
+    p:plane(p:pt(32,h,32),p:pt(32,h,0),p:pt(32,0,0),p:pt(32,0,32),0,0,32,h,.8)
+end
+
+-- Piece together a full 8px lawn tile from exposed grass around each
+-- silhouette. Repeating just its leftmost columns creates bright stripes.
+-- Rectangles are {x,z,width,height,sourceX,sourceZ} in the live block.
+local lawn={
+    fir={{0,0,2,8,0,0},{2,0,6,3,10,0},{2,3,6,1,1,0},{2,4,2,3,0,4},{4,4,4,3,0,0},{2,7,6,1,1,0}},
+    bush={{0,0,2,3,0,0},{0,3,2,5,14,1},{2,0,1,8,15,1},{3,0,2,8,14,13},
+        {5,0,1,8,14,13},{6,0,2,3,0,0},{6,3,2,5,14,1}},
+    TILESET_PARK={{0,0,3,8,0,16},{3,0,3,3,16,3},{3,3,3,5,3,17},{6,0,2,8,30,16}},
+    TILESET_FOREST={{0,0,1,8,0,24},{1,0,4,2,1,0},{1,2,4,3,2,29},{1,5,4,3,1,29},{5,0,3,8,29,24}}
+}
+local function grass(p,width,rects)
+    for z=0,31,8 do
+        for x=0,width-1,8 do
+            for _,r in ipairs(rects) do
+                local u,v=x+r[1],z+r[2]
+                p:top(u,u+r[3],v,v+r[4],0,r[5],r[6],r[3],r[4],1)
+            end
+        end
+    end
+end
+
+function Scene.border(image,tileset,block,coll)
     local m,cells=Mesh.new(image),{}
-    local tall=firs[tileset] and block[1]==30 and block[3]==30
-    local small=tileset=="TILESET_KANTO" and block[1]==64 and block[9]==64
-    local tree=(tall or small) and module("route").fixtures.tree
-    -- The two columns of clear lawn beside the crown, as {row,rows}. One flat
-    -- colour would leave a step where the grass of the map ends.
-    local lawn=small and {12,4} or {0,8}
+    local kind,height=Scene.borderKind(tileset,block,coll)
+    local tree=kind=="fir" and module("route").fixtures.tree
+    local props=(kind=="oak" or kind=="bush") and module("crystal_land").props
+    local size=(tree or kind=="bush") and 1 or 2
     for z=0,Scene.patch-1,2 do
-        for x=0,Scene.patch-1 do
+        for x=0,Scene.patch-1,size do
             local first=#m.indices
             local p=Parts.at(m,nil,x,z,x%2,0)
-            if tree then
-                for v=0,31,lawn[2] do
-                    for u=0,15,2 do p:top(u,u+2,v,v+lawn[2],0,0,lawn[1],2,lawn[2],1) end
+            if tree or props then
+                grass(p,size*16,lawn[kind] or lawn[tileset])
+                if tree then tree(p,true)
+                elseif kind=="oak" then props.oak(p,nil,12)
+                else
+                    props.bush(p,nil,12)
+                    props.bush(Parts.at(m,nil,x,z+1,x%2,1),nil,12)
                 end
-                tree(p,tall)
-                if small then tree(Parts.at(m,nil,x,z+1,x%2,1),false) end
-            else p:top(0,16,0,32,0,0,0,16,32,1) end
-            -- A cell is {x,z,start,count}, one column of two rows.
-            cells[#cells+1]={x,z,first+1,#m.indices-first}
+            elseif kind=="cliff" then cliff(p,height)
+            elseif kind=="rocks" then
+                local rocks=module("crystal_rocks")
+                for j=0,1 do
+                    for i=0,1 do rocks.boulder(m,x+i,z+j,i,j,1,1) end
+                end
+            elseif kind=="iceberg" then module("crystal_rocks").boulder(m,x,z,0,0,2,18/16)
+            else p:top(0,32,0,32,height,0,0,32,32,1) end
+            cells[#cells+1]={x,z,first+1,#m.indices-first,size}
         end
     end
     return m,cells

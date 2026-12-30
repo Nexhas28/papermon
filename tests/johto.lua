@@ -96,7 +96,7 @@ local function checkRouteProps(rows)
     assert(raised,"sign panel must sit inside rim")
     assert(peaks[0] and peaks[1] and peaks[0]~=peaks[1],"repeated ledge profile")
 end
-local function checkGeometry(rows,indices)
+local function checkGeometry(rows,indices,overhang)
     assert(#indices%3==0)
     for _,v in ipairs(rows) do
         assert(#v==16)
@@ -104,7 +104,7 @@ local function checkGeometry(rows,indices)
             local maxZ=roomHeight==12 and 12/math.sin(math.rad(48.68)) or roomHeight
             assert(v[1]>=0 and v[1]<=10 and v[2]>=0 and v[2]<3 and v[3]>=0 and v[3]<=maxZ+1e-6)
         elseif outdoor then
-            assert(v[1]>=-1 and v[1]<=14 and v[2]>=0 and v[2]<=59/16 and v[3]>=0 and v[3]<=6)
+            assert(v[1]>=-1 and v[1]<=14 and v[2]>=0 and v[2]<=59/16 and v[3]>=0 and v[3]<=6+(overhang or 0))
             peak=math.max(peak,v[2])
         elseif v[1]>=7 and v[3]<=1 then
             assert(v[2]>=-1 and v[3]>=-1)
@@ -314,27 +314,59 @@ do
         last=last+c[4]
     end
     assert(#columns==18 and last==#border.indices)
-    -- Its ground carries the lawn beside each crown, never one flat colour
-    -- or a needle, and fills every cell.
-    local function lawn(m,row,rows)
-        local area=0
+    -- Check coverage and 1:1 sampling under all three tree silhouettes.
+    -- Repeating only the first two columns of grass leaves visible stripes.
+    local function lawn(m)
+        local area,texels={},{}
         for i=1,#m.indices,3 do
             local a,b,c=m.vertices[m.indices[i]],m.vertices[m.indices[i+1]],m.vertices[m.indices[i+2]]
             if a[2]==0 and b[2]==0 and c[2]==0 and a[7]==1 then
-                area=area+math.abs((b[1]-a[1])*(c[3]-a[3])-(c[1]-a[1])*(b[3]-a[3]))/2
-                local lo,hi=math.huge,-math.huge
-                for _,v in ipairs({a,b,c}) do
-                    local u=v[4]*32%16
-                    lo,hi=math.min(lo,v[5]*32),math.max(hi,v[5]*32)
-                    assert(u>=0 and u<=2,"border ground reads the crown")
+                for _,v in ipairs({b,c}) do
+                    assert((v[4]-a[4])*32==(v[1]-a[1])*16 and (v[5]-a[5])*32==(v[3]-a[3])*16,"stretched lawn")
                 end
-                assert(lo>=row and hi<=row+rows and hi-lo>rows-.1,"border ground is stretched")
+                -- First triangle of each rectangular swatch.
+                if b[3]==a[3] then
+                    for z=0,(c[3]-a[3])*16-1 do
+                        for x=0,(b[1]-a[1])*16-1 do
+                            local k=(a[3]*16+z)*96+a[1]*16+x
+                            assert(not area[k],"overlapping lawn")
+                            area[k]=true
+                            if k<8*96 and k%96<8 then texels[(a[5]*32+z)*32+a[4]*32+x]=true end
+                        end
+                    end
+                end
             end
         end
-        assert(math.abs(area-36)<1e-6,"border ground leaves a gap")
+        for i=0,96*96-1 do assert(area[i],"border ground leaves a gap") end
+        local count=0
+        for _ in pairs(texels) do count=count+1 end
+        assert(count>16,"repeated lawn strip")
     end
-    lawn(border,0,8)
-    lawn(Scene.border({getDimensions=function() return 32,32 end},"TILESET_KANTO",{64,65,64,65,80,81,80,81,64,65,64,65,80,81,80,81}),12,4)
+    lawn(border)
+    local stamp={getDimensions=function() return 32,32 end}
+    for _,set in ipairs({"KANTO","PARK","FOREST"}) do
+        local bush=set=="KANTO"
+        local m,ranges=Scene.border(stamp,"TILESET_"..set,bush and {64,65,64,65,80,81,80,81,64,65,64,65,80,81,80,81} or {12,13,14,15})
+        peak=0
+        -- The southern edge of the canopy projects past the trunk.
+        checkGeometry(m.vertices,m.indices,3/16)
+        assert(#ranges==(bush and 18 or 9) and peak==(bush and 17.5 or 39.5)/16)
+        lawn(m)
+    end
+    local dirt={}
+    for i=1,16 do dirt[i]=60 end
+    local cliff=Scene.border(stamp,"TILESET_JOHTO",dirt)
+    peak=0
+    checkGeometry(cliff.vertices,cliff.indices)
+    assert(peak==12/16 and #cliff.indices==9*5*6)
+    for _,v in ipairs(cliff.vertices) do
+        if v[7]==1 then assert(v[2]==12/16) end
+    end
+    local sea=Scene.border(stamp,"TILESET_PORT",{20},{41,41,41,41})
+    local sky=Scene.border(stamp,"TILESET_TOWER",{1})
+    for _,m in ipairs({sea,sky}) do
+        for _,v in ipairs(m.vertices) do assert(v[2]==(m==sea and -3 or -58)/16 and v[7]==1) end
+    end
     map.id="NEW_BARK_TOWN"
     assert(not Route.build(art,map),"an orphan facade must not produce a route gate")
 end

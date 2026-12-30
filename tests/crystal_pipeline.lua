@@ -716,6 +716,10 @@ do
     world.npcs={{px=48,py=80}}
     frame()
     assert(ellipses==2)
+    world.player.jumping,world.npcs[1].jumping=true,true
+    frame()
+    assert(ellipses==0,"host already draws the jump shadows")
+    world.player.jumping=nil
     world.npcs,people=nil,{}
     pipeline.invalidate()
 end
@@ -731,6 +735,92 @@ for _=1,2 do
 end
 assert(frame() and #built==1)
 pipeline.invalidate()
+
+-- Exercise the real shore builder with one dry map and one connected sea.
+-- The host selects a single fill block for both, and can edit either map.
+do
+    local oldSet,land,rules=sets.TILESET_JOHTO,stubs.crystal_land,stubs.crystal_rules
+    stubs.crystal_land,stubs.crystal_rules=nil,nil
+    local path,water={},{}
+    for i=1,16 do path[i],water[i]=5,20 end
+    sets.TILESET_JOHTO={blocks={{},path,water},collision={{},{0,0,0,0},{41,41,41,41}}}
+    map("COAST","JOHTO","ROUTE",2,2,{blocks={1,1,1,1},connections={east={mapId="POOL",offset=0}}})
+    map("POOL","JOHTO","ROUTE",2,2,{blocks={2,2,2,2},connections={west={mapId="COAST",offset=0}}})
+    local nb={id="POOL",ox=64,oy=0,image=image(64,64)}
+    world.neighbors={nb}
+    enter("COAST")
+    follow(48,24)
+    local function drawn(picture)
+        local mesh,n=nil,0
+        for _,d in ipairs(draws) do
+            if d.image==picture then mesh,n=d.mesh,n+d.count end
+        end
+        return mesh,n
+    end
+    assert(frame() and frame()) -- replace the neighbour's temporary floor
+    local coast,dry=drawn(world.mapImage)
+    local pool,skirt=drawn(nb.image)
+    assert(coast and pool)
+    fillBlock=2
+    assert(frame())
+    local sameCoast,bank=drawn(world.mapImage)
+    local samePool,wet=drawn(nb.image)
+    assert(coast==sameCoast and pool==samePool and bank>dry and wet<skirt,"changing the fill must switch only the exposed banks")
+
+    local drawPeople,translate=world.drawPeople,G.translate
+    local positions
+    G.translate=function(_,y) positions[#positions+1]=y end
+    world.drawPeople=function(_,_,at)
+        for _,x in ipairs({56,64,72}) do at(math.floor(-ctx.cam.x)+x,math.floor(-ctx.cam.y)+32,noop) end
+    end
+    for l=1,2 do
+        ctx.level,positions=l,{}
+        assert(frame())
+        assert(positions[1]<positions[3] and positions[3]<positions[5],"actors should descend smoothly into the connected sea")
+    end
+    world.blockEdits={POOL={[1]=2}}
+    maps.POOL.blocks[1]=1
+    positions={}
+    assert(frame())
+    assert(positions[1]==positions[3] and positions[3]==positions[5],"edited connection still has a drop")
+    assert(coast.released and pool.released,"live edge edit left stale meshes")
+    world.drawPeople,G.translate,world.blockEdits=drawPeople,translate,nil
+    nb.image=image(32,32)
+    assert(frame() and not drawn(nb.image),"stale neighbour picture was drawn over the border")
+    world.neighbors={}
+
+    -- At survey zoom the clip range must cover both ends of the visible
+    -- ground, and every depth reader must agree with the writer.
+    ctx.vw,ctx.vh=3600,2160
+    follow(48,24)
+    for l=1,2 do
+        ctx.level=l
+        assert(frame())
+        local scale=sent.plain.depthScale
+        assert(scale>0 and scale*(ctx.vh/32)*camera[2]/camera[1]<1,"survey view clips the ground")
+        assert(sent.lit.depthScale==scale and sent.air.depthScale==scale and sent.lens.depthScale==scale)
+    end
+    ctx.vw,ctx.vh,ctx.level,fillBlock=160,144,1,1
+    -- The camera can look past the last patch of sky below the tower,
+    -- even when the same patch would cover the view at ground level.
+    map("TIN_TOWER_ROOF","TOWER","ROUTE",10,8,{borderBlock=0})
+    enter("TIN_TOWER_ROOF")
+    fillBlock=0
+    follow(144,56)
+    assert(frame())
+    local top=math.huge
+    for _,d in ipairs(draws) do
+        if d.image==borderImage then
+            local y,z=-58/16,-d.z
+            local k=1-(z*camera[2]+y*camera[1])*camera[4]
+            top=math.min(top,ctx.height/2+(z*camera[1]-y*camera[2])*camera[3]/k)
+        end
+    end
+    assert(top<=0,"missing sky over the north edge of the roof")
+    pipeline.invalidate()
+    fillBlock=1
+    sets.TILESET_JOHTO,stubs.crystal_land,stubs.crystal_rules=oldSet,land,rules
+end
 
 -- F7 labels, the notice after a change and the Options group.
 assert(table.concat(pipeline.levels,",")=="OFF,3D,HGSS" and not pipeline.ownsField)

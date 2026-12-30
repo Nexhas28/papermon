@@ -95,8 +95,9 @@ local function initialize()
     local relief=not compact and formats.rgba16f
     local made={}
     made.sun=program("light",language.."#define SUN_PASS\n#define SOLID\n")
-    made.scene=program("light",compact and "#define COMPACT\n#define OPAQUE_PASS\n#define LIT_WINDOWS\n"
-        or language..(relief and "#define RELIEF\n" or "").."#define NO_SPRAY\n#define SOLID\n#define LIT_WINDOWS\n")
+    local survey=language.."#define SURVEY\n"
+    made.scene=program("light",survey..(compact and "#define COMPACT\n#define OPAQUE_PASS\n#define LIT_WINDOWS\n"
+        or (relief and "#define RELIEF\n" or "").."#define NO_SPRAY\n#define SOLID\n#define LIT_WINDOWS\n"))
     made.coverage,made.blur=program("coverage",language),program("blur")
     local sun=own(G.newCanvas(768,768,{dpiscale=1,format=height}))
     sun:setFilter("linear","linear")
@@ -151,13 +152,13 @@ local function initialize()
         send(made.casters,"window",{0,0,1})
     else
         send(sc,"contactMask",set.contact)
-        made.air,made.glow=program("air",language),program("crystal_glow",nil,mod:read("crystal_glow.glsl"))
+        made.air,made.glow=program("air",survey),program("crystal_glow",nil,mod:read("crystal_glow.glsl"))
         send(made.air,"eyeLevel",0)
         send(made.air,"originY",.5)
         send(made.air,"sunMap",set.sun)
         send(made.glow,"windowLight",glow)
         -- Crystal's towers keep their upper floors in focus.
-        made.lens=program("lens","#define UPRIGHT_FOCUS\n"..(mobile and "" or "#define RESOLVE_EDGES\n")..language)
+        made.lens=program("lens",survey.."#define UPRIGHT_FOCUS\n"..(mobile and "" or "#define RESOLVE_EDGES\n"))
         send(made.lens,"cutout",U.zero4)
         for i=1,#PROBES do send(made.lens,PROBES[i],U.none) end
         send(made.lens,"flashRadius",-1)
@@ -443,6 +444,7 @@ function L.begin(output)
         send(s,"resolution",U.size)
         send(s,"gameSize",U.size)
         send(s,"camera",room.cam)
+        send(s,"depthScale",room.depthScale)
     end
     if f.edge=="outdoor" and not device.compact then
         if S.mom~=f.moment then S.mom=f.moment;send(s,"moment",f.moment) end
@@ -518,6 +520,7 @@ function L.finish()
                 S.airOut,S.aRoom,S.airVw,S.airVh=outdoors,room,w,h
                 send(s,"outdoors",outdoors)
                 send(s,"camera",cam)
+                send(s,"depthScale",room.depthScale)
                 U.view[1],U.view[2]=w,h
                 send(s,"viewSize",U.view)
             end
@@ -604,6 +607,7 @@ function L.finish()
     if S.lRoom~=room or S.lLook~=look or S.lOut~=outdoors then
         S.lRoom,S.lLook,S.lOut=room,look,outdoors
         send(s,"inverseDistance",cam[4])
+        send(s,"depthScale",room.depthScale)
         send(s,"lensScale",scale)
         send(s,"outdoors",outdoors)
         send(s,"dusk",look.dusk)

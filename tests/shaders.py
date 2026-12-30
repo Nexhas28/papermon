@@ -901,10 +901,10 @@ with TemporaryDirectory() as folder:
                     check_es2(run, path, flags)
             # Crystal's lit windows, with the lens and on compact phones.
             for flags in ("#define RELIEF\n", ""):
-                check(run, path, flags + "#define NO_SPRAY\n#define SOLID\n#define LIT_WINDOWS\n")
-            check_es2(run, path, "#define NO_SPRAY\n#define SOLID\n#define LIT_WINDOWS\n")
+                check(run, path, flags + "#define SURVEY\n#define NO_SPRAY\n#define SOLID\n#define LIT_WINDOWS\n")
+            check_es2(run, path, "#define SURVEY\n#define NO_SPRAY\n#define SOLID\n#define LIT_WINDOWS\n")
             for scan in (check, check_es2):
-                scan(run, path, "#define COMPACT\n#define OPAQUE_PASS\n#define LIT_WINDOWS\n")
+                scan(run, path, "#define SURVEY\n#define COMPACT\n#define OPAQUE_PASS\n#define LIT_WINDOWS\n")
             check(run, path, "#define MIRROR_PASS\n")
             for flags in ("", "#define OPAQUE_PASS\n", "#define OPAQUE_PASS\n#define DAYLIGHT\n"):
                 variant = "#define COMPACT\n" + flags
@@ -916,9 +916,12 @@ with TemporaryDirectory() as folder:
             check(run, path, "#define RESOLVE_EDGES\n")
             check_es2(run, path, "")
             # Crystal keeps tall fronts in focus, with and without the outlines.
-            check(run, path, "#define UPRIGHT_FOCUS\n")
-            check(run, path, "#define UPRIGHT_FOCUS\n#define RESOLVE_EDGES\n")
-            check_es2(run, path, "#define UPRIGHT_FOCUS\n")
+            check(run, path, "#define SURVEY\n#define UPRIGHT_FOCUS\n")
+            check(run, path, "#define SURVEY\n#define UPRIGHT_FOCUS\n#define RESOLVE_EDGES\n")
+            check_es2(run, path, "#define SURVEY\n#define UPRIGHT_FOCUS\n")
+        if path.name == "air.glsl":
+            check(run, path, "#define SURVEY\n")
+            check_es2(run, path, "#define SURVEY\n")
         if path.name == "arenalens.glsl":
             check(run, path, "#define GATHER\n")
             check_es2(run, path, "")
