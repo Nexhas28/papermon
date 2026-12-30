@@ -4,7 +4,7 @@
 // straddling a scanline in light. A whole native dot stays one colour.
 #ifdef LINES
 extern highp Image picture;
-vec4 effect(vec4 tint, Image tex, vec2 uv, vec2 coord)
+vec4 cathodePass(Image tex, vec2 coord)
 {
     ivec2 size = textureSize(picture, 0);
     float pitch = float(size.y) / pictureSize.y;
@@ -28,7 +28,7 @@ vec4 effect(vec4 tint, Image tex, vec2 uv, vec2 coord)
 // row over the filtered scene in voltage, then average the resulting light.
 extern highp Image drive;
 extern highp Image overlay;
-vec4 effect(vec4 tint, Image tex, vec2 uv, vec2 coord)
+vec4 cathodePass(Image tex, vec2 coord)
 {
     ivec2 size = textureSize(overlay, 0);
     vec3 e = texelFetch(drive, ivec2(coord), 0).rgb;
@@ -66,7 +66,7 @@ vec3 pick(ivec2 at)
 }
 
 bool same(vec3 a, vec3 b) { a -= b; return dot(a, a) < 0.0000001; }
-vec4 effect(vec4 tint, Image tex, vec2 uv, vec2 coord)
+vec4 cathodePass(Image tex, vec2 coord)
 {
     vec4 result;
     ivec2 p = ivec2(coord), dot_ = ivec2(3, 1);
@@ -104,7 +104,7 @@ vec4 effect(vec4 tint, Image tex, vec2 uv, vec2 coord)
 /* The wave of every other dot about each, as it stands there: what of the line alternates from dot to dot, as far to both sides
    as the trap looks (cathode.glsl RINGS), less what its light as a whole would make of it.
    In alpha, for a dot of a dither's grid, how many of the same grid there are on the line, to eight dots away. */
-vec4 effect(vec4 tint, Image tex, vec2 uv, vec2 coord)
+vec4 cathodePass(Image tex, vec2 coord)
 {
     ivec2 p = ivec2(coord);
     vec4 here = texelFetch(dots, p, 0);
@@ -130,7 +130,7 @@ extern highp Image waves;    /* WAVE's: its alpha */
 
 /* How surely each dot of a grid is of a dither: by how many of the same grid there are about it, on its own line and on six above
    and six below. A section is followed from line to line, however it leans, from a dot of it to one two along at most. Alpha: 0 none, 1 surely. */
-vec4 effect(vec4 tint, Image tex, vec2 uv, vec2 coord)
+vec4 cathodePass(Image tex, vec2 coord)
 {
     vec4 result;
     ivec2 p = ivec2(coord);
@@ -277,7 +277,7 @@ vec4 woven(ivec2 p, vec4 here, vec4 beside[4])
     return best;
 }
 
-vec4 effect(vec4 tint, Image tex, vec2 uv, vec2 coord)
+vec4 cathodePass(Image tex, vec2 coord)
 {
     vec4 result;
     ivec2 p = ivec2(coord);
@@ -314,7 +314,7 @@ extern highp Image ran;         /* and what the trap and the dithers made of the
 /* For a scene with edges between dots: what DOTS did to its dots, laid on the raster's samples, whose edges stay where they
    are. A sample is of the one or the other of the two it lies between, or a mixture where an edge crosses it, and has as much of
    what was done to each as it has of its colour. */
-vec4 effect(vec4 tint, Image tex, vec2 uv, vec2 coord)
+vec4 cathodePass(Image tex, vec2 coord)
 {
     vec4 result;
     ivec2 p = ivec2(coord);

@@ -59,7 +59,7 @@ void samples(const int reach, vec2 size, float along, int n, float focus, float 
     }
 }
 
-vec4 effect(vec4 tint, Image tex, vec2 uv, vec2 coord)
+vec4 cathodePass(Image tex, vec2 coord)
 {
     ivec2 p = ivec2(coord), row;
     int lines = int(love_ScreenSize.y) / 2, n = p.y % lines;

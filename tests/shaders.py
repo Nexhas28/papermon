@@ -815,7 +815,14 @@ def check_cathode(folder):
             frag = folder / f"cathode_{variant}.frag"
             for version in ("300 es", "330 core"):
                 prefix = header.replace("320 es", version) + f"#define {variant}\n"
-                frag.write_text(prefix + "uniform highp vec4 love_ScreenSize;\n" + common + code + """
+                # LÖVE declares effect at the ES stage's default precision
+                # before appending the mod's source. Check that boundary too.
+                if version == "300 es":
+                    prefix += pixel
+                prefix += """uniform highp vec4 love_ScreenSize;
+#define love_PixelCoord vec2(gl_FragCoord.x, gl_FragCoord.y * love_ScreenSize.z + love_ScreenSize.w)
+"""
+                frag.write_text(prefix + common + code + """
 uniform highp Image inputFrame;
 out vec4 outPixel;
 void main() { outPixel = effect(vec4(1.), inputFrame, vec2(.5), gl_FragCoord.xy); }

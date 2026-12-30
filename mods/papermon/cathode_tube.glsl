@@ -31,7 +31,7 @@ vec3 burst(vec3 l, float most, float from)
     return l * float(max(min(crossing.y, from + lasts) - max(crossing.x, from), 0.0) / (lasts * (crossing.y - crossing.x)));
 }
 
-vec4 effect(vec4 tint, Image tex, vec2 uv, vec2 coord)
+vec4 cathodePass(Image tex, vec2 coord)
 {
     float reached = coord.y / viewSize.y;
     vec3 sum = vec3(0.0);
@@ -234,7 +234,7 @@ vec3 tube(vec2 at, vec4 view, float above)
     return pictureSize.y > 300.0 ? tube(3, at, view, above, glow) : tube(1, at, view, above, glow);
 }
 
-vec4 effect(vec4 tint, Image tex, vec2 uv, vec2 coord)
+vec4 cathodePass(Image tex, vec2 coord)
 {
     vec3 light = tube(coord, vec4(0.0, 0.0, viewSize), 1.0);
 #ifdef BEAM

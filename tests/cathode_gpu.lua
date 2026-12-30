@@ -8,6 +8,13 @@ function mod.read(_,name)
     return source
 end
 local function test()
+    -- Check LÖVE's actual mobile shader declarations even on desktop.
+    local newShader=G.newShader
+    G.newShader=function(source)
+        local valid,err=G.validateShader(true,source)
+        assert(valid,err)
+        return newShader(source)
+    end
     local now,rate,level=1,60,1
     love.timer.getTime=function() return now end
     local function hz() return rate end

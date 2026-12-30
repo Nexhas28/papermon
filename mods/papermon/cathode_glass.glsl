@@ -38,7 +38,7 @@ float supply(int which)
     return abs(out_) < 0.002 ? 0.0 : clamp(out_, -1.0, 1.0);
 }
 
-vec4 effect(vec4 tint, Image tex, vec2 uv, vec2 coord)
+vec4 cathodePass(Image tex, vec2 coord)
 {
     vec4 result;
     ivec2 size = textureSize(from, 0), p = ivec2(coord);
