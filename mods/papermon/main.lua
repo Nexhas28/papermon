@@ -104,6 +104,7 @@ end
 local function battleView(x,y,tall,pitch,fov,yaw)
     -- Even an early return before the renderer runs retires the last view.
     battleProject=nil
+    battleCtx.battle.depth=nil
     if not battleCtx.game or not ownsField or type(x)~="number" or type(y)~="number" then return end
     if battleCtx.level~=1 then return end
     if not hasDepth() or not Pipelines.worldPipeline or Pipelines.worldPipeline()~="papermon:hd" then return end
@@ -127,6 +128,10 @@ local function battleView(x,y,tall,pitch,fov,yaw)
 end
 if not gen2 and type(mod.exports)=="table" then
     mod.exports.battle={api=1,tilt=true,turn=true,draw=battleView,
+        -- Borrowed for sampling until the next view or field frame.
+        depth=function()
+            if battleProject and battleCtx.battle.depth then return battleCtx.battle.depth,.018 end
+        end,
         project=function(x,y,lift)
             if battleProject then return battleProject(x,y,lift) end
         end}
@@ -135,6 +140,7 @@ end
 local function invalidate()
     destination=nil
     battleCtx.game,battleProject=nil,nil
+    battleCtx.battle.depth=nil
     local discarded=imports
     field,imports,failed=nil,{timeofday=imports.timeofday},{}
     dispose(discarded)
@@ -187,6 +193,7 @@ mod.content.render_pipelines:register("papermon:hd", {
     drawWorld = function(ctx)
         if gen2 then return crystal(ctx) end
         if ctx.generation ~= 3 then return end
+        battleCtx.battle.depth=nil
         battleCtx.game,battleCtx.level,battleCtx.width,battleCtx.height=ctx.game,ctx.level,ctx.width,ctx.height
         battleCtx.vw,battleCtx.vh=ctx.vw,ctx.vh
         -- An error that reaches the host retires the pipeline for the session,

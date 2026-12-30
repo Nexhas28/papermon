@@ -158,7 +158,7 @@ do
         x0=0,z0=0,x1=59,z1=59,draws={},building={},
         key=function(x,z) return x..","..z end,
         actorSurface=function() return .25 end,surface=function() return 0 end}
-    local buffer={view=canvas(),final=canvas(),ping=canvas(),pong=canvas()}
+    local buffer={view=canvas(),final=canvas(),ping=canvas(),pong=canvas(),depth=canvas(),volume=canvas()}
     local field={camera=Camera,mesh=Mesh,sunmap=dofile("mods/papermon/sunmap.lua"),
         scenery=stub({canReuse=function() return true end,acquire=function() return grid,{} end}),
         targets=stub({group=function() return buffer end,fit=function(_,w,h) return canvas(w,h) end}),
@@ -189,6 +189,7 @@ do
     assert(renderer.project(20,20)==nil,"projected onto a failed first view")
     failing=false
     assert(renderer.render(ctx),"no view")
+    assert(ctx.battle.depth==buffer.depth,"wrong depth canvas on a finished view")
     local u,v,size=renderer.project(20,20)
     assert(u and v and size and size>0,"no figure on a finished view")
     -- The map may be unavailable before the next render sets up its camera.

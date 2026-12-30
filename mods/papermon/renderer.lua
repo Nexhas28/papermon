@@ -987,7 +987,10 @@ local function render(ctx)
     soften(ping,pong,0,vStep,vSide)
     drawLens(ctx,view,final,pong,depth,volume,lighting,framing,lensScale,w,h,cam)
     -- Only a finished view places figures for project().
-    if battle then keep(cam,w,h,x,z,dx,dz) end
+    if battle then
+        keep(cam,w,h,x,z,dx,dz)
+        battle.depth=depth
+    end
     cam[3]=ctx.height/height
     final=present(ctx,final,empty,frame,mask,tags,cam,U.centre)
     cached=frame
