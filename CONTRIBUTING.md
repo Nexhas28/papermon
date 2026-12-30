@@ -12,7 +12,7 @@ Papermon is a Lua mod for [Gen1Recomp](https://github.com/bryanthaboi/gen1recomp
 | `tools/` | Test module loader (`papermon_modules.lua`) and release verifier (`release.py`) |
 | `docs/` | Player guides, [Geometry.md](docs/Geometry.md) and [Time of Day.md](docs/Time%20of%20Day.md) |
 
-Every file inside `mods/papermon/` and `mods/papermon_battles/` is checked by `tests/workspace.py`. Only `manifest.json`, `LICENSE`, `ATTRIBUTION.md`, and `.lua`/`.glsl` files reachable from `main.lua` via `module(...)`, `pixelShader(...)` or `mod:read("....glsl")` are allowed. Keep `LICENSE` and `ATTRIBUTION.md` in each mod folder identical to the root copies.
+Every file inside `mods/papermon/` and `mods/papermon_battles/` is checked by `tests/workspace.py`. Each mod includes `manifest.json`, `LICENSE`, `ATTRIBUTION.md`, and `.lua`/`.glsl` files reachable from `main.lua` via `module(...)`, `pixelShader(...)` or `mod:read("....glsl")`. Keep `LICENSE` and `ATTRIBUTION.md` in each mod folder identical to the root copies. The main mod also includes [CATHODE-LICENSE](mods/papermon/CATHODE-LICENSE) for the AGPLv3 code adapted from [nativeshvc](https://github.com/jeff-strutb/nativeshvc).
 
 ## Setup
 
@@ -39,6 +39,7 @@ Validating and packaging the mods — and running the engine-coupled tests (`tes
 | --- | --- |
 | `make lint` | Checks mod package layout (`tests/workspace.py`), runs `luacheck` on both mods (`--std luajit --globals love --max-line-length 140 --quiet`), and syntax-checks `tools/*.py` and `tests/*.py`. |
 | `make check` | Runs `make lint`, all Lua suites in `LUA_TESTS`, all Python suites in `PY_TESTS`, and (when the Gen1Recomp checkout is present) `tests/updates.lua` and `tests/tilt.lua` for FireRed and LeafGreen. |
+| `make check-gpu` | Runs Cathode on synthetic pictures in LÖVE 11.5. Requires `love` on your path, GLSL 3 and RGBA16F. The test simulates refresh timing, so a 60 Hz display works. |
 | `make validate` | Runs `make lint` and `modkit.py validate` on both mods. Uses `BASE=imported` by default; pass `BASE=fixture` to validate without imported game data. |
 | `make pack` | Runs `make validate`, builds `dist/papermon-<version>.zip` and `dist/papermon_battles-<version>.zip`, and verifies both archives and guides with `tools/release.py`. |
 

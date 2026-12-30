@@ -802,6 +802,29 @@ void main() { gl_Position=position(mat4(1.),vec4(0.,0.,0.,1.)); }
         raise SystemExit(f"{shader.name} {variant!r} needs {len(textures)} textures on ES 2: {textures}\n{result.stdout}")
 
 
+def check_cathode(folder):
+    root = ROOT / "mods/papermon"
+    common = (root / "cathode.glsl").read_text(encoding="utf-8")
+    for stage, variants in {
+        "signal": ("LINES", "WEAVE", "WAVE", "WOVEN", "DOTS", "VIDEO", "LAID"),
+        "veil": ("BACKDROP", "COVER", "VEIL"),
+        "glass": ("GLASS",), "gun": ("GUN",), "tube": ("SCREEN", "BEAM", "SCAN"),
+    }.items():
+        code = (root / f"cathode_{stage}.glsl").read_text(encoding="utf-8")
+        for variant in variants:
+            frag = folder / f"cathode_{variant}.frag"
+            for version in ("300 es", "330 core"):
+                prefix = header.replace("320 es", version) + f"#define {variant}\n"
+                frag.write_text(prefix + "uniform highp vec4 love_ScreenSize;\n" + common + code + """
+uniform highp Image inputFrame;
+out vec4 outPixel;
+void main() { outPixel = effect(vec4(1.), inputFrame, vec2(.5), gl_FragCoord.xy); }
+""", encoding="utf-8")
+                result = subprocess.run([compiler, "-l", frag], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+                if result.returncode:
+                    raise SystemExit(f"Cathode {variant} on {version}\n{result.stdout}")
+
+
 def check(folder, shader, variant=""):
     source = variant + shader.read_text(encoding="utf-8")
     frag = folder / (shader.stem + ".frag")
@@ -887,7 +910,10 @@ def check_flat_casters(folder):
 with TemporaryDirectory() as folder:
     run = Path(folder)
     check_flat_casters(run)
+    check_cathode(run)
     for path in sorted((ROOT / "mods").glob("*/*.glsl")):
+        if path.stem == "cathode" or path.stem.startswith("cathode_"):
+            continue  # linked above with the common header
         check(run, path)
         if path.name == "light.glsl":
             for flags in SCENES[1:]:

@@ -37,6 +37,7 @@ local extras
 local skip={textSpeed=true,battleScene=true,battleStyle=true,sound=true,buttonMode=true,frameType=true}
 local top=Rows.group(Rows.build(ctx,skip),function(_,members) extras=members end)
 find(top,"group.extras").activate(ctx)
+local cathodeId="pipeline:papermon:cathode"
 local function submenu(count)
     local members
     local main=Rows.group(Rows.build(ctx,skip),function(title,rows)
@@ -44,13 +45,21 @@ local function submenu(count)
         members=rows
     end)
     for _,row in ipairs(main) do
-        assert(row.id~="pipeline:papermon:hd" and not row.id:match("^papermon[_:]"))
+        assert(not row.id:match("^pipeline:papermon:") and not row.id:match("^papermon[_:]"))
     end
     local group=find(main,"group.papermon")
     group.activate(ctx)
-    assert(#members==count)
+    assert(#members==count and members[1].id=="pipeline:papermon:hd" and members[2].id==cathodeId)
     return members
 end
+-- Cathode is a separate presentation pass. Its own saved level survives
+-- switching worlds, enabling Tilt and reopening the options menu.
+local cathode=find(submenu(2),cathodeId)
+assert(cathode.label=="CATHODE" and cathode.value(ctx)=="OFF")
+assert(cathode.step(ctx,1) and options.pipelines["papermon:cathode"]==1)
+Pipelines.reset()
+Pipelines.applyOptions(options)
+assert(find(submenu(2),cathodeId).value(ctx)=="ON" and Pipelines.level("papermon:hd")==1)
 local schema
 local function read(_,name)
     local file=assert(io.open("mods/papermon_battles/"..name,"rb"))
@@ -96,61 +105,62 @@ assert(not deviceSchema("OpenGL ES",false,3))
 assert(not deviceSchema("OpenGL ES",true,2))
 assert(deviceSchema("OpenGL",true,3)[1].default==true)
 ctx.game.mods.optionSchemas.papermon=deviceSchema("OpenGL ES",true,3)
-local mobile=find(submenu(2),grassId)
+local mobile=find(submenu(3),grassId)
 assert(mobile.value(ctx)=="OFF" and not options.modOptions)
 assert(mobile.step(ctx,1) and options.modOptions.papermon.standing_grass==true)
-assert(find(submenu(2),grassId).value(ctx)=="ON")
+assert(find(submenu(3),grassId).value(ctx)=="ON")
 assert(mobile.step(ctx,-1) and options.modOptions.papermon.standing_grass==false)
 ctx.game.mods.optionSchemas.papermon=fieldSchema
 ctx.game.mods.modOptions,options.modOptions={},nil
-local grass=find(submenu(2),grassId)
+local grass=find(submenu(3),grassId)
 assert(grass.label=="STANDING GRASS" and grass.value(ctx)=="ON" and not options.modOptions)
 local previous=Runtime.safeMode
 Runtime.safeMode=true
 assert(not grass.step(ctx,1) and not options.modOptions and grass.value(ctx)=="ON")
 Runtime.safeMode=previous
 assert(grass.step(ctx,1) and options.modOptions.papermon.standing_grass==false)
-assert(find(submenu(2),grassId).value(ctx)=="OFF")
+assert(find(submenu(3),grassId).value(ctx)=="OFF")
 active=true
-local members=submenu(5)
-assert(members[1].id=="pipeline:papermon:hd" and members[2].id==grassId and members[2].value(ctx)=="OFF")
-assert(members[2].step(ctx,-1) and grass.value(ctx)=="ON" and options.modOptions.papermon.standing_grass)
+local members=submenu(6)
+assert(members[3].id==grassId and members[3].value(ctx)=="OFF")
+assert(members[3].step(ctx,-1) and grass.value(ctx)=="ON" and options.modOptions.papermon.standing_grass)
 local sizes=find(members,"papermon_battles:pokedex_sizes")
 local scenes=find(members,"papermon_battles:battle_scenes")
 assert(sizes.value(ctx)=="ON" and sizes.step(ctx,1))
 assert(options.modOptions.papermon_battles.pokedex_sizes==false)
-assert(find(submenu(5),"papermon_battles:pokedex_sizes").value(ctx)=="OFF")
+assert(find(submenu(6),"papermon_battles:pokedex_sizes").value(ctx)=="OFF")
 assert(scenes.value(ctx)=="ON" and scenes.step(ctx,-1) and scenes.value(ctx)=="OFF")
 assert(sizes.step(ctx,1) and sizes.value(ctx)=="ON" and scenes.value(ctx)=="OFF")
 assert(scenes.step(ctx,1) and scenes.value(ctx)=="ON")
 for _,version in ipairs({false,"0.9.0"}) do
     installed=version
-    local rows=submenu(6)
+    local rows=submenu(7)
     local blocked=find(rows,"papermon_battles:battle_scenes")
     assert(blocked.value(ctx)=="NEEDS IMPORT" and blocked.step(ctx,1) and blocked.value(ctx)=="OFF")
     assert(blocked.step(ctx,1))
     local hint=find(rows,"papermon_battles:use_original")
     local menu=require("src.ui.game3.option_menu")
-    menu._pages={{rows=rows,index=5}}
-    assert(hint.step(ctx,1) and blocked.value(ctx)=="ON" and #rows==5 and menu._pages[1].index==4)
-    assert(rows[4].id=="papermon_battles:battle_sprites" and rows[4].step(ctx,1) and #rows==6 and rows[5].step(ctx,1))
+    menu._pages={{rows=rows,index=6}}
+    assert(hint.step(ctx,1) and blocked.value(ctx)=="ON" and #rows==6 and menu._pages[1].index==5)
+    assert(rows[5].id=="papermon_battles:battle_sprites" and rows[5].step(ctx,1) and #rows==7 and rows[6].step(ctx,1))
     menu._pages=nil
     assert(options.modOptions.papermon_battles.battle_sprites=="original")
-    local sprites=find(submenu(5),"papermon_battles:battle_sprites")
+    local sprites=find(submenu(6),"papermon_battles:battle_sprites")
     assert(sprites.value(ctx)=="ORIGINAL" and sprites.step(ctx,-1) and sprites.value(ctx)=="ANIMATED")
     assert(options.modOptions.papermon_battles.battle_sprites=="animated")
 end
 installed="1.1.0"
-assert(find(submenu(5),"papermon_battles:battle_scenes").value(ctx)=="ON")
+assert(find(submenu(6),"papermon_battles:battle_scenes").value(ctx)=="ON")
 assert(scenes.step(ctx,1))
 local view=find(members,"pipeline:papermon:hd")
 assert(view.value(ctx)=="3D")
 assert(find(extras,"tilt").step(ctx,1))
 Pipelines.applyOptions(options)
-assert(view.value(ctx)=="OFF" and Tilt.level>0)
+assert(view.value(ctx)=="OFF" and Tilt.level>0 and cathode.value(ctx)=="ON")
+assert(cathode.step(ctx,-1) and options.pipelines["papermon:cathode"]==0 and Tilt.level>0)
 assert(view.step(ctx,1))
 assert(options.tilt==0 and Tilt.level==0)
 Pipelines.applyOptions(options)
-assert(view.value(ctx)=="3D")
+assert(view.value(ctx)=="3D" and cathode.value(ctx)=="OFF")
 assert(view.step(ctx,-1) and view.value(ctx)=="OFF")
 print((game=="leafgreen" and "LeafGreen" or "FireRed").." Tilt recovery passed")

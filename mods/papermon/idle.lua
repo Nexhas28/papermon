@@ -18,7 +18,7 @@ function Idle.frame(last,now,ctx,player,canReuse,def)
         and last.px==player.px and last.py==player.py and last.facing==player.facing
         and last.visible==player.visible and last.surfing==player.surfing and last.biking==player.biking
         and last.width==ctx.width and last.height==ctx.height and last.vw==ctx.vw and last.vh==ctx.vh
-        and last.level==ctx.level
+        and last.level==ctx.level and last.cathode==ctx.cathode
     if canReuse and same and now-last.time<1/15 then
         if canReuse(def) then return last end
         -- A patch swap needs a new image and pose record, even
@@ -27,7 +27,7 @@ function Idle.frame(last,now,ctx,player,canReuse,def)
     end
     return {time=now,x=ctx.cam.x,y=ctx.cam.y,px=player.px,py=player.py,facing=player.facing,
         visible=player.visible,surfing=player.surfing,biking=player.biking,
-        width=ctx.width,height=ctx.height,vw=ctx.vw,vh=ctx.vh,level=ctx.level},same and last
+        width=ctx.width,height=ctx.height,vw=ctx.vw,vh=ctx.vh,level=ctx.level,cathode=ctx.cathode},same and last
 end
 
 -- Only known, time-independent room materials in light.glsl qualify.

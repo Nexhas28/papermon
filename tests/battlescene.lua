@@ -678,6 +678,51 @@ do
         assert(drawnTextures[foeCanvas],"working counter dropped foe layer")
         assert(not drawnTextures[uiCanvas],"untouched uiCanvas was not skipped")
 
+        -- The claimed frame bypasses the engine's present chain. Cathode
+        -- gets the shaken arena, then the actors, then the complete picture.
+        do
+            local paint,start=g.draw,cards.begin
+            local source,overlay,output={},{},{}
+            local enabled,step=true,0
+            local cathode={api=1,
+                begin=function(ctx)
+                    assert(ctx==battleCtx and curCanvas==uiCanvas and step==0)
+                    step=1
+                    if enabled then return source end
+                end,
+                behind=function(c)
+                    assert(c==source and curCanvas==c and step==1 and sceneShaderUsed and not drawnTextures[foeCanvas])
+                    step=2
+                end,
+                sprites=function(c)
+                    assert(c==source and curCanvas==c and step==2 and drawnTextures[foeCanvas])
+                    step=3
+                    return overlay
+                end,
+                present=function(c,ctx,hud)
+                    assert(c==source and ctx==battleCtx and curCanvas==uiCanvas and step==4 and hud==overlay)
+                    step=5
+                    return output
+                end}
+            mod.find=function(id) assert(id=="papermon");return {exports={cathode=cathode}} end
+            cards.begin=function()
+                assert(step==(enabled and 3 or 1) and curCanvas==(enabled and overlay or uiCanvas))
+                step=4
+            end
+            g.draw=function(obj,x,y,angle)
+                if obj==output then
+                    assert(step==5 and curCanvas==uiCanvas and x==0 and y==0 and not angle)
+                    step=6
+                else paint(obj) end
+            end
+            runBattleFrame(6,1)
+            assert(step==6,"Cathode missed a claimed battle frame")
+            enabled,step=false,0
+            runBattleFrame(0,1)
+            assert(step==4 and curCanvas==uiCanvas,"disabled Cathode redirected a battle")
+            mod.find,g.draw,cards.begin=nil,paint,start
+        end
+
         -- 4) Another mod's wrapper installed on Anim.drawParticles BEFORE
         -- battle.lua loads must still run when no move is playing, and a
         -- leftover VM backdrop/fade must still paint when vm.active is false.
@@ -1960,6 +2005,7 @@ do
     }
     local fakeBox={w=48,h=48,foot=0,sink=1,rests={{x=-10,gap=0,wide=8},{x=10,gap=1,wide=8}}}
     local bMods={
+        compose=setfenv(assert(loadfile("mods/papermon_battles/compose.lua")),bEnv)(bMod),
         arena={open=function() return true end,draw=function() return {getWidth=function() return 1280 end,getHeight=function() return 720 end} end,
             stand=function(r) return r end,indoors=function() return true end,dispose=noop},
         animated={grain=4,fps=30,frame=function() return 0 end,dispose=noop,

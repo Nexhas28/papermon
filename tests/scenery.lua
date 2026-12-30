@@ -33,6 +33,7 @@ do
     wakes(ctx,"transition",true)
     wakes(ctx,"width",1972)
     wakes(ctx,"level",2)
+    wakes(ctx,"cathode",{})
 
     -- Idle rooms still sample the actual actor pack every refresh.
     local function mesh(k)
@@ -151,6 +152,7 @@ do
     wipe=false;compose=true;assert(not fx.canShare())
     compose=false;passes={{def={worldPresent=true}}};assert(not fx.canShare())
     passes={{def={present=true}}};assert(not fx.canShare())
+    passes={{id="papermon:cathode",def={present=true}}};assert(fx.canShare())
     passes={};host.getWeather=nil
     assert(not fx.canShare(),"legacy weather was assumed clear")
 end

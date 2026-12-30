@@ -13,8 +13,8 @@ local env=setmetatable({love={graphics=graphics},
     require=function(name) return name=="src.render.Pipelines" and Pipelines or {} end,
     print=function(text) printed[#printed+1]=text end},{__index=_G})
 local definition
-local mod={exports={},hooks={wrap=function() end},content={render_pipelines={register=function(_,_,def)
-    definition=def
+local mod={exports={},hooks={wrap=function() end},content={render_pipelines={register=function(_,id,def)
+    if id=="papermon:hd" then definition=def end
 end}}}
 function mod.read(_,name)
     if name=="fieldfx.lua" then return [[

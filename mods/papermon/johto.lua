@@ -578,7 +578,11 @@ local function render(ctx,world,entry,room,dpi,maps)
     end
     local shining=not entry.dark and lighting(world,entry,room,dpi,maps,void)
     pen,move=shader,focusOn
-    if shining then pen,move=Light.begin(canvas),lit else G.setCanvas({canvas,depth=true}) end
+    local actorView
+    if shining then
+        pen,actorView=Light.begin(canvas)
+        move=lit
+    else G.setCanvas({canvas,depth=true}) end
     G.setBlendMode("alpha")
     G.origin()
     G.setShader()
@@ -628,6 +632,8 @@ local function render(ctx,world,entry,room,dpi,maps)
     end
     activeRoom,activeMaps,activeScene,activeWorld,activeShining=room,maps,scene,world,shining
     if not world.peopleHidden then
+        local tv=actorView and ctx.cathode
+        if tv then tv.behind(actorView,ctx,dpi) end
         local p=world.player
         -- A dark cave shows no shadows, only the host's black palette.
         if not entry.dark and not (p.jumping or world.playerHidden or world.playerMasked or world:flyHides()) then
@@ -654,6 +660,7 @@ local function render(ctx,world,entry,room,dpi,maps)
         end
         activeNpcCount=n
         world:drawPeople(1/dpi,drawBillboard)
+        if tv then tv.sprites(actorView) end
     end
     G.origin()
     through(math.huge)

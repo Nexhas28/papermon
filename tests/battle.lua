@@ -2,8 +2,14 @@
 local function noop() end
 local graphics={isActive=function() return true end,getCanvasFormats=function() return {depth24=true} end}
 local env=setmetatable({love={graphics=graphics},require=function() return {} end},{__index=_G})
-local registered,drawWorld,definition
+local registered,drawWorld,definition,cathode
 local mod={hooks={},content={render_pipelines={register=function(_,name,pipeline)
+    if name=="papermon:cathode" then
+        assert(not cathode and pipeline.present and not pipeline.drawWorld and not pipeline.hotkey)
+        assert(pipeline.defaultLevel==0 and table.concat(pipeline.levels,",")=="OFF,ON")
+        cathode=pipeline
+        return
+    end
     registered,drawWorld,definition=name,pipeline.drawWorld,pipeline
     assert(pipeline.hotkey=="f7" and pipeline.defaultLevel==1)
     assert(table.concat(pipeline.levels,",")=="OFF,3D,Original,HGSS")
@@ -15,7 +21,34 @@ function mod.read(_,name)
     error("unexpected startup module: "..name)
 end
 setfenv(assert(loadfile("mods/papermon/main.lua")),env)(mod)
-assert(registered=="papermon:hd")
+assert(registered=="papermon:hd" and cathode.label=="CATHODE")
+
+-- A saved Cathode setting requests a Retina surface only on macOS and
+-- before anything can paint a field. Do not change the window size.
+do
+    local calls=0
+    local function boot(os,enabled,dpi)
+        local g={isActive=graphics.isActive,getDPIScale=function() return dpi end,
+            getCanvasFormats=function() return {depth24=true,rgba16f=true} end,
+            getSupported=function() return {glsl3=true} end}
+        local win={getMode=function() return 1800,1169,{highdpi=false} end,
+            updateMode=function(w,h,flags)
+                assert(w==1800 and h==1169 and flags.highdpi and flags.fullscreen==nil)
+                calls=calls+1
+                return true
+            end}
+        local host=setmetatable({love={graphics=g,window=win,_os=os}},{__index=env})
+        local api={hooks=mod.hooks,content={render_pipelines={register=noop}},
+            game={options={pipelines={["papermon:cathode"]=enabled}}}}
+        setfenv(assert(loadfile("mods/papermon/main.lua")),host)(api)
+    end
+    boot("OS X",0,1)
+    boot("OS X",1,2)
+    boot("Windows",1,1)
+    assert(calls==0)
+    boot("OS X",1,1)
+    assert(calls==1)
+end
 
 -- Exercise the registered F7 route, including a return from both old
 -- projections. Use the actual camera and mesh modules without a GPU.
@@ -54,7 +87,9 @@ do
     graphics.getCanvasFormats=function() return {depth24=false} end
     assert(definition.available() and drawWorld(ctx)==ctx.worldCanvas,"depth loss blanked the claimed field")
     local unsupported
-    local loader={hooks=mod.hooks,content={render_pipelines={register=function(_,_,def) unsupported=def end}}}
+    local loader={hooks=mod.hooks,content={render_pipelines={register=function(_,id,def)
+        if id=="papermon:hd" then unsupported=def end
+    end}}}
     function loader.read() return "return {install=function() end}" end
     setfenv(assert(loadfile("mods/papermon/main.lua")),env)(loader)
     assert(not unsupported.ownsField and not unsupported.available(),"claimed unsupported hardware")
@@ -334,7 +369,7 @@ do
             function mesh.disposeField() assert(not mesh.released);mesh.released=true end
             return mesh]]
     }
-    local loader={hooks={},content={render_pipelines={register=function(_,_,p) pipeline=p end}}}
+    local loader={hooks={},content={render_pipelines={register=function(_,id,p) if id=="papermon:hd" then pipeline=p end end}}}
     function loader.hooks.wrap(_,name,fn) if name=="core.quit_to_launcher" then quit=fn end end
     function loader.read(_,name) return assert(sources[name]) end
     setfenv(assert(loadfile("mods/papermon/main.lua")),env)(loader)
@@ -369,7 +404,7 @@ do
                 orient=function(image) fault("orient");return image end}]],
         ["renderer.lua"]="return {render=function(ctx) fault('scene');return ctx.scene end}"
     }
-    local loader={hooks={wrap=noop},content={render_pipelines={register=function(_,_,p) pipeline=p end}}}
+    local loader={hooks={wrap=noop},content={render_pipelines={register=function(_,id,p) if id=="papermon:hd" then pipeline=p end end}}}
     function loader.read(_,name) return assert(sources[name]) end
     host.load=function(code,name) return setfenv(assert(loadstring(code,name)),host) end
     setfenv(assert(loadfile("mods/papermon/main.lua")),host)(loader)

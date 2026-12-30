@@ -20,9 +20,14 @@ LUA_IMPORTS = re.compile(
 
 def check_mod(root=ROOT, mod_id="papermon"):
     mod = root / "mods" / mod_id
+    legal = set(LEGAL)
+    if mod_id == "papermon" and (mod / "cathode.lua").exists():
+        legal.add("CATHODE-LICENSE")
+        if not (mod / "CATHODE-LICENSE").is_file():
+            raise SystemExit("Missing Cathode license")
     for path in mod.iterdir():
         if path.is_symlink() or not path.is_file() or (
-            path.name not in {"manifest.json", *LEGAL} and path.suffix not in {".lua", ".glsl"}
+            path.name not in {"manifest.json", *legal} and path.suffix not in {".lua", ".glsl"}
         ):
             raise SystemExit(f"Unexpected package file: {path}")
     manifest = json.loads((mod / "manifest.json").read_text(encoding="utf-8"))
@@ -47,7 +52,7 @@ def check_mod(root=ROOT, mod_id="papermon"):
                     pending.add(match["shader"])
                 elif match["call"]:
                     pending.add(match["stem"] + (".lua" if match["call"] == "module" else ".glsl"))
-    unused = {p.name for p in mod.iterdir()} - seen - set(LEGAL)
+    unused = {p.name for p in mod.iterdir()} - seen - legal
     if unused:
         raise SystemExit(f"Review files without a known import from main.lua: {sorted(unused)}")
 

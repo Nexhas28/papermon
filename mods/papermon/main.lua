@@ -1,6 +1,7 @@
 -- Copyright (C) 2026 Nexhas28. Licensed under GPLv3 with a required
 -- attribution term under Section 7(b). See LICENSE and ATTRIBUTION.md.
--- This notice covers every file in this folder.
+-- This notice covers the original Papermon files in this folder.
+-- The Cathode port carries its upstream AGPLv3 notice and CATHODE-LICENSE.
 local mod = ...
 local imports = {}
 local function module(name)
@@ -90,6 +91,7 @@ end
 local levels = gen2 and {"OFF","3D","HGSS"} or {"OFF","3D","Original","HGSS"}
 local Pipelines = require("src.render.Pipelines")
 local lastLevel, toastText, toastUntil
+local cathodeFailed
 
 -- Other mods draw a battle in this field (docs/Battle Views.md). A view
 -- keeps the field's last size. The caller picks the spot and may tilt,
@@ -133,6 +135,7 @@ if not gen2 and type(mod.exports)=="table" then
 end
 
 local function invalidate()
+    cathodeFailed=nil
     destination=nil
     battleCtx.game,battleProject=nil,nil
     local discarded=imports
@@ -177,6 +180,81 @@ mod.hooks:wrap("core.quit_to_launcher",function(nextQuit)
     return nextQuit()
 end)
 
+-- A separate present pipeline keeps the TV on through F7, Tilt, menus and
+-- battles. The Battle Scenes add-on owns its own composite, so it can also
+-- use this pass directly, with the same history and framebuffer scale.
+local function cathodeAvailable()
+    if cathodeFailed or not active() then return false end
+    local g=love.graphics
+    return g.getSupported and g.getSupported().glsl3==true and g.getCanvasFormats(true).rgba16f==true
+end
+-- LÖVE opens a 1x window on macOS by default. Request its Retina backing
+-- at game startup only. Changing modes during play clears live canvases,
+-- including the host's map, even if the window size stays the same.
+local function retina()
+    if not love or love._os~="OS X" or not love.window then return end
+    local options=mod.game and mod.game.options
+    if not options or not options.pipelines or options.pipelines["papermon:cathode"]~=1 then return end
+    if not cathodeAvailable() or love.graphics.getDPIScale()>1 then return end
+    local w,h,flags=love.window.getMode()
+    if not flags.highdpi then
+        local ok,result=pcall(love.window.updateMode,w,h,{highdpi=true})
+        if not ok or not result then report("Retina mode unavailable",result) end
+    end
+end
+retina()
+local function cathodeOn()
+    return Pipelines.level and Pipelines.level("papermon:cathode")==1 and cathodeAvailable()
+end
+local function releaseCathode()
+    if imports.cathode then
+        imports.cathode.disposeField(release)
+        imports.cathode=nil
+    end
+end
+local function dropCathode()
+    releaseCathode()
+    cathodeFailed=nil
+end
+local function runCathode(method,...)
+    return module("cathode")[method](...)
+end
+local function cathodePass(method,...)
+    if cathodeFailed then return end
+    local g=love.graphics
+    g.push("all")
+    local ok,result=pcall(runCathode,method,...)
+    g.pop()
+    if ok then return result end
+    -- Never retire the field or lose a battle when an optional shader
+    -- fails. Toggling off or invalidating the display permits another try.
+    cathodeFailed=true
+    report("Cathode disabled",result)
+end
+local cathodeApi={
+    api=1,
+    begin=function(ctx)
+        if cathodeOn() then return cathodePass("begin",ctx) end
+    end,
+    behind=function(canvas,ctx,dpi) cathodePass("behind",canvas,ctx,dpi) end,
+    sprites=function(canvas) return cathodePass("sprites",canvas) end,
+    reuse=function(canvas) if imports.cathode then imports.cathode.reuse(canvas) end end,
+    present=function(canvas,ctx,overlay) return cathodePass("present",canvas,ctx,overlay) or canvas end,
+}
+if type(mod.exports)=="table" then mod.exports.cathode=cathodeApi end
+mod.content.render_pipelines:register("papermon:cathode", {
+    label="CATHODE", levels={"OFF","ON"}, defaultLevel=0, priority=34,
+    available=cathodeAvailable, present=cathodeApi.present, invalidate=dropCathode,
+    update=function(_,level)
+        if level==0 then
+            if imports.cathode or cathodeFailed then dropCathode() end
+        elseif cathodeFailed then
+            -- A failed battle pass may still need its input for this frame.
+            releaseCathode()
+        elseif imports.cathode then imports.cathode.clearLayers() end
+    end,
+})
+
 mod.content.render_pipelines:register("papermon:hd", {
     label = "PAPERMON", levels = levels,
     priority = 35, hotkey = "f7", defaultLevel = 1,
@@ -185,6 +263,7 @@ mod.content.render_pipelines:register("papermon:hd", {
     -- every encounter. Only claim ownership on capable hardware.
     ownsField = ownsField, available = available,
     drawWorld = function(ctx)
+        ctx.cathode=cathodeOn() and cathodeApi or nil
         if gen2 then return crystal(ctx) end
         if ctx.generation ~= 3 then return end
         battleCtx.game,battleCtx.level,battleCtx.width,battleCtx.height=ctx.game,ctx.level,ctx.width,ctx.height
@@ -198,25 +277,44 @@ mod.content.render_pipelines:register("papermon:hd", {
     invalidate = invalidate
 })
 
-local viewId="pipeline:papermon:hd"
 local groupId="group.papermon"
 
--- Crystal supplies the pipeline row itself and opens submenus on its screen stack.
-local function crystalOptions(rows)
+-- Keep the host's own pipeline controls when supplied. Gen 3 builds rows
+-- for present passes but some builds omit world-only pipelines.
+local function takePipeline(rows,id,label)
+    local key="pipeline:"..id
+    for i,row in ipairs(rows) do
+        if row.id==key then return table.remove(rows,i) end
+    end
+    return {
+        id=key,label=label,
+        value=function() return Pipelines.levelLabel(id) end,
+        step=function(g,dir)
+            Pipelines.cycle(id,dir)
+            Pipelines.syncOptions(g.options)
+            require("src.render.Tilt").setLevel(g.options.tilt or 0)
+            return true
+        end,
+    }
+end
+
+-- Crystal opens submenus on its screen stack.
+local function crystalOptions(rows,cathode)
     for i,view in ipairs(rows) do
-        if view.id==viewId then
+        if view.id=="pipeline:papermon:hd" then
             view.label="DISPLAY MODE"
             rows[i]={id=groupId,label="PAPERMON",group=true,activate=function(game)
                 local menu=require("src.ui.gen2.OptionsMenu")
                 local back={id="cancel",label="BACK",cancel=true}
                 game.stack:push(setmetatable({
-                    game=game,options=game.stack:top().options,rows={view},view={view,back},
+                    game=game,options=game.stack:top().options,rows={view,cathode},view={view,cathode,back},
                     index=1,scroll=0,sub=true,
                 },menu))
             end}
-            break
+            return rows
         end
     end
+    rows[#rows+1]=cathode
     return rows
 end
 
@@ -233,28 +331,25 @@ end
 
 mod.hooks:wrap("ui.options.rows",function(nextRows,game)
     local rows=nextRows()
-    if gen2 then return crystalOptions(rows) end
+    local cathode=takePipeline(rows,"papermon:cathode","CATHODE")
+    local key=gen2 and "text" or "value"
+    local label=cathode[key]
+    if label then
+        cathode[key]=function(...)
+            if active() and Pipelines.level("papermon:cathode")==1 and not cathodeAvailable() then
+                return cathodeFailed and "FAILED" or "N/A"
+            end
+            return label(...)
+        end
+    end
+    if gen2 then return crystalOptions(rows,cathode) end
     local Rows=require("src.ui.game3.option_rows")
     local group=registerGroup(Rows)
-    group.members={viewId}
-    local view
-    for _,row in ipairs(rows) do
-        if row.id==viewId then view=row end
-    end
-    if not view then
-        view={
-            id=viewId,
-            value=function() return Pipelines.levelLabel("papermon:hd") end,
-            step=function(g,dir)
-                Pipelines.cycle("papermon:hd",dir)
-                Pipelines.syncOptions(g.options)
-                require("src.render.Tilt").setLevel(g.options.tilt or 0)
-                return true
-            end,
-        }
-        rows[#rows+1]=view
-    end
+    local view=takePipeline(rows,"papermon:hd","DISPLAY MODE")
     view.label="DISPLAY MODE"
+    group.members={view.id,cathode.id}
+    rows[#rows+1]=view
+    rows[#rows+1]=cathode
 
     -- Use the same schema and setter as the in-game mod manager. The Options
     -- screen writes game.options after a successful step.

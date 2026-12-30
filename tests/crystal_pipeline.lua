@@ -11,7 +11,8 @@ ratio=1
 local refuse,refuseFormat
 local casts,passes,sent,sendCount={},{},{},0
 local G={isActive=function() return true end}
-for _,name in ipairs({"origin","setScissor","setColor","rectangle","translate","scale","setBlendMode"}) do G[name]=noop end
+for _,name in ipairs({"origin","setScissor","setColor","rectangle","translate","scale","setBlendMode",
+    "setStencilTest","setColorMask","setMeshCullMode"}) do G[name]=noop end
 function G.push() stack[#stack+1]={canvas=state.canvas,shader=state.shader,depth=state.depth} end
 function G.pop() state=assert(table.remove(stack),"unbalanced pop") end
 function G.getStackDepth() return #stack end
@@ -37,6 +38,7 @@ function G.newCanvas(w,h,options)
     function c:getWidth() return self.w end
     function c:getHeight() return self.h end
     function c:getDimensions() return self.w,self.h end
+    function c:getDPIScale() return options.dpiscale end
     function c:getPixelDimensions() return self.w*options.dpiscale,self.h*options.dpiscale end
     canvases[#canvases+1]=c
     return c
@@ -45,6 +47,7 @@ function G.newShader(source)
     local function has(text) return source:find(text,1,true) end
     local name=has("#define SUN_PASS\n") and "sun" or has("streetDepth") and "lit" or has("probeFeet") and "lens"
         or has("shaftSteps") and "air" or has("fieldCentres") and "lit" or has("Pigment") and "plain" or "filter"
+    name=source:match("^#pragma language glsl3\n#define (%u+)\n// Cathode,") or name
     return {name=name,source=source,hasUniform=function(_,n) return has(n)~=nil end,send=function(_,key,value)
         sendCount=sendCount+1
         sent[name]=sent[name] or {}
@@ -82,15 +85,15 @@ function G.draw(mesh)
 end
 
 local printed={}
-local hooks,pipeline={},nil
-local clock,level=0,1
+local hooks,pipeline,cathode={},nil,nil
+local clock,level,tv=0,1,0
 local env
 env=setmetatable({love={graphics=G,timer={getTime=function() return clock end}},print=function(line) printed[#printed+1]=line end,
     require=function(name)
         if name=="src.render.Playfield" then return {ratio=function() return ratio end} end
         if name=="src.ui.gen2.OptionsMenu" then return {menu=true} end
         assert(name=="src.render.Pipelines",name)
-        return {level=function() return level end}
+        return {level=function(id) return id=="papermon:hd" and level or tv end}
     end,built=built,fail=fail},{__index=_G})
 env.load=function(source,name) return setfenv(assert(loadstring(source,name)),env) end
 -- Floor plus one strip per row, so each range can be told apart.
@@ -113,7 +116,9 @@ for _,name in ipairs({"land","rooms","caves"}) do
 end
 stubs.crystal_rules="return {match=function(g) if fail.rules then error('rules refused',0) end return {{key=g.id}} end}"
 local mod={generation=2,hooks={wrap=function(_,name,hook) hooks[name]=hook end},content={render_pipelines={
-    register=function(_,_,def) pipeline=def end}}}
+    register=function(_,id,def)
+        if id=="papermon:hd" then pipeline=def elseif id=="papermon:cathode" then cathode=def end
+    end}}}
 function mod:read(name)
     local stub=stubs[name:gsub("%.lua$","")]
     if stub then return stub end
@@ -835,8 +840,50 @@ assert(table.concat(texts,";")=="PAPERMON: HGSS;PAPERMON: OFF;PAPERMON: 3D")
 clock=2
 hooks["render.hud"](noop,nil,{width=640,height=576})
 assert(#texts==3)
-local rowsOut=hooks["ui.options.rows"](function() return {{id="sound"},{id="pipeline:papermon:hd",label="PAPERMON"}} end)
+assert(cathode.present and not cathode.drawWorld and cathode.defaultLevel==0)
+local crt={id="pipeline:papermon:cathode",label=cathode.label,cycle=noop,text=function() return tv==1 and "ON" or "OFF" end}
+local rowsOut=hooks["ui.options.rows"](function()
+    return {{id="sound"},{id="pipeline:papermon:hd",label="PAPERMON"},crt,{id="cancel",cancel=true}}
+end)
 local pushed
 rowsOut[2].activate({stack={top=function() return {options={}} end,push=function(_,s) pushed=s end}})
-assert(rowsOut[2].id=="group.papermon" and pushed.rows[1].label=="DISPLAY MODE" and pushed.view[2].cancel)
+assert(#rowsOut==3 and rowsOut[2].id=="group.papermon" and rowsOut[3].cancel)
+assert(pushed.rows[1].label=="DISPLAY MODE" and pushed.rows[2]==crt and pushed.view[2]==crt and pushed.view[3].cancel)
+
+-- Exercise the real snapshot calls around drawPeople and the complete
+-- present pass. The field uses survey zoom while the display stays at FIT.
+do
+    enter("TOWN")
+    follow(64,64)
+    ctx.vw,ctx.vh,ctx.scale=320,288,2
+    world.fitScale=function() return 4 end
+    ratio,tv=2,1
+    formats.rgba16f=false
+    assert(not cathode.available() and crt.text()=="N/A")
+    formats.rgba16f=true
+    assert(cathode.available() and crt.text()=="ON")
+    local field=assert(frame())
+    assert(count("BACKDROP")==1 and count("COVER")==1)
+    local screen={scale=4,dpiY=ratio}
+    local picture=cathode.present(field,screen)
+    assert(picture~=field and picture:getDPIScale()==ratio and not state.canvas and not state.shader and #stack==0)
+    assert(sent.VEIL and sent.VEIL.pictureSize[1]==320 and sent.VEIL.pictureSize[2]==288)
+    assert(sent.SCREEN.pictureSize[1]==320 and sent.SCREEN.pictureSize[2]==288,"lost survey zoom at present")
+    sent.VEIL=nil
+    assert(cathode.present(field,screen)==picture and not sent.VEIL,"sprite layer leaked into a menu")
+    assert(sent.SCREEN.pictureSize[1]==160 and sent.SCREEN.pictureSize[2]==144,"field zoom leaked into a menu")
+    tv=0
+    cathode.update(1/60,tv)
+    assert(picture.released and not field.released and crt.text()=="OFF")
+    tv,refuseFormat=1,"rgba16f"
+    assert(cathode.present(field,screen)==field and crt.text()=="FAILED" and #stack==0 and not state.canvas)
+    cathode.update(1/60,tv)
+    assert(not cathode.available() and not field.released)
+    refuseFormat=nil
+    cathode.update(1/60,0)
+    assert(cathode.available() and cathode.present(field,screen)~=field,"shader did not recover after cycling")
+    pipeline.invalidate()
+    cathode.invalidate()
+    for _,c in ipairs(canvases) do assert(c.released,"Cathode target outlived the field") end
+end
 print("Crystal dispatch, cameras, ordering, connections, borders, lighting, darkness, recovery and cleanup passed")

@@ -459,7 +459,7 @@ function L.begin(output)
         send(s,"windowPower",ink and 1 or 0)
         send(s,"windowInk",ink or U.none)
     end
-    return s
+    return s,b.depth and b.view
 end
 
 -- Spread the light of the windows over whatever is drawn around them.
