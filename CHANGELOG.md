@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.15.2
+
+- Both Pokémon now stay visible in **Battle Scenes** with **Cathode** on, even when the arena has black bars above and below it. This fixes missing original and animated sprites on high-resolution screens. (@Nexhas28)
+- **FireRed in Mt. Moon** · Before (1.15.1) and after (1.15.2), with Cathode on in both screenshots<br>![Before the fix, the battle menu shows Charizard and Clefairy but the arena is empty](https://raw.githubusercontent.com/Nexhas28/papermon/v1.15.2/docs/images/cathode-battle-before.png) ![After the fix, Charizard faces Clefairy in the arena](https://raw.githubusercontent.com/Nexhas28/papermon/v1.15.2/docs/images/cathode-battle-after.png)
+
 ## 1.15.1
 
 - Fixed an issue on Android that could make **Cathode** show **Failed** when you turned it on in **Options → PAPERMON**. (@Nexhas28)
