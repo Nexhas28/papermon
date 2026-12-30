@@ -138,6 +138,10 @@ function C.behind(src,ctx,displayDpi)
     end
     local dots,lines=raster(w,h,ctx,dpi)
     capture("BACKDROP",target("backdrop",3*dots,lines,"normal"),src)
+    -- LÖVE 11.5 restores the scissor before the canvas on pop. Return
+    -- to the battle's DPI first or the 1x snapshot clips both battlers
+    -- to the upper left of a high-DPI, letterboxed arena.
+    if src==targets.battle then G.setCanvas(src) end
     background=src
 end
 

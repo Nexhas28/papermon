@@ -250,17 +250,28 @@ local function test()
     top,bottom=halves()
     assert(grey(top) and grey(bottom),"beam still scanning after a missed refresh")
 
-    -- Battle cards have premultiplied colours. Their transparent margins
-    -- must show the arena, including after reusing the HUD canvas.
+    -- On a tall display Battle Scenes clips the picture to a horizontal
+    -- band. Both battlers sit outside the clip if restored at 1x instead
+    -- of 2x. Keep the player in view when the opponent faints.
     rate=60
     local battle={ww=480,wh=320,dpiY=2,scale=scale}
+    local sprite=G.newCanvas(32,32,{dpiscale=1})
+    sprite:renderTo(function() G.clear(1,1,1,1) end)
     for i=1,2 do
         local arena=assert(layers.begin(battle))
         G.setCanvas(arena)
         G.clear(.5,.5,.5,1)
+        G.setScissor(0,40,480,240)
         layers.behind(arena,battle)
+        G.setColor(1,0,0,1)
+        G.draw(sprite,124,224)
+        G.draw(sprite,124,0) -- above the arena, must stay clipped
+        G.setColor(0,1,0,1)
+        if i==1 then G.draw(sprite,352,112) end
+        G.setColor(1,1,1,1)
         local cards=assert(layers.sprites(arena))
         assert(G.getCanvas()==arena)
+        G.setScissor()
         if i==1 then
             G.setCanvas(cards)
             G.origin()
@@ -278,6 +289,15 @@ local function test()
         local screen=layers.present(arena,battle,cards)
         assert(screen~=arena and screen:getDPIScale()==2)
         image=screen:newImageData()
+        red,green=light(70,120)
+        assert(red-green>.5,"player sprite clipped after capturing the arena")
+        assert(grey(light(70,8)),"sprite escaped the battle area")
+        red,green=light(184,64)
+        if i==1 then
+            assert(green-red>.5,"opponent sprite clipped after capturing the arena")
+        else
+            assert(grey(red) and grey(green),"fainted opponent still visible")
+        end
         red,green=light(120,80)
         if i==1 then
             assert(math.abs(red-.75^2.2)<.04 and math.abs(green-.25^2.2)<.025,"wrong battle HUD colour")
