@@ -372,6 +372,22 @@ local function measureFront(st,mon)
     return box or nil
 end
 
+-- Another mod's back can show the whole body. It tells where the ground is, as a
+-- row of the picture, in a fourth result of pic. The game's own backs have none.
+local function measureBack(st,mon)
+    if not (mon and st.pic) then return nil end
+    local image,_,_,feet=st:pic(mon,true)
+    if not image or type(feet)~="number" then return nil end
+    local key="own:"..tostring(mon.species)..":"..tostring(mon.shiny and 1 or 0)..":"..tostring(mon.unownLetter or "")
+    if sized[key]==nil then
+        local ok,box=pcall(Size.measure,image,true)
+        if not ok then print("[papermon_battles] Sprite size: "..tostring(box)) end
+        sized[key]=ok and box or false
+    end
+    if not sized[key] then return nil end
+    return sized[key],footing-image:getHeight()+feet
+end
+
 local PIC_RESIZE_TILES={[0]=6,[1]=4,[2]=2,[3]=7,[4]=5,[5]=3}
 
 -- Paint a sharper Black/White animated sprite into its layer, keeping Crystal's
@@ -844,6 +860,9 @@ function CB.prepare(st)
             end
         end
 
+        -- Measured while the game hides it too, so effects keep their aim.
+        if not target.own and not playerSub then target.whole,target.ground=measureBack(st,playerMon) end
+
         -- Capture OAM battle animation objects, EXP burst and overlays.
         used.fx=drawEffectsLayer(layers.fx,st,palByte)
 
@@ -914,16 +933,16 @@ function CB.compose(ctx)
         local enemyMon=st.activeMon and st:activeMon("enemy") or (st.battle and st.battle.enemy)
         local playerMon=st.activeMon and st:activeMon("player") or (st.battle and st.battle.player)
         local front=target.foe and target.foe.box or target.front
-        local back=target.own and target.own.box or nil
+        local back=target.own and target.own.box or target.whole
         foeSpot.k=Size.fit(Size.foe,enemyMon and enemyMon.species,front) or rivalSpot.k
         foeSpot.v=(target.foe and footing or 56)-(front and front.sink or 0)
         ownSpot.k=Size.fit(Size.own,playerMon and playerMon.species,back) or dollSpot.k
-        ownSpot.v=footing
+        ownSpot.v=target.whole and target.ground or footing
         cropSpot.k=max(3.8,min(7,Size.fit(Size.own,playerMon and playerMon.species,closeUp) or throwSpot.k))
         cropSpot.x,cropSpot.y,cropSpot.v=440,bottom,96
 
         local far=target.enemySub and rivalSpot or foeSpot
-        local own=target.playerSub and dollSpot or target.own and ownSpot or cropSpot
+        local own=target.playerSub and dollSpot or back and ownSpot or cropSpot
         local farAim=reach(scratch.foeAim,far,28,front and front.h*.5 or 24,2.8,4.6)
         local ownAim=reach(scratch.ownAim,own,72,own==ownSpot and back and max(30,back.h*.45+20) or 28,3.2,5.6)
 

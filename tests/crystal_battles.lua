@@ -547,6 +547,49 @@ do
     assert(composeFn(function() return false end,nil,{ww=1280,wh=720,ox=0,oy=0,vpw=1280,vph=720,dpiX=1,dpiY=1})==true)
     st.showEnemyTrainer=false;st.trainerSlide=nil
 
+    -- Another mod's back may show the whole body and tell the row of its ground:
+    -- it stands on the field. The game's own back stays a close-up at the bottom.
+    do
+        local Size=ctx.module("battlesize")
+        local g=ctx.env.love.graphics
+        local measure,ellipse,draw=Size.measure,g.ellipse,g.draw
+        local measured,poolY,ownY,ownK=0,nil,nil,nil
+        local whole=g.newCanvas(48,48)
+        local feet=44
+        Size.measure=function(image,again)
+            if image==whole then measured=measured+1;assert(again,"a mod's picture may hold a new frame") end
+            return {w=30,h=40,foot=4,rests={},sink=0}
+        end
+        g.ellipse=function(_,_,y) poolY=y+3 end
+        g.draw=function(_,x,y,_,_,h)
+            local span=ctx.shadersSent.span
+            if h and span and #span==4 and span[4]>0 then
+                ownK=h/span[4]
+                ownY=y+(48+(feet or 48)-span[2])*ownK
+            end
+            ctx.incDraws()
+        end
+        st.anim,st.expBurst=nil,false
+        st.pic=function(_,_,back) if back then return whole,true,"mod",feet end end
+        local function frame()
+            poolY,ownY=nil,nil
+            BattleState.drawScene(st)
+            assert(composeFn(function() return false end,nil,{ww=1280,wh=720,ox=0,oy=0,vpw=1280,vph=720,dpiX=1,dpiY=1})==true)
+            return ownY,poolY,ownK
+        end
+        local y,ground,k=frame()
+        assert(near(y,ground,1e-3) and y<700,"a whole body did not stand on the ground")
+        assert(near(k,Size.fit(Size.own,"TYPHLOSION",{w=30,h=40}),1e-3),"a whole body missed its Pokédex size")
+        frame()
+        assert(measured==1,"a whole body was measured again for a new frame")
+        feet=nil
+        y=frame()
+        assert(near(y,720,1e-3),"the game's own back left the bottom of the screen")
+        Size.measure,g.ellipse,g.draw=measure,ellipse,draw
+        st.pic=nil
+        whole:release()
+    end
+
     -- External mod hiding status HUD yields cleanly to vanilla drawScene.
     externalHide=true
     st.phase="menu"
