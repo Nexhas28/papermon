@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.15.1
+
+- Fixed an issue on Android that could make **Cathode** show **Failed** when you turned it on in **Options → PAPERMON**. (@Nexhas28)
+- **FireRed in Pallet Town** · Before (Cathode off) and after (Cathode on)<br>![Trainer in Pallet Town with Cathode off](https://raw.githubusercontent.com/Nexhas28/papermon/v1.15.1/docs/images/cathode-firered-off.png) ![The same trainer with Cathode on](https://raw.githubusercontent.com/Nexhas28/papermon/v1.15.1/docs/images/cathode-firered-on.png)
+- **Crystal in New Bark Town at night** · Before (Cathode off) and after (Cathode on)<br>![New Bark Town at night with Cathode off](https://raw.githubusercontent.com/Nexhas28/papermon/v1.15.1/docs/images/cathode-crystal-off.png) ![The same night scene with Cathode on](https://raw.githubusercontent.com/Nexhas28/papermon/v1.15.1/docs/images/cathode-crystal-on.png)
+
 ## 1.15.0
 
 - Give FireRed, LeafGreen and Crystal the scanlines, colour and glow of a CRT television with **Options → PAPERMON → CATHODE**. It starts off and remembers your choice when you switch views with F7. (@Nexhas28)
