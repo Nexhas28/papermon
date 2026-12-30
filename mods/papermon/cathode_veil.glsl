@@ -4,7 +4,7 @@ extern highp Image behind;
 #ifdef COVER
 // The same colour attachment, immediately before and after the sprite batch.
 // Compare at identical texel centres, before the lens, palette or HUD pass.
-vec4 effect(vec4 tint, Image tex, vec2 uv, vec2 coord)
+vec4 cathodePass(Image tex, vec2 coord)
 {
     ivec2 at = ivec2(coord * vec2(textureSize(tex, 0)) / love_ScreenSize.xy);
     vec3 after = texelFetch(tex, at, 0).rgb;
@@ -13,7 +13,7 @@ vec4 effect(vec4 tint, Image tex, vec2 uv, vec2 coord)
 }
 
 #elif defined(BACKDROP)
-vec4 effect(vec4 tint, Image tex, vec2 uv, vec2 coord)
+vec4 cathodePass(Image tex, vec2 coord)
 {
     ivec2 at = ivec2(coord * vec2(textureSize(tex, 0)) / love_ScreenSize.xy);
     return texelFetch(tex, at, 0);
@@ -150,7 +150,7 @@ bool woven_cover(ivec2 at, float dot_, int of)
     return woven().w > 0.5;
 }
 
-vec4 effect(vec4 tint, Image tex, vec2 uv, vec2 coord)
+vec4 cathodePass(Image tex, vec2 coord)
 {
     vec4 result;
     ivec2 p = ivec2(coord), size = textureSize(lines, 0), grid = textureSize(shown, 0);
