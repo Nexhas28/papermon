@@ -635,8 +635,13 @@ local function drawSceneBounds(bounds,ctx,view,centre,slope,extent,t,shadowCentr
     G.setBlendMode("alpha")
     if gate then G.draw(gate) end
     if attached then G.draw(attached) end
+    -- Only a persistent depth attachment survives the snapshot. Exclude
+    -- the small second view used to reveal a player behind a building.
+    local tv=not crop and fieldDepth and ctx.cathode
+    if tv then tv.behind(view,ctx) end
     if marks then G.draw(marks) end
     if people then G.draw(people) end
+    if tv then tv.sprites(view) end
     Instances.draw(props,scene,false,false,bounds)
     if grid.chunks and grid.chunks.hasGlass then
         G.setDepthMode("less",false)
@@ -760,6 +765,7 @@ local function render(ctx)
         local live=movement or Idle.walking(now,Actors.walking(U.actorView))
         frame,prior=Idle.frame(cached,now,ctx,Player,not live and Scenery.canReuse,def)
         if frame and frame==cached then
+            if ctx.cathode then ctx.cathode.reuse(buffers.view) end
             return present(ctx,buffers.final,empty,frame)
         end
     end
@@ -900,6 +906,7 @@ local function render(ctx)
         if room and Idle.unchanged(room,prior,lastSun,Focus.flashRadius()) then
             cached=frame
             frame.scaled=prior.scaled
+            if ctx.cathode then ctx.cathode.reuse(view) end
             return present(ctx,final,empty,frame)
         end
         local reflected=Water.render(grid,scenery,people,gate,cam,U.centre,w,h,t,sceneShader,U.walker,props)

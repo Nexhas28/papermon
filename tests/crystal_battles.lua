@@ -520,6 +520,40 @@ do
         "battleBg=world (ctx.worldActive=true) must still render 3D battle scene")
     assert(ctx.shadersSent.shake and ctx.shadersSent.shake[1]~=0,"BG shake not forwarded to sceneShader")
 
+    -- If the shader falls back to the original composite, the claimed
+    -- battle must still reach the window, complete with its HUD.
+    do
+        local g=ctx.env.love.graphics
+        local paint,aim=g.draw,g.setCanvas
+        local source,overlay,destination,draws,shown={},{},nil,0,0
+        local start=#ctx.printed
+        local frame={ww=1280,wh=720,ox=0,oy=0,vpw=1280,vph=720,dpiX=2,dpiY=2}
+        local cathode={api=1,
+            begin=function(metrics) assert(metrics==frame);return source end,
+            behind=function(c) assert(c==source and destination==c and draws==1) end,
+            sprites=function(c)
+                assert(c==source and destination==c and draws>1 and #ctx.printed==start)
+                return overlay
+            end,
+            present=function(c,metrics,hud)
+                assert(c==source and metrics==frame and not destination and #ctx.printed>start and hud==overlay)
+                return c
+            end}
+        ctx.mod.find=function(id) assert(id=="papermon");return {exports={cathode=cathode}} end
+        g.setCanvas=function(c) destination=c end
+        g.draw=function(obj,x,y,angle)
+            if obj==source or obj==overlay then
+                assert(not destination and x==0 and y==0 and not angle)
+                assert(obj==(shown==0 and source or overlay))
+                shown=shown+1
+            elseif destination==source then draws=draws+1 end
+            paint(obj)
+        end
+        BattleState.drawScene(st)
+        assert(composeFn(noop,nil,frame) and shown==2,"lost Crystal battle or cards on Cathode fallback")
+        ctx.mod.find,g.draw,g.setCanvas=nil,paint,aim
+    end
+
     -- choose-forget with messageTimer > 0 must draw HD message text (not blank).
     st.phase="choose-forget";st.messageTimer=20
     local beforePrint=#ctx.printed
@@ -599,9 +633,11 @@ do
     assert(BattleState.drawScene~=noop,"main.lua did not install Crystal BattleState hook")
     assert(ctx.hooks["ui.options.rows"] and #ctx.hooks["ui.options.rows"]==1)
 
+    local mode={id="pipeline:papermon:hd",label="DISPLAY MODE"}
+    local cathode={id="pipeline:papermon:cathode",label="CATHODE"}
     local page={
-        rows={{id="pipeline:papermon:hd",label="DISPLAY MODE"}},
-        view={{id="pipeline:papermon:hd",label="DISPLAY MODE"},{id="cancel",label="BACK",cancel=true}},
+        rows={mode,cathode},
+        view={mode,cathode,{id="cancel",label="BACK",cancel=true}},
         index=1,
     }
     local fakeGame={stack={push=function(_,p) pushed=p end,top=function() return pushed end}}
@@ -611,15 +647,15 @@ do
     local ids={}
     for _,r in ipairs(page.view) do ids[#ids+1]=r.id end
     local joined=table.concat(ids,",")
-    assert(joined=="pipeline:papermon:hd,papermon_battles:battle_scenes,papermon_battles:battle_sprites,"
+    assert(joined=="pipeline:papermon:hd,pipeline:papermon:cathode,papermon_battles:battle_scenes,papermon_battles:battle_sprites,"
         .."papermon_battles:use_original,papermon_battles:pokedex_sizes,cancel",
         "unexpected Crystal options layout: "..joined)
-    assert(page.view[2].value()=="NEEDS IMPORT","expected NEEDS IMPORT when BW pack missing")
+    assert(page.view[3].value()=="NEEDS IMPORT","expected NEEDS IMPORT when BW pack missing")
     -- Choosing OR USE ORIGINAL SPRITES switches to original and removes hint row.
-    assert(page.view[4].step())
+    assert(page.view[5].step())
     assert(ctx.options.battle_sprites=="original")
-    assert(page.view[2].value()=="ON","expected ON after switching to original sprites")
-    assert(#page.view==5,"hint row was not removed after switching to original sprites")
+    assert(page.view[3].value()=="ON","expected ON after switching to original sprites")
+    assert(#page.view==6,"hint row was not removed after switching to original sprites")
 
     -- Quitting to launcher uninstalls drawScene cleanly.
     local quit=ctx.hooks["core.quit_to_launcher"][1].fn

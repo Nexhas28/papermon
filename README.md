@@ -8,6 +8,8 @@ Papermon is an HD-2D field renderer for FireRed or LeafGreen in [Gen1Recomp](htt
 
 It also supports Pokémon Crystal across Johto and Kanto — towns, routes, furnished interiors, caves, ruins, real-time shadows, and glowing night windows (F7 cycles 3D, HGSS and Off).
 
+This build adds [Cathode](docs/Papermon%20Guide.md#cathode) under **Options → PAPERMON → CATHODE**. It simulates a slot-mask CRT and stays on across F7 view changes. It starts **OFF**.
+
 ## Screenshots
 
 | | |
@@ -81,9 +83,15 @@ The changelog section becomes the release notes, and the release stops if it is 
 
 Copyright (C) 2026 Nexhas28. Released under the [GNU GPL version 3](LICENSE) with a [required attribution term](ATTRIBUTION.md).
 
+The Cathode port in `mods/papermon/cathode.lua` and `cathode*.glsl` carries the [GNU AGPL version 3](mods/papermon/CATHODE-LICENSE). The mod ZIP includes the shader and Lua sources.
+
 You may study, modify and build on this mod. If you share a copy or anything based on it, you must release it under the same license with its source, keep the notices, and visibly credit "Based on Nexhas28's Papermon" with a link to this repository.
 
 ## Credits
+
+Based on Nexhas28's Papermon (https://github.com/Nexhas28/papermon)
+
+[Cathode](https://github.com/jeff-strutb/nativeshvc/tree/e83289edccebc9823e2afd727c2d7a30552e1dec/src/render/shaders/cathode) and its [rendering code](https://github.com/jeff-strutb/nativeshvc/blob/e83289edccebc9823e2afd727c2d7a30552e1dec/src/engine/cathode.c) are adapted from nativeshvc by Jeffrey Wilbur, Strut B, LLC.
 
 Based on the Pokemon Gen 1 Recompilation Project by BOIS CLUB GAMES, LLC (https://github.com/bryanthaboi/gen1recomp)
 

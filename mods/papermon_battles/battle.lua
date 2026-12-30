@@ -21,6 +21,7 @@ local World=require("src.core.game3.map")
 local SafeArea=require("src.core.SafeArea")
 local FaithfulRes=require("src.core.FaithfulRes")
 local Arena=module("arena")
+local composeFrame=module("compose")
 local Animated=module("animated")
 local BlackWhite=module("blackwhite")
 local Pics=require("src.core.game3.battle.pic_coords")
@@ -1135,7 +1136,7 @@ local function region(ctx)
     return 0,y,ctx.ww,h
 end
 
-local function composeInner(st,ctx,stage,bars,picture)
+local function composeInner(ctx,cathode,frame,st,stage,bars,picture)
     local rx,ry,rw,rh,fit=view.rx,view.ry,view.rw,view.rh,view.fit
     local dx,dy,left,top=view.dx,view.dy,view.left,view.top
     local pw,ph,time=view.pw,view.ph,view.time
@@ -1159,6 +1160,7 @@ local function composeInner(st,ctx,stage,bars,picture)
         sceneShader:send("shake",scratch.shake)
         G.draw(picture,rx,ry,0,pw/picture:getWidth()/dx,ph/picture:getHeight()/dy)
     end
+    if cathode then cathode.behind(frame,ctx) end
     G.setBlendMode("alpha")
     G.translate(rx+left,ry+top)
     G.scale(fit)
@@ -1259,6 +1261,8 @@ local function composeInner(st,ctx,stage,bars,picture)
     if not gone and used[body] then place(layers[body],own,nil,0,fallen or lowest,bodyRect) end
     effects(3,"front",ownAim,farAim)
     effects(4,"ball",dollSpot,rivalSpot)
+    local overlay=cathode and cathode.sprites(frame)
+    if overlay then G.setCanvas(overlay) end
 
     Cards.begin(fit*dx*hud)
     useShader(nil)
@@ -1309,6 +1313,7 @@ local function composeInner(st,ctx,stage,bars,picture)
             if not uok then error(uerr,0) end
         end
     end
+    return overlay
 end
 
 function Battle.compose(ctx)
@@ -1338,10 +1343,6 @@ function Battle.compose(ctx)
     -- Some places raise everyone onto stones or a platform.
     foeSpot.y,ownSpot.y=Arena.stand(430),Arena.stand(622)
     rivalSpot.y,dollSpot.y=foeSpot.y,ownSpot.y
-    G.push("all")
-    local ok,err=pcall(composeInner,st,ctx,stage,bars,picture)
-    G.pop()
-    if not ok then error(err,0) end
-    return true
+    return composeFrame(ctx,composeInner,st,stage,bars,picture)
 end
 return Battle

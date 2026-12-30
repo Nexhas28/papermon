@@ -54,7 +54,9 @@ function FX.canShare()
     if not w or w~=Weather.NONE and w~=Weather.SUNNY then return false end
     if not Hooks.wantsHook or Hooks.wantsHook("render.compose") or not Pipelines.list then return false end
     for _,entry in ipairs(Pipelines.list()) do
-        if entry.def.worldPresent or entry.def.present then return false end
+        -- Our own present pass only reads the composite and never writes
+        -- to the field, so it is safe to keep the cached room.
+        if entry.def.worldPresent or entry.def.present and entry.id~="papermon:cathode" then return false end
     end
     return true
 end

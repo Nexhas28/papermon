@@ -166,7 +166,7 @@ local env=setmetatable({love={graphics=G},require=function(name)
 end},{__index=_G})
 env.load=function(src,name) return setfenv(assert(loadstring(src,name)),env) end
 local mod={generation=2,hooks={wrap=noop},content={render_pipelines={
-    register=function(_,id,def) assert(id=="papermon:hd"); pipeline=def end}}}
+    register=function(_,id,def) if id=="papermon:hd" then pipeline=def end end}}}
 function mod:read(name)
     assert(name~="renderer.lua")
     local f=assert(io.open("mods/papermon/"..name))

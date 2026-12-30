@@ -27,6 +27,22 @@ The 3D camera tilts 41.32° from overhead and uses a 16.18° vertical field of v
 
 Use the host’s normal controls. Defaults include arrows or WASD to walk, Z to confirm, X to cancel and Escape for Start. Switch to **Off** to compare in place.
 
+### Cathode
+
+Set **Options → PAPERMON → CATHODE** to **ON** in FireRed, LeafGreen or Crystal. It starts **OFF**. Gen1Recomp remembers it separately from **DISPLAY MODE**, so you can use it with any F7 view, including **Off**. If you play with Battle Scenes, update both ZIPs so 3D battles use the same shader.
+
+[Cathode](https://github.com/jeff-strutb/nativeshvc#cathode) simulates a CRT’s scanlines, coloured slots, bloom, glass reflections and fading phosphor glow. The picture expands slightly after a sudden jump in brightness. Fine mask detail fades out at smaller window sizes.
+
+Cathode follows Gen1Recomp’s **ZOOM** setting on the map. At the widest views, the shader limits its internal grid to 1024 × 576 to control GPU memory use. It still draws sprite edges at the window’s full resolution.
+
+Where Papermon and Battle Scenes can save the scenery behind the sprites, Cathode uses it to blend checkerboard transparency while keeping the background sharp. On frames that arrive already combined, it detects dithering from the picture. The host can apply **Shader FX** and draw overlays afterward. Turn **Shader FX** off to see Cathode on its own.
+
+On a 120 Hz or faster display, the beam scans from top to bottom when the game keeps pace with the display. A lower frame cap or a missed refresh returns it to a steady picture. Cathode leaves the frame cap unchanged.
+
+On a Mac, start the game with Cathode already **ON** to get Retina resolution. If you just enabled it, close and reopen the game once. The window keeps its size, and the extra pixels let Cathode show finer detail in fullscreen. Changing resolution during play can clear the game's map textures, so Retina mode stays in effect for the session even if you toggle Cathode off.
+
+Gen1Recomp outputs SDR. **N/A** means the device lacks GLSL 3 or RGBA16F render targets. If you see **FAILED**, the game continues without the effect. Switch Cathode off and back on to retry.
+
 ### Standing grass
 
 In FireRed and LeafGreen, open **Options → PAPERMON → STANDING GRASS**. The setting appears on devices that support instanced drawing. It starts **ON** on desktop and **OFF** on mobile (OpenGL ES), including compact mode. Mobile uses fewer blades to reduce rendering work.

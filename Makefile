@@ -13,12 +13,16 @@ LUA_TESTS := actors attachments battle battlescene battleview battleview_render 
              idle johto lab_models lawn machine_models outdoor_models outskirts pipeline powerplant scenery shapes streaming terrain timeofday walls
 PY_TESTS := shaders workspace_test
 
-.PHONY: check lint validate pack
+.PHONY: check check-gpu lint validate pack
 check: lint
 	set -e; for suite in $(LUA_TESTS); do luajit tests/$$suite.lua; done
 	set -e; for suite in $(PY_TESTS); do python3 -B tests/$$suite.py; done
 	if test -f "$(GEN1RECOMP)/src/mods/ModUpdate.lua"; then luajit tests/updates.lua "$(GEN1RECOMP)"; fi
 	if test -f "$(GEN1RECOMP)/src/ui/game3/option_rows.lua"; then luajit tests/tilt.lua "$(GEN1RECOMP)" firered && luajit tests/tilt.lua "$(GEN1RECOMP)" leafgreen; fi
+
+check-gpu:
+	@set -e; d=$$(mktemp -d); trap 'rm -f "$$d/main.lua"; rmdir "$$d"' EXIT; \
+	cp tests/cathode_gpu.lua "$$d/main.lua"; love "$$d"
 
 lint:
 	python3 -B tests/workspace.py
