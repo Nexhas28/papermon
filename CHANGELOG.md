@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.14.2
+
+- In Pokémon Crystal, cave walls, slopes and ledges now meet the floor at the right height. Small rock platforms in Victory Road and other caves now have square tops. (@Nexhas28)
+- Your feet now follow each step on cave stairs, and the camera moves smoothly between landings in both 3D and HGSS. (@Nexhas28)
+- Fixed gaps along cliffs and shorelines where maps meet in Pokémon Crystal, especially when zoomed out. (@Nexhas28)
+
 ## 1.14.1
 
 - Fixed visual glitches in Pokémon Crystal 3D battles: removed trailing smears behind moving Pokémon and trainers, removed solid white boxes around original trainer and Pokémon sprites (while keeping interior details like shirts and highlights), smoothed the opponent slide-in during battle intros, and anchored the party Poké Ball tray onto its navy plate. (@Nexhas28)
