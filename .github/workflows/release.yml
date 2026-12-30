@@ -92,11 +92,16 @@ jobs:
         if: steps.ver.outputs.new == 'true'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends luajit lua-check glslang-tools python3-pil
+          sudo apt-get install -y --no-install-recommends luajit lua-check glslang-tools python3-pil \
+            love xvfb xauth libgl1-mesa-dri
 
       - name: Test
         if: steps.ver.outputs.new == 'true'
         run: make check
+
+      - name: Check Cathode rendering and battle sprites
+        if: steps.ver.outputs.new == 'true'
+        run: LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null xvfb-run -a make check-gpu
 
       # The runner has no imported game data, so modkit checks against its
       # ROM-free fixture here. `make pack` checks against the real import.

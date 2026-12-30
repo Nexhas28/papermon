@@ -57,7 +57,8 @@ jobs:
       - name: Install tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends luajit lua-check glslang-tools python3-pil
+          sudo apt-get install -y --no-install-recommends luajit lua-check glslang-tools python3-pil \
+            love xvfb xauth libgl1-mesa-dri
 
       # make check still passes when it leaves out a test because a tool or an
       # engine file is missing, so look for that in its output.
@@ -73,6 +74,9 @@ jobs:
             echo "::error::make check did not run tests/tilt.lua"
             exit 1
           fi
+
+      - name: Check Cathode rendering and battle sprites
+        run: LIBGL_ALWAYS_SOFTWARE=1 ALSOFT_DRIVERS=null xvfb-run -a make check-gpu
 
       # The runner has no imported game data, so modkit uses its ROM-free fixture.
       - name: Validate and build both ZIPs
