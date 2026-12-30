@@ -3,9 +3,9 @@
 -- the ground exactly as it was painted.
 local _,module=...
 local Mesh,Parts=module("mesh"),module("parts")
-local Route=module("route")
+local Grid,Route=module("crystal_grid"),module("route")
 local Shores,Facades=module("crystal_shores"),module("crystal_facades")
-local Land={}
+local Land={voidHeight=-58}
 local rise,slope=Mesh.indoorRise,Mesh.indoorDepth
 local floor,min,max=math.floor,math.min,math.max
 
@@ -19,15 +19,17 @@ local none={}
 -- lawn    the part of it that belongs under trees
 -- dirt    the top of a rock mass, raised where nobody can walk
 -- rim     the rock face around a mass, or a loose ledge or bank
+-- The tan roof tiles (54/72 and Modern's 50/70) are also used along
+-- the Magnet Train line. Only tile 60 forms a Johto cliff top.
 local johto={
-    ground=set(5,6),lawn=set(5),grass=set(4),flower=3,dirt=set(54,60,72),height=12,
+    ground=set(5,6),lawn=set(5),grass=set(4),flower=3,dirt=set(60),height=12,
     rim=set(43,44,45,59,61,75,76,77,92,93),mouth=set(70,71,86,87),bed=76,
     fir={30,set(46,19)},cut=19,sign=78,rail={90,89},stake=74
 }
 local sets={
     TILESET_JOHTO=johto,
     TILESET_JOHTO_MODERN={
-        ground=set(0,5,6,47),lawn=set(5),grass=set(4),flower=3,dirt=set(50,60,70),height=12,
+        ground=set(0,5,6,47),lawn=set(5),grass=set(4),flower=3,dirt=set(60),height=12,
         rim=set(41,42,43,44,45,59,61,71,72,75,76,77,92,93),mouth=set(34,39,40,69),bed=76,
         fir={30,set(19,46)},sign=78,rail={90,89},stake=74
     },
@@ -37,12 +39,12 @@ local sets={
     },
     TILESET_KANTO={
         ground=set(4,35,44,48,57,91),lawn=set(44),grass=set(82),flower=3,dirt=set(17),height=16,
-        rim=set(1,2,19,30,36,39,51,52,53,54,55,84),mouth=set(72,73,88,89),
+        rim=set(1,2,19,30,36,39,51,52,53,54,55,84),mouth=set(72,73,88,89),face=55,
         bush=64,cut=45,board={70,71,86,87},bollard=42,post={14,85},track=set(16,32,33)
     },
     TILESET_PARK={
         ground=set(0,1,2,6,22),lawn=set(1),grass=set(4),long=set(58,59,74,75),flower=3,
-        dirt=none,rim=none,mouth=none,height=0,oak=12,sign=69,kerb=21,plank=set(5,43,51,52),hoop={35,37},
+        dirt=none,rim=none,mouth=none,height=0,oak=12,sign=69,kerb=21,plank=set(5,27,43,51,52,53,54,67,83),hoop={35,37},
         bench=7,bin=90,statue=76,planter=55
     },
     TILESET_FOREST={
@@ -57,6 +59,13 @@ local sets={
         tiles=set(6,22,36,37,52,53),void=set(1),beam=set(80,81,82,83)
     }
 }
+
+function Land.borderHeight(tileset,block)
+    local T=sets[tileset]
+    if not T or not block then return end
+    for i=1,16 do if not T.dirt[block[i]] then return end end
+    return T.height
+end
 
 local circleCache={}
 local function unitCircle(segments)
@@ -106,7 +115,7 @@ local function turned(p,art,cx,cz,rings,squash,segments,light)
             local top=point(ry+(ring[4] or 0),0,0)
             for k=1,segments do
                 local a,b=points[k],points[k%segments+1]
-                p.m:tri(top[1],a[1],b[1],top[2],top[3],a[2],a[3],b[2],b[3],light or 1,nil,nil,region)
+                p.m:tri(top[1],b[1],a[1],top[2],top[3],b[2],b[3],a[2],a[3],light or 1,nil,nil,region)
             end
         end
     end
@@ -130,6 +139,8 @@ function props.oak(p,_,segments)
     turned(p,{9,17,14,14,14},16,27,{{0,6.5},{3,4.2,.85},{12,3.4,.8},{25,3.4,.6}},.55,8)
     turned(p,{0,0,32,17},16,25,{{22,11,.62},{25,15,.8},{30,15.6,.95},{35,12.5,1.08},{38.5,7,1.14,1}},.6,segments)
 end
+Land.props={bush=props.bush,oak=props.oak}
+
 function props.shrub(p)
     turned(p,{4,8,8,8,8},8,10,{{0,2.2},{6,1.6,.8}},1,6)
     for i=0,1 do
@@ -282,9 +293,9 @@ local function relief(f,T,taken)
             local c=f.cell(x,z)
             if not taken[i] and c then
                 if T.hull then
-                    high[i]=not c.walkable and not c.warp and not Shores.kind(f,x,z) and not T.ground[t]
+                    if not c.walkable and not c.warp and not Shores.kind(f,x,z) and not T.ground[t] then high[i]=true end
                 else
-                    high[i]=T.dirt[t] and not c.warp and not seen[floor(z/2)*g.w+floor(x/2)]
+                    if T.dirt[t] and not c.warp and not c.water and not seen[floor(z/2)*g.w+floor(x/2)] then high[i]=true end
                     rim[i]=T.rim[t] or T.mouth[t]
                 end
             end
@@ -315,7 +326,7 @@ local function relief(f,T,taken)
             for i=x-1,x do
                 if i>=0 and j>=0 and i<f.w and j<f.h then
                     local k=j*f.w+i
-                    if high[k] then any=true elseif not rim[k] then rock=false end
+                    if high[k] then any=true elseif not rim[k] or f.cell(i,j).water then rock=false end
                 end
             end
         end
@@ -327,15 +338,21 @@ local function relief(f,T,taken)
             if rock and any then heights[z*W+x]=T.height end
         end
     end
-    -- Kanto cliffs are two tiles deep. Step the middle corner halfway down.
+    -- Both regions have two-tile slopes. A pair of rims between two high
+    -- shelves stays level instead of cutting a trench into the summit.
     local half={}
     for z=0,f.h do
         for x=0,f.w do
             local k=z*W+x
             if not heights[k] and around(x,z) then
-                for j=z-1,z+1 do
-                    for i=x-1,x+1 do
-                        if i>=0 and j>=0 and i<=f.w and j<=f.h and heights[j*W+i]==T.height then half[k]=T.height*.55 end
+                if x>0 and x<f.w and heights[k-1] and heights[k+1]
+                    or z>0 and z<f.h and heights[k-W] and heights[k+W] then
+                    half[k]=T.height
+                else
+                    for j=max(0,z-1),min(f.h,z+1) do
+                        for i=max(0,x-1),min(f.w,x+1) do
+                            if heights[j*W+i] then half[k]=T.height*.55 end
+                        end
                     end
                 end
             end
@@ -350,15 +367,13 @@ end
 
 local function slab(p,u,v,size,a,b,c,d,rough)
     local A,B,C,D=p:pt(u,a,v),p:pt(u+size,b,v),p:pt(u+size,c,v+size),p:pt(u,d,v+size)
-    if not rough then
-        if a+c==b+d then return p:plane(A,B,C,D,u,v,size,size,1) end
-    end
+    if a+c==b+d and (not rough or a==b and b==c) then return p:plane(A,B,C,D,u,v,size,size,1) end
     -- Rock faces bulge between their corners.
     local l,t=p.u+u/16,p.v+v/16
     local r,e=l+size/16,t+size/16
     local x,z=(l+r)/2,(t+e)/2
     local y=(a+b+c+d)/4
-    if rough then y=y+1.2+(p.x*5+p.z*3+u/8+v/4)%3*.6 end
+    if rough then y=min(max(a,b,c,d),y+1.2+(p.x*5+p.z*3+u/8+v/4)%3*.6) end
     local o=p:pt(u+size/2,y,v+size/2)
     local box={l,t,r,e}
     p.m:tri(A,B,o,l,t,r,t,x,z,1,nil,nil,box)
@@ -367,33 +382,56 @@ local function slab(p,u,v,size,a,b,c,d,rough)
     p.m:tri(D,A,o,l,e,l,t,x,z,1,nil,nil,box)
 end
 
+-- Close a vertical section in the order its top edge faces outwards.
+-- A slope terminating at ground has just one nondegenerate triangle.
+local function closeEdge(m,x,z,X,Z,a,b,u,v,light)
+    local A,B={x,a/16,z},{X,b/16,Z}
+    local C,D={X,0,Z},{x,0,z}
+    local U,V=u+.5,v+.5
+    local box={u,v,U,V}
+    if b>0 then m:tri(A,B,C,u,v,U,v,U,V,light,nil,nil,box) end
+    if a>0 then m:tri(A,C,D,u,v,U,V,u,V,light,nil,nil,box) end
+end
+
 -- Find the closest open floor for every cell, so a patch under an object
 -- continues whatever surrounds it. A map without lawn simply never offers any.
-local function donors(f,taken,only)
+local function donors(f,taken,under,only)
     local g=f.g
     local gw,gh,fw=g.w,g.h,f.w
     local from,qx,qz={}, {}, {}
+    if not next(only) then return from end
+    local partial
     local tail=0
     local function scan(strict)
         for z=0,gh-1 do
             local row=z*gw
             local trow=z*2*fw
             for x=0,gw-1 do
-                local c=g:cell(x,z)
-                local clean=c and not c.warp and not taken[trow+x*2] and (not strict or c.walkable and c.coll==0)
+                local c=f.cells[row+x]
+                local i=trow+x*2
+                local clean=c and not c.warp and not c.water and not taken[i] and (not strict or c.walkable and c.coll==0)
                 if clean then
                     local t=c.tiles
-                    if only[t[1]] and only[t[2]] and only[t[3]] and only[t[4]] then
-                        from[row+x]={x,z}
+                    if only[t[1]] and only[t[2]] and only[t[3]] and only[t[4]]
+                        and not (under[i] or under[i+1] or under[i+fw] or under[i+fw+1]) then
+                        from[row+x]={x,z,t[1]==t[2] and t[1]==t[3] and t[1]==t[4] and t[1]}
                         tail=tail+1
                         qx[tail],qz[tail]=x,z
+                    elseif strict and not partial then
+                        for k=0,3 do
+                            local u,v=k%2,floor(k/2)
+                            if only[t[k+1]] and not under[i+v*fw+u] then
+                                partial={x+u/2,z+v/2}
+                                break
+                            end
+                        end
                     end
                 end
             end
         end
     end
     scan(true)
-    if tail==0 then scan(false) end
+    if tail==0 and not partial then scan(false) end
     local i=1
     while i<=tail do
         local x,z=qx[i],qz[i]
@@ -412,21 +450,38 @@ local function donors(f,taken,only)
             end
         end
     end
-    return from
+    return from,partial
+end
+
+-- A sign on the edge of a path often has several equally close patches.
+-- Prefer the material touching most sides. Only actual floor cells vote.
+local function surrounding(g,open,x,z)
+    local best=open[z*g.w+x]
+    if not best then return end
+    local votes,n={},1
+    for _,step in ipairs(steps) do
+        local u,v=x+step[1],z+step[2]
+        local d=open[v*g.w+u]
+        if d and d[1]==u and d[2]==v and d[3] then
+            local k=d[3]
+            votes[k]=(votes[k] or 0)+1
+            if votes[k]>n then best,n=d,votes[k] end
+        end
+    end
+    return best
 end
 
 -- Which way a one-way ledge drops, from the hop cells beside the stone.
-local hops={
-    [0xa0]={1,0},[0xa1]={-1,0},[0xa2]={0,-1},[0xa3]={0,1},
-    [0xa4]={1,1},[0xa5]={-1,1},[0xa6]={1,-1},[0xa7]={-1,-1}
-}
-local dropDirs={{0,-1},{-1,0},{1,0},{0,1},{0,0}}
 function Land.drop(f,x,z)
-    for i=1,5 do
-        local d=dropDirs[i]
-        local c=f.cell(x+d[1],z+d[2])
-        local hop=c and hops[c.coll]
-        if hop and (d[1]==0 and d[2]==0 or hop[1]==-d[1] and d[1]~=0 or hop[2]==-d[2] and d[2]~=0) then return hop end
+    local here=Grid.hop(f.cell(x,z))
+    if here then return here end
+    local T=sets[f.g.tileset]
+    if not T or not T.rim[f.tile(x,z)] then return end
+    -- Collision is in 16px cells. Both 8px halves of the obstacle share
+    -- one takeoff cell, even when its other side is also a legal jump.
+    for _,d in ipairs(steps) do
+        local hop=Grid.hop(f.cell(x-2*d[1],z-2*d[2]))
+        if hop and hop[1]*d[1]+hop[2]*d[2]==1 then return d end
     end
 end
 -- Retain a wedge of earth behind the stones on the upper side of a ledge.
@@ -489,7 +544,8 @@ local function survey(f,T,taken)
                 end
             end
             if t and not under[z*f.w+x] then
-                if T.rail and t==T.rail[1] and tile(x,z+1)==T.rail[2] then add("rail",x,z,1,2)
+                if T.rail and t==T.rail[1] and (tile(x,z+1)==T.rail[2] or T.stake and tile(x,z+1)==T.stake) then
+                    add("rail",x,z,1,2)
                 elseif t==T.stake then add("stake",x,z,1,1)
                 elseif T.post and t==T.post[1] and tile(x,z+1)==T.post[2] then add("post",x,z,1,2)
                 elseif t==T.bench and tile(x+3,z)==10 then add("bench",x,z,4,3)
@@ -587,8 +643,8 @@ function Land.build(g,matches)
         spots[#spots+1]={x,x+8,z+8,true}
     end
     Facades.clear(places,spots)
-    local open=donors(f,taken,T.ground)
-    local lawn=donors(f,taken,T.lawn)
+    local open,floorTile=donors(f,taken,under,T.ground)
+    local lawn,lawnTile=donors(f,taken,under,T.lawn)
     local function queue(foot,tag,a,b,c,d,e,q,r,s,t)
         local row=rows[foot]
         if not row then row={n=0}; rows[foot]=row end
@@ -598,12 +654,20 @@ function Land.build(g,matches)
         row.n=n+10
     end
 
-    local stone
-    if T.bed then
-        for i=0,W*f.h-2 do
-            if f.tiles[i]==T.bed and f.tiles[i+1]==T.bed and i%2==0 then
-                stone={i%W/2+.25,floor(i/W)/2}
-                break
+    -- Sample dry rock rather than the waterline or the pixels of a doorway.
+    local stone,face
+    if next(T.dirt) then
+        local wall=T.bed or T.face
+        for i=0,W*f.h-1 do
+            local x,z=i%W,floor(i/W)
+            local t=f.tiles[i]
+            if not taken[i] and (t==wall or T.dirt[t]) then
+                local dry=not f.cell(x,z).water
+                if dry and (not face or t==wall and f.tiles[face]~=wall) then face=i end
+                if t==T.bed and x%2==0 and f.tiles[i+1]==t and not taken[i+1] then
+                    if dry or not stone then stone={x/2+.25,z/2} end
+                    if dry then break end
+                end
             end
         end
     end
@@ -623,16 +687,35 @@ function Land.build(g,matches)
     end
     local function patch(p,x,z,size)
         local i=z*W+x
-        local k=floor(z/2)*g.w+floor(x/2)
-        local d=wooded[i] and lawn[k] or open[k]
-        -- With no lawn to borrow, spread the green at the corner of the tree.
+        local cx,cz=floor(x/2),floor(z/2)
+        local k=cz*g.w+cx
+        local u,v=x%2*8,z%2*8
         local o=wooded[i]
-        if o and not lawn[k] and (o.kind=="fir" or o.kind=="bush") then
-            local u,v=x%2*8,z%2*8
+        local d=o and lawn[k]
+        local tile=o and lawnTile
+        if not d and not tile and o and (o.kind=="fir" or o.kind=="bush") then
+            -- With no lawn to borrow, spread the green at the corner of the tree.
             return p:top(u,u+size,v,v+size,0,(o.x/2-p.u)*16+.5,(o.z/2-p.v)*16+.5,0,0,1)
         end
-        local u,v=x%2*8,z%2*8
+        if not d and not tile then
+            -- A dry ledge or fence can occupy just half a cell. Continue
+            -- the exposed strip of its own floor before borrowing another.
+            if size==8 and not f.cells[k].water then
+                for j=0,3 do
+                    local a,b=cx*2+j%2,cz*2+floor(j/2)
+                    local idx=b*W+a
+                    if T.ground[f.tiles[idx]] and not under[idx] and not taken[idx] then
+                        return p:top(u,u+8,v,v+8,0,(a/2-p.u)*16,(b/2-p.v)*16,8,8,1)
+                    end
+                end
+            end
+            d,tile=surrounding(g,open,cx,cz),floorTile
+        end
         if d then p:top(u,u+size,v,v+size,0,(d[1]-p.u)*16+u,(d[2]-p.v)*16+v,size,size,1)
+        elseif tile then
+            for b=v,v+size-8,8 do
+                for a=u,u+size-8,8 do p:top(a,a+8,b,b+8,0,(tile[1]-p.u)*16,(tile[2]-p.v)*16,8,8,1) end
+            end
         else p:top(u,u+size,v,v+size,0,u,v,size,size,1) end
     end
 
@@ -697,7 +780,7 @@ function Land.build(g,matches)
                         elseif T.long and T.long[t] then tuft(p,u,v)
                         elseif t==T.flower then pyramid(p,u,v,2.2)
                         elseif T.void and T.void[t] then
-                            p:top(u,u+8,v,v+8,-58,u,v,8,8,1)
+                            p:top(u,u+8,v,v+8,Land.voidHeight,u,v,8,8,1)
                         elseif T.tiles and T.tiles[t] then
                             local a,b=fall(tx),fall(tx+1)
                             p:plane(p:pt(u,a,v),p:pt(u+8,b,v),p:pt(u+8,b,v+8),p:pt(u,a,v+8),u,v,8,8,1)
@@ -712,15 +795,26 @@ function Land.build(g,matches)
         end
     end
 
-    -- Rock that runs off the south of the map ends in a face, not a gap.
-    if not T.hull then
+    -- A connected cliff may share a tile ID with an entirely flat path.
+    -- Seal our own relief on every side, independent of the current fill.
+    -- Shores owns the remaining step from ground to water.
+    if not T.hull and next(high) then
+        local function seal(x,z,X,Z,a,b,light)
+            if a+b==0 then return end
+            local foot=(floor(min(z,Z,f.h-1)/2)+1)*16
+            queue(foot,4,x/2,z/2,X/2,Z/2,a,b,face%W/2,floor(face/W)/2,light)
+        end
         for x=0,f.w-1 do
-            local z=f.h-1
-            local k=z*W+x
-            local _,_,b,a=corners(x,z)
-            if (high[k] or rim[k]) and a+b>0 then
-                queue(f.h*8,4,x/2,z/2,a,b)
-            end
+            local a,b=corners(x,0)
+            seal(x+1,0,x,0,b,a,.78)
+            local _,_,c,d=corners(x,f.h-1)
+            seal(x,f.h,x+1,f.h,d,c,.9)
+        end
+        for z=0,f.h-1 do
+            local a,_,_,d=corners(0,z)
+            seal(0,z,0,z+1,a,d,.82)
+            local _,b,c=corners(f.w-1,z)
+            seal(f.w,z+1,f.w,z,c,b,.8)
         end
     end
 
@@ -749,8 +843,7 @@ function Land.build(g,matches)
             elseif tag==3 then
                 slab(Parts.at(front,nil,row[i+1],row[i+2]),row[i+3],row[i+4],8,row[i+5],row[i+6],row[i+7],row[i+8],row[i+9])
             elseif tag==4 then
-                local p=Parts.at(front,nil,row[i+1],row[i+2])
-                p:plane(p:pt(0,row[i+3],8),p:pt(8,row[i+4],8),p:pt(8,0,8),p:pt(0,0,8),0,0,8,8,.9)
+                closeEdge(front,row[i+1],row[i+2],row[i+3],row[i+4],row[i+5],row[i+6],row[i+7],row[i+8],row[i+9])
             elseif tag==5 then
                 local o=row[i+1]
                 local p=Parts.at(front,nil,o.x/2,o.z/2)
@@ -768,7 +861,7 @@ function Land.build(g,matches)
             ranges[#ranges+1]={footPx=foot,endIndex=stop}
         end
     end
-    return {base=base,front=front,ranges=ranges,ground=identity,camera="follow",
+    return {base=base,front=front,ranges=ranges,ground=identity,lift=Shores.lift(f),camera="follow",
         -- The shrine cavern is drawn with town tiles, under cave light.
         edge=g.id=="DRAGONS_DEN_B1F" and "cave" or "outdoor",
         buildings=places,items=items,shores=drawn}

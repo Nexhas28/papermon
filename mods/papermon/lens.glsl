@@ -15,6 +15,11 @@ extern float mist;
 extern highp Image geometry;
 extern Image revealed;
 extern highp float inverseDistance;
+#ifdef SURVEY
+extern highp float depthScale;
+#else
+const highp float depthScale=.018;
+#endif
 extern bool hasDepth;
 extern vec4 subject;
 extern vec4 cutout;
@@ -28,7 +33,7 @@ extern highp vec3 probeCrown;
 highp float distanceAt(highp vec2 uv) {
     highp float z=2.*Texel(geometry,uv).r-1.;
     if (z>.9999) return -28.;
-    return z/(z*inverseDistance-.018);
+    return z/(z*inverseDistance-depthScale);
 }
 float obstacle(highp vec3 samplePoint) {
     return smoothstep(.12,.48,distanceAt(samplePoint.xy)-samplePoint.z);

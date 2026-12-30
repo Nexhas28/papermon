@@ -17,24 +17,11 @@ function Ruins.height(_,c)
     return 8/16
 end
 
-function Ruins.carve(m,x,z)
-    -- Recessed crown, upright carving and projecting plinth. Each band
-    -- takes consecutive source rows from the same two-cell relief.
-    local function band(a,b,y,h,v,d,shade)
-        m:quad({x,y,z+a},{x+1,y,z+a},{x+1,h,z+b},{x,h,z+b},x,z+v,1,d,shade)
-        for i=0,1 do
-            local edge=x+i
-            local p,q=a,b
-            local top,bottom=y,h
-            if i==1 then p,q,top,bottom=b,a,h,y end
-            local u=x+i*.75
-            m:tri({edge,top,z+p},{edge,bottom,z+q},{edge,0,z+q},u,z+v,u+.25,z+v,u+.25,z+v+d,.8)
-            m:tri({edge,top,z+p},{edge,0,z+q},{edge,0,z+p},u,z+v,u+.25,z+v+d,u,z+v+d,.8)
-        end
-    end
-    band(0,1.75,0,1.5,0,.375,1)
-    band(1.75,1.875,1.5,.25,.375,1.25,.98)
-    band(1.875,2,.25,.25,1.625,.125,1)
-    band(2,2,.25,0,1.75,.25,.85)
+-- A puzzle edit may leave only one half or replace the lintel above it.
+function Ruins.panel(c,east)
+    local a,b=c.tiles,east and east.tiles
+    if a[1]~=6 or a[2]~=6 then return end
+    if a[3]==35 and a[4]==75 then return "script" end
+    if a[3]==71 and a[4]==72 and b and b[1]==6 and b[2]==6 and b[3]==73 and b[4]==74 then return "plaques" end
 end
 return Ruins

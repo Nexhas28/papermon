@@ -85,39 +85,38 @@ local function prepare(w,h,width,height,level,dpi,ground)
     end
     shader:send("camera",cam)
     shader:send("centre",{w/2,h/2})
+    -- At survey zoom the near and far edges can be more than 55 cells
+    -- away in view depth. Keep the usual precision for close views.
+    local depthScale=math.min(.018,1/(span*.5+10))
+    shader:send("depthScale",depthScale)
+    -- A tilted view reaches furthest at its northern corners. Use the
+    -- actual canvas aspect, and allow for crowns beyond the southern edge.
+    local reachZ,reachX=Camera.reach(cam,span,span*w/h)
     project={focus=focus,cam=cam,span=span,ground=ground,w=w,h=h,width=width,height=height,level=level,dpi=dpi,
+        depthScale=depthScale,reachX=reachX+1,reachZ=reachZ+3,
         point=makePoint(cam,focus,w,h)}
     return project
 end
 
-local function sameBlocks(a,b)
-    if #a~=#b then return false end
-    for i=1,#a do if a[i]~=b[i] then return false end end
+local function sameBlocks(a,b,count)
+    for i=1,count do if (a[i] or 0)~=b[i] then return false end end
     return true
-end
-
-local function mapInfo(world,id)
-    local map=world.map and world.map.id==id and world.map or nil
-    local def=map and map.def or world.maps and world.maps[id]
-    if not def or not def.width or not def.height or not def.blocks then return end
-    local ts=map and map.tileset or world.tilesets and world.tilesets[def.tileset]
-    if type(ts)~="table" or not ts.blocks then return end
-    return def,map and map.blocks or def.blocks
 end
 
 -- Texture coordinates follow the live picture. Only a change to the layout,
 -- or to the light a renderer may shape its trims by, needs new geometry.
-local function entryCurrent(entry,world,id,def,blocks)
+local function entryCurrent(entry,world,id,def,blocks,ts)
     local w,h=def.width*2,def.height*2
     local dark=def.palette=="PALETTE_DARK" and not (world.flashUsed and true or false)
     local daytime=world.daytime or "DAY"
-    if entry.flat or entry.w~=w or entry.h~=h or entry.tileset~=def.tileset
+    if entry.flat or entry.w~=w or entry.h~=h or entry.tileset~=def.tileset or entry.g.ts~=ts
+        or entry.g.environment~=def.environment or entry.g.tilesetId~=def.tilesetId
         or entry.border~=(def.borderBlock or 0) or entry.dark~=dark
         or entry.daytime~=daytime or entry.warps~=def.warps then return false end
     layoutProbe.id,layoutProbe.w,layoutProbe.h,layoutProbe.blocks=id,w,h,blocks
     local layout=Scene.layout(layoutProbe)
     if layout or entry.layout then return layout==entry.layout end
-    return sameBlocks(blocks,entry.blocks)
+    return sameBlocks(blocks,entry.blocks,def.width*def.height) and entry.g:neighboursCurrent(world)
 end
 
 -- Repeat the raised triangles of a base after the whole of it. The sun map
@@ -137,16 +136,32 @@ local function casters(m)
     return total,n-total
 end
 
+-- The host can switch the entire void between trees and water on a
+-- crossing. Append both sets of exposed banks after the shadow indices.
+-- Only the matching range draws, without re-uploading either map.
+local function appendRim(base,rim)
+    if #rim.indices==0 then return end
+    local v,i=#base.vertices,#base.indices
+    for k,row in ipairs(rim.vertices) do base.vertices[v+k]=row end
+    for k,index in ipairs(rim.indices) do base.indices[i+k]=v+index end
+    return {i+1,#rim.indices}
+end
+
 local function upload(g,scene)
     local entry={g=g,scene=scene,ranges=scene.ranges,w=g.w,h=g.h,tileset=g.tileset,border=g.border,
         dark=g.dark,daytime=g.daytime,warps=g.def.warps,layout=Scene.layout(g),blocks={}}
-    for i,id in ipairs(g.blocks) do entry.blocks[i]=id end
+    for i=1,g.def.width*g.def.height do entry.blocks[i]=g.blocks[i] or 0 end
     serial=serial+1
     entry.serial,entry.datum=serial,0
     for _,m in pairs({scene.base,scene.front}) do
         for _,v in ipairs(m.vertices) do entry.datum=math.min(entry.datum,v[2]) end
     end
     if scene.base then entry.flatCount,entry.casters=casters(scene.base) end
+    if g.edgeMeshes then
+        entry.wet=appendRim(scene.base,g.edgeMeshes.wet)
+        entry.dry=appendRim(scene.base,g.edgeMeshes.dry)
+        g.edgeMeshes=nil
+    end
     entry.base=scene.base and #scene.base.indices>0 and scene.base:upload() or nil
     if scene.front and #scene.front.indices>0 then
         local ok,front=pcall(scene.front.upload,scene.front)
@@ -161,7 +176,7 @@ local function upload(g,scene)
     scene.base,scene.front,g.image,g.cells=nil,nil,nil,{}
     if entry.base then
         entry.base:setTexture()
-        entry.base:setDrawRange(1,entry.flatCount)
+        if entry.flatCount>0 then entry.base:setDrawRange(1,entry.flatCount) end
     end
     if entry.front then entry.front:setTexture() end
     return entry
@@ -175,8 +190,10 @@ local function keep(id,entry)
 end
 
 local function build(g)
+    if Scene.profile(g)=="land" then g.edgeMeshes={wet=Mesh.new(g.image),dry=Mesh.new(g.image)} end
     local result=Scene.build(g)
     if result.err then report("Crystal scenery of "..g.id,result.err) end
+    if result.fallback then g.edgeMeshes=nil end
     return keep(g.id,upload(g,result.scene))
 end
 
@@ -195,10 +212,6 @@ local function matchesDims(w,h,image)
 end
 
 local function updateNeighbour(world,nb,entry,built)
-    local def,blocks=mapInfo(world,nb.id)
-    assert(def,"no map data")
-    assert(matchesDims(def.width*2,def.height*2,nb.image),"unexpected picture size")
-    if entry and entryCurrent(entry,world,nb.id,def,blocks) then return entry,built end
     local g=assert(Grid.new(world,nb.id,nb.image),"no map data")
     if not entry then return placeholder(g),built end
     if not built then return build(g),true end
@@ -221,7 +234,7 @@ local function neighbours(world,room,out,n)
     local nbs=world.neighbors
     if not nbs or #nbs==0 then return n end
     local x,z=room.focus[1],room.focus[2]
-    local dx,dz=room.width*.65,room.height*.8+2
+    local dx,dz=room.reachX,room.reachZ
     local built
     for i=1,#nbs do
         local nb=nbs[i]
@@ -230,10 +243,13 @@ local function neighbours(world,room,out,n)
         if nb.image then w,h=nb.image:getDimensions() end
         if w and ox<x+dx and oz<z+dz+2 and ox+w/16>x-dx and oz+h/16>z-dz then
             local entry=scenes[nb.id]
-            if not (entry and entry.retry and entry.retry>tick) then
-                local def,blocks=mapInfo(world,nb.id)
-                if not (entry and def and w==def.width*32 and h==def.height*32
-                    and entryCurrent(entry,world,nb.id,def,blocks)) then
+            local def,blocks,ts=Grid.source(world,nb.id)
+            -- A stale host picture must not hide the border underneath it,
+            -- even if an earlier visit left a usable mesh in the cache.
+            if not def or w~=def.width*32 or h~=def.height*32 then
+                entry=nil
+            elseif not (entry and entry.retry and entry.retry>tick) then
+                if not (entry and entryCurrent(entry,world,nb.id,def,blocks,ts)) then
                     local ok,nextEntry,nextBuilt=pcall(updateNeighbour,world,nb,entry,built)
                     if ok then
                         entry,built=nextEntry,nextBuilt
@@ -245,7 +261,8 @@ local function neighbours(world,room,out,n)
                     end
                 end
             end
-            if entry then
+            -- A deferred or failed rebuild may still have the old dimensions.
+            if entry and entry.w*16==w and entry.h*16==h then
                 entry.used=tick
                 n=pushMap(out,n+1,entry,nb.id,nb.image,ox,oz)
             end
@@ -259,18 +276,17 @@ local function fill(world,g)
     if not world.borderCacheKey or not world.borderImageFor then return end
     local key,_,ts,id=world:borderCacheKey(g.id)
     local image=key and world:borderImageFor(g.id)
-    local block=image and ts and ts.blocks[(id or 0)+1]
+    local i=(id or 0)+1
+    local block=image and ts and ts.blocks[i]
     if not block then return end
-    if not border or border.tileset~=g.tileset or border.block~=id then
-        if border then
-            local old=border
-            border=nil
-            old.mesh:release()
-        end
-        local mesh,cells=Scene.border(image,g.tileset,block)
-        local flat=true
-        for _,c in ipairs(cells) do flat=flat and c[4]==6 end
-        border={mesh=mesh:upload(),cells=cells,tileset=g.tileset,block=id,flat=flat}
+    local coll=ts.collision and ts.collision[i]
+    local kind,height=Scene.borderKind(g.tileset,block,coll)
+    if not border or border.kind~=kind or border.height~=height or border.tileset~=g.tileset then
+        local mesh,cells=Scene.border(image,g.tileset,block,coll)
+        local draw=mesh:upload()
+        if border then border.mesh:release() end
+        border={mesh=draw,cells=cells,kind=kind,height=height,tileset=g.tileset,
+            casts=height>0 or kind=="fir" or kind=="oak" or kind=="bush" or kind=="rocks" or kind=="iceberg"}
         border.mesh:setTexture()
     end
     return image
@@ -300,8 +316,16 @@ local function lit(_,x,z) Light.at(x,z) end
 local function drawBorder(room,image,maps,stateBound)
     local patch,mesh=Scene.patch,border.mesh
     local x,z=room.focus[1],room.focus[2]
-    local dx,dz=room.width*.65,room.height*.8+2
+    local dx,dz=room.reachX,room.reachZ
     local cells,nmaps=border.cells,#maps
+    if border.kind=="void" then
+        -- Intersect the view rays with the sky below the eaves. Lowering
+        -- the plane moves its footprint north and widens it in perspective.
+        local cam,drop=room.cam,-border.height/16
+        local scale=1+drop*cam[4]/cam[1]
+        dx,dz=dx*scale,dz*scale+drop*cam[2]/cam[1]
+        nmaps=0
+    end
     if not stateBound then G.setShader(pen);G.setDepthMode("less",true) end
     mesh:setTexture(image)
     for j=math.floor((z-dz)/patch)*patch,z+dz,patch do
@@ -320,7 +344,7 @@ local function drawBorder(room,image,maps,stateBound)
                     local cx,cz,hidden=i+c[1],j+c[2],false
                     for m=1,nmaps do
                         local map=maps[m]
-                        if cx+1>map.x and cx<map.x+map.entry.w and cz+2>map.z and cz<map.z+map.entry.h then hidden=true break end
+                        if cx+c[5]>map.x and cx<map.x+map.entry.w and cz+2>map.z and cz<map.z+map.entry.h then hidden=true break end
                     end
                     if hidden then
                         if count>0 then
@@ -361,10 +385,9 @@ local function settle(world,id)
     end
 end
 
-local function bumpKey(state,hasBorder,bTileset,bBlock,maps)
+local function bumpKey(state,patch,maps)
     local n=#maps
-    local same=state.n==n and state.hasBorder==hasBorder
-        and state.bTileset==bTileset and state.bBlock==bBlock
+    local same=state.n==n and state.patch==patch
     if same then
         for i=1,n do
             local m,off=maps[i],i*3
@@ -375,7 +398,7 @@ local function bumpKey(state,hasBorder,bTileset,bBlock,maps)
         end
     end
     if not same then
-        state.n,state.hasBorder,state.bTileset,state.bBlock=n,hasBorder,bTileset,bBlock
+        state.n,state.patch=n,patch
         for i=1,n do
             local m,off=maps[i],i*3
             state[off-2],state[off-1],state[off]=m.entry.serial,m.x,m.z
@@ -389,7 +412,7 @@ local function castCasters(program)
     pen,move=program,lit
     G.setShader(pen)
     G.setDepthMode("less",true)
-    if castVoid and not border.flat then drawBorder(castRoom,castVoid,castMaps,true) end
+    if castVoid and border.casts then drawBorder(castRoom,castVoid,castMaps,true) end
     for i=1,#castMaps do
         local map=castMaps[i]
         local e=map.entry
@@ -410,6 +433,20 @@ local function castCasters(program)
     G.setShader()
 end
 
+-- The host also billboards people from connected maps. Sample the scene
+-- under the centre of their cell, using that map's local foot coordinates.
+local function liftAt(maps,wx,wz)
+    for i=1,#maps do
+        local map=maps[i]
+        local x,z=wx-map.x*16,wz-map.z*16
+        local e=map.entry
+        if x>=0 and x<e.w*16 and z>=8 and z<e.h*16+8 then
+            return e.scene.lift and e.scene.lift(x,z) or 0
+        end
+    end
+    return 0
+end
+
 -- Cast the shadows of everything in view. False keeps the plain shader.
 local function lighting(world,entry,room,dpi,maps,void)
     local ready,err=Light.ready(room.w,room.h,dpi,tick)
@@ -420,20 +457,17 @@ local function lighting(world,entry,room,dpi,maps,void)
     local scene,p=entry.scene,not world.peopleHidden and world.player
     local x,z=room.focus[1],room.focus[2]
     if p then x,z=(p.px+8)/16,(scene.ground and scene.ground(p.py+16) or p.py+16)/16 end
-    local hasBorder=border~=nil and void~=nil
-    local hasCasterBorder=hasBorder and not border.flat
-    if bumpKey(casterState,hasCasterBorder,hasCasterBorder and border.tileset or nil,
-        hasCasterBorder and border.block or nil,maps) then
+    local patch=void and border
+    if bumpKey(casterState,patch and patch.casts and patch or nil,maps) then
         casterVersion=casterVersion+1
     end
-    if bumpKey(geomState,hasBorder,hasBorder and border.tileset or nil,
-        hasBorder and border.block or nil,maps) then
+    if bumpKey(geomState,patch,maps) then
         geomVersion=geomVersion+1
     end
-    local datum=0
+    local datum=patch and math.min(0,patch.height/16) or 0
     for i=1,#maps do datum=math.min(datum,maps[i].entry.datum) end
     sunReq.room,sunReq.x,sunReq.z=room,x,z
-    sunReq.lift=p and scene.lift and scene.lift(p.px+8,p.py+16)/16 or 0
+    sunReq.lift=p and liftAt(maps,p.px+8,p.py+16)/16 or 0
     sunReq.edge,sunReq.daytime,sunReq.origin,sunReq.datum=scene.edge,entry.daytime,origin,datum
     sunReq.windows,sunReq.key,sunReq.geomKey=entry.windows,casterVersion,geomVersion
     castRoom,castMaps,castVoid=room,maps,void
@@ -482,8 +516,7 @@ end
 local function place(wx,wz)
     if activeScene.project then return activeScene.project(activeRoom.point,wx,wz,activeWorld) end
     local ground=activeScene.ground
-    local lift=activeScene.lift
-    local x,y,scale=activeRoom.point(wx/16,(ground and ground(wz) or wz)/16,lift and lift(wx,wz)/16 or 0)
+    local x,y,scale=activeRoom.point(wx/16,(ground and ground(wz) or wz)/16,liftAt(activeMaps,wx,wz)/16)
     return x,y,scale,scale,1
 end
 
@@ -527,7 +560,7 @@ end
 local function render(ctx,world,entry,room,dpi,maps)
     local scene=entry.scene
     -- Animated tiles are painted before the field canvas is bound.
-    local reachX,reachZ=room.width*10.4+16,room.height*12.8+64
+    local reachX,reachZ=room.reachX*16+16,room.reachZ*16+32
     for i=1,#maps do
         local map=maps[i]
         local x,z=(room.focus[1]-map.x)*16,(room.focus[2]-map.z)*16
@@ -580,7 +613,13 @@ local function render(ctx,world,entry,room,dpi,maps)
             end
             move(room,map.x,map.z)
             if shining then Light.sheet(map.texture) end
-            drawBound(map.entry.base,map.texture)
+            if map.entry.flatCount>0 then drawBound(map.entry.base,map.texture) end
+            local rim=map.entry[void and border.kind=="water" and "wet" or "dry"]
+            if rim then
+                map.entry.base:setDrawRange(rim[1],rim[2])
+                drawBound(map.entry.base,map.texture)
+                if map.entry.flatCount>0 then map.entry.base:setDrawRange(1,map.entry.flatCount) end
+            end
         end
     end
     if baseBound then
@@ -591,7 +630,7 @@ local function render(ctx,world,entry,room,dpi,maps)
     if not world.peopleHidden then
         local p=world.player
         -- A dark cave shows no shadows, only the host's black palette.
-        if not entry.dark and not (world.playerHidden or world.playerMasked or world:flyHides()) then
+        if not entry.dark and not (p.jumping or world.playerHidden or world.playerMasked or world:flyHides()) then
             local x,y,scale,_,light=place(p.px+8,p.py+16)
             G.setColor(.12,.06,.10,.32*(light or 1))
             G.ellipse("fill",x,y-4*scale,6*scale,1.6*scale)
@@ -607,7 +646,7 @@ local function render(ctx,world,entry,room,dpi,maps)
             local npcs=world.npcs
             for i=1,#npcs do
                 local npc=npcs[i]
-                if npc.px and not npc.hiddenByMovement then
+                if npc.px and not (npc.hiddenByMovement or npc.jumping) then
                     n=n+1
                     npcX[n],npcY[n]=npc.px+8,npc.py+16
                 end
@@ -630,13 +669,13 @@ function J.render(ctx)
         or not world.mapImage or world.bgOverlay or world.fade then return end
     tick=tick+1
     local id=world.map.id
-    local def,blocks=mapInfo(world,id)
+    local def,blocks,ts=Grid.source(world,id)
     -- The host can still hold the last map's picture for a frame after a warp.
     if not def then return end
     local w,h=def.width*2,def.height*2
     if not matchesDims(w,h,world.mapImage) then return end
     local entry=scenes[id]
-    if not entry or not entryCurrent(entry,world,id,def,blocks) then
+    if not entry or not entryCurrent(entry,world,id,def,blocks,ts) then
         local g=Grid.new(world,id,world.mapImage)
         if not g then return end
         entry=build(g)
@@ -651,6 +690,14 @@ function J.render(ctx)
         local z=ctx.cam.y+ctx.vh/2
         room.focus[1]=(ctx.cam.x+ctx.vw/2)/16
         room.focus[2]=(entry.scene.ground and entry.scene.ground(z) or z)/16
+        -- Keep a climbing actor in frame on stacked cave terraces. Move
+        -- the projection centre by the floor's apparent screen rise. The
+        -- host's jump arc and the small ripple on a waterfall stay local.
+        local scene,p=entry.scene,world.player
+        if scene.followHeight and p and not world.peopleHidden then
+            local y=scene.followHeight(p.px+8,p.py+16)
+            room.focus[2]=room.focus[2]-y/16*room.cam[2]/room.cam[1]
+        end
     end
     local n=pushMap(mapsPool,1,entry,id,world.mapImage,0,0)
     if not whole then n=neighbours(world,room,mapsPool,n) end

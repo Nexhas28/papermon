@@ -19,6 +19,14 @@ local function permission(coll)
     end
     return (high==3 or high==12) and "water" or "land"
 end
+Grid.permission=permission
+
+-- Crystal's ledge byte describes the takeoff cell. Diagonal entries
+-- permit either cardinal jump, and the upper eight values are aliases.
+local hops={[0]={1,0},{-1,0},{0,-1},{0,1},{1,1},{-1,1},{1,-1},{-1,-1}}
+function Grid.hop(c)
+    if c and c.ledge and not c.warp then return hops[c.coll%8] end
+end
 
 -- What a collision byte says about a cell beyond how to walk on it. A cell
 -- has these fields only where they apply. The second byte of a pair is the
@@ -62,12 +70,18 @@ local function decode(ts,raw,border,x,z)
         quad and quad[1+x%2+2*(z%2)] or 255
 end
 
-function Grid.new(world,id,image)
+function Grid.source(world,id)
     local map=world.map and world.map.id==id and world.map or nil
     local def=map and map.def or world.maps and world.maps[id]
     if not def or not def.width or not def.height or not def.blocks then return end
     local ts=map and map.tileset or world.tilesets and world.tilesets[def.tileset]
     if type(ts)~="table" or not ts.blocks then return end
+    return def,map and map.blocks or def.blocks,ts,map
+end
+
+function Grid.new(world,id,image)
+    local def,blocks,ts,map=Grid.source(world,id)
+    if not def then return end
     local w=def.width*2
     local warps={}
     local defWarps=def.warps
@@ -79,7 +93,7 @@ function Grid.new(world,id,image)
     end
     local g=setmetatable({world=world,id=id,def=def,map=map,ts=ts,image=image,
         tileset=def.tileset,tilesetId=def.tilesetId,environment=def.environment,palette=def.palette,
-        w=w,h=def.height*2,blocks=map and map.blocks or def.blocks,border=def.borderBlock or 0,
+        w=w,h=def.height*2,blocks=blocks,border=def.borderBlock or 0,
         daytime=world.daytime or "DAY",flashUsed=world.flashUsed and true or false,cells={},warps=warps},Grid)
     -- The header lights a cave, not its tileset. Flash lasts until the player leaves.
     g.dark=g.palette=="PALETTE_DARK" and not g.flashUsed
@@ -136,6 +150,39 @@ end
 function Grid:sample(mapId,x,z)
     local a,b,c,d,coll=self:sampleRaw(mapId,x,z)
     return a and makeSignature(a,b,c,d,coll)
+end
+
+-- A shoreline or cliff needs the neighbour as it is now. blockEdits holds
+-- the original IDs for restoration, which only the catalogue samples need.
+-- Record the blocks actually consulted, including offset corner connections.
+function Grid:sampleLive(id,x,z)
+    local def,blocks,ts=Grid.source(self.world,id)
+    if not def or x<0 or z<0 or x>=def.width*2 or z>=def.height*2 then return end
+    local index=floor(z/2)*def.width+floor(x/2)+1
+    local raw=blocks[index] or 0
+    if id~=self.id then
+        local reads=self.neighbours
+        if not reads then reads={}; self.neighbours=reads end
+        local saved=reads[id]
+        if not saved then
+            saved={w=def.width,h=def.height,ts=ts,border=def.borderBlock,blocks={}}
+            reads[id]=saved
+        end
+        saved.blocks[index]=raw
+    end
+    return decode(ts,raw,def.borderBlock or 0,x,z)
+end
+
+function Grid:neighboursCurrent(world)
+    if not self.neighbours then return true end
+    for id,saved in pairs(self.neighbours) do
+        local def,blocks,ts=Grid.source(world,id)
+        if ts~=saved.ts or def.width~=saved.w or def.height~=saved.h or def.borderBlock~=saved.border then return false end
+        for index,raw in pairs(saved.blocks) do
+            if (blocks[index] or 0)~=raw then return false end
+        end
+    end
+    return true
 end
 
 -- Show a map without a renderer of its own as its floor, with solid cells

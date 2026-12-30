@@ -19,10 +19,15 @@ extern float outdoors;
 
 const int contactPairs=6;
 const int shaftSteps=6;
+#ifdef SURVEY
+extern highp float depthScale;
+#else
+const highp float depthScale=.018;
+#endif
 
 highp float depthAt(highp vec2 uv) {
     highp float z=Texel(geometry,uv).r*2.-1.;
-    return z>.9999 ? -28. : z/(z*camera.w-.018);
+    return z>.9999 ? -28. : z/(z*camera.w-depthScale);
 }
 // Opposing depth samples cancel on a sloped plane. Avoid large steps
 // across silhouettes. The four interleaved patterns together cover
@@ -85,7 +90,7 @@ vec4 effect(vec4 tint, Image depthImage, vec2 uv, vec2 screen) {
 #endif
     highp float depth=Texel(geometry,sampleUV).r*2.-1.;
     if (depth>.9999) return vec4(0.,0.,0.,1.);
-    highp float t=depth/(depth*camera.w-.018);
+    highp float t=depth/(depth*camera.w-depthScale);
     // Indoors needs neither world rays nor camera inversion; compute rayY
     // outdoors only and defer the rest until after the contact loop.
     highp vec2 plane=vec2(0.);
