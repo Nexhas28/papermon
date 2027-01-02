@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.15.3
+
+- On Android, **Cathode** now retries automatically if the picture turns red or nearly black, or if your device can’t run the effect on the first try. (@Nexhas28)
+- The retry keeps the full CRT effect, including scanlines, glow, dither filtering and high-refresh beam scanning. It may run more slowly on some phones. (@Nexhas28)
+- **FireRed in Pallet Town** · Cathode off and on<br>![Trainer in Pallet Town with Cathode off](https://raw.githubusercontent.com/Nexhas28/papermon/v1.15.3/docs/images/cathode-firered-off.png) ![The same trainer with Cathode on](https://raw.githubusercontent.com/Nexhas28/papermon/v1.15.3/docs/images/cathode-firered-on.png)
+
 ## 1.15.2
 
 - Both Pokémon now stay visible in **Battle Scenes** with **Cathode** on, even when the arena has black bars above and below it. This fixes missing original and animated sprites on high-resolution screens. (@Nexhas28)
