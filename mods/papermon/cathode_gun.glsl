@@ -1,7 +1,7 @@
 // Cathode, adapted from nativeshvc by Jeffrey Wilbur, Strut B, LLC.
 // Modified 2026-12-30 for Papermon and LÖVE. AGPL-3.0, see CATHODE-LICENSE.
-extern highp Image drive;  // line samples with the dither correction applied
-extern highp Image before; // previous phosphor
+SIGNAL_IMAGE(drive);  // line samples with the dither correction applied
+SIGNAL_IMAGE(before); // previous phosphor
 
 /* What the beam leaves along each line, straight from what the console sent: a row for each line of the light that landed, and
    after them all a row for each of that light times how tall the spot was that brought it (in SPOT_LEASTs), so that both can
@@ -34,8 +34,14 @@ vec3 spot_(vec3 drive)          /* in SPOT_LEASTs */
    Mesa's does */
 vec3 as_kept(vec3 v)
 {
+#ifdef GL_ES
+    // Use native half conversion on mobile. The desktop bit rounding
+    // path uses a 2^24 scale that cannot be represented in half precision.
+    return vec3(unpackHalf2x16(packHalf2x16(v.xy)), unpackHalf2x16(packHalf2x16(v.zz)).x);
+#else
     vec3 small = floor(v * 16777216.0 + 0.5) / 16777216.0, rounded = uintBitsToFloat((floatBitsToUint(v) + 0x1000u) & 0xFFFFE000u);
     return mix(rounded, small, lessThan(v, vec3(1.0 / 16384.0)));
+#endif
 }
 
 /* what lands of the raster's samples, two to a read, each as much as lies between its own two edges, as of a dot: `reach`
@@ -46,7 +52,7 @@ void samples(const int reach, vec2 size, float along, int n, float focus, float 
     float apart = shape / size.x;
     vec3 read[17];
     for (int k = 8 - 2 * reach; k <= 8 + 2 * reach; k++)
-        read[k] = vec3(textureLod(drive, vec2(clamp(along + (2.0 * float(k - 8) + 0.5) / size.x, 0.5 / size.x, 1.0 - 0.5 / size.x), (float(n) + 0.5) / size.y), 0.0).rgb);
+        read[k] = vec3(signalRow(drive, vec2(clamp(along + (2.0 * float(k - 8) + 0.5) / size.x, 0.5 / size.x, 1.0 - 0.5 / size.x), (float(n) + 0.5) / size.y)).rgb);
     float wider = float(focus), band_ = float(band * 1000000.0), apart_ = float(apart * 1000.0);
     for (int k = 8 - reach; k <= 8 + reach; k++) {
         float d = float(2.0 * float(k - 8) + 0.5);
@@ -71,7 +77,7 @@ vec4 cathodePass(Image tex, vec2 coord)
     float band = WIDE * WIDE + pixel * pixel / 12.0;
     vec3 landed = vec3(0.0), tall = vec3(0.0);           /* tall: in SPOT_LEASTs */
     /* the scene has edges between dots: a sample is as good as a seventh or a tenth of one. Where they are wider fewer reach as far */
-    vec2 size = vec2(textureSize(drive, 0));
+    vec2 size = vec2(signalSize(drive, 0));
     if (shape / size.x > 0.00065)
         samples(3, size, along, n, focus, band, shape, of_spot, landed, tall);
     else
@@ -82,11 +88,11 @@ vec4 cathodePass(Image tex, vec2 coord)
        seen, so a still picture is steady however unevenly the pictures come. The tail ends below the least light
        the window can show. */
     if (elapsed >= 0.0) {
-        vec3 held = texelFetch(before, row, 0).rgb;
+        vec3 held = signalFetch(before, row, 0).rgb;
         vec3 glow = max(left_after(held, elapsed) - left_after(landed, elapsed) - 0.000004, 0.0);
         landed += glow;
         if (of_spot)
-            tall += glow * texelFetch(before, p, 0).rgb / max(held, vec3(0.000001));
+            tall += glow * signalFetch(before, p, 0).rgb / max(held, vec3(0.000001));
     }
     return vec4(of_spot ? tall : landed, 1.0);
 }

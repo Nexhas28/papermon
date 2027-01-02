@@ -39,7 +39,7 @@ Validating and packaging the mods — and running the engine-coupled tests (`tes
 | --- | --- |
 | `make lint` | Checks mod package layout (`tests/workspace.py`), runs `luacheck` on both mods (`--std luajit --globals love --max-line-length 140 --quiet`), and syntax-checks `tools/*.py` and `tests/*.py`. |
 | `make check` | Runs `make lint`, all Lua suites in `LUA_TESTS`, all Python suites in `PY_TESTS`, and (when the Gen1Recomp checkout is present) `tests/updates.lua` and `tests/tilt.lua` for FireRed and LeafGreen. |
-| `make check-gpu` | Runs Cathode on synthetic pictures in LÖVE 11.5, including a high-DPI battle before and after the opponent faints. Requires `love` on your path, GLSL 3 and RGBA16F. The test simulates refresh timing, so a 60 Hz display works. CI uses Mesa software rendering under Xvfb for pull requests and releases. |
+| `make check-gpu` | Runs Cathode on synthetic pictures in LÖVE 11.5, including a high-DPI battle before and after the opponent faints. Requires `love` on your path, GLSL 3 and RGBA16F. The test simulates refresh timing, so a 60 Hz display works. CI runs both desktop OpenGL and OpenGL ES under Xvfb with Mesa. The ES suite repeats the rendering checks with RGBA16F disabled and tests recovery from failed shader passes. |
 | `make validate` | Runs `make lint` and `modkit.py validate` on both mods. Uses `BASE=imported` by default; pass `BASE=fixture` to validate without imported game data. |
 | `make pack` | Runs `make validate`, builds `dist/papermon-<version>.zip` and `dist/papermon_battles-<version>.zip`, and verifies both archives and guides with `tools/release.py`. |
 

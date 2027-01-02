@@ -26,12 +26,12 @@ vec4 cathodePass(Image tex, vec2 coord)
 #elif defined(LAID)
 // The cards use premultiplied display colours. Composite each covered
 // row over the filtered scene in voltage, then average the resulting light.
-extern highp Image drive;
+SIGNAL_IMAGE(drive);
 extern highp Image overlay;
 vec4 cathodePass(Image tex, vec2 coord)
 {
     ivec2 size = textureSize(overlay, 0);
-    vec3 e = texelFetch(drive, ivec2(coord), 0).rgb;
+    vec3 e = signalFetch(drive, ivec2(coord), 0).rgb;
     float pitch = float(size.y) / pictureSize.y;
     int rows = clamp(int(ceil(pitch)), 1, 12);
     int x = min(int(coord.x * float(size.x) / love_ScreenSize.x), size.x - 1);
@@ -54,15 +54,15 @@ vec4 cathodePass(Image tex, vec2 coord)
 }
 
 #elif defined(WEAVE)
-extern highp Image lines;        /* the lines' light, on the raster */
+SIGNAL_IMAGE(lines);        /* the lines' light, on the raster */
 
 /* The light of each dot (three samples to one), and in alpha whether it is one of a dither's grid: 0, or which of
    the four beside it is of the grid's other colour, 1 to 4. */
 vec3 pick(ivec2 at)
 {
-    ivec2 from = textureSize(lines, 0), grid = ivec2(love_ScreenSize.xy);
+    ivec2 from = signalSize(lines, 0), grid = ivec2(love_ScreenSize.xy);
     at = clamp(at, ivec2(0), grid - 1);
-    return texelFetch(lines, ivec2(from.x == grid.x ? at.x : int((float(at.x) + 0.5) * float(from.x) / float(grid.x)), at.y), 0).rgb;
+    return signalFetch(lines, ivec2(from.x == grid.x ? at.x : int((float(at.x) + 0.5) * float(from.x) / float(grid.x)), at.y), 0).rgb;
 }
 
 bool same(vec3 a, vec3 b) { a -= b; return dot(a, a) < 0.0000001; }
@@ -107,7 +107,7 @@ vec4 cathodePass(Image tex, vec2 coord)
 vec4 cathodePass(Image tex, vec2 coord)
 {
     ivec2 p = ivec2(coord);
-    vec4 here = texelFetch(dots, p, 0);
+    vec4 here = signalFetch(dots, p, 0);
     vec3 other = here.a > 0.5 ? partner(p, ivec2(0), here.a) : vec3(0.0), across = here.rgb - other;
     float step_ = dot(across, across);
     vec3 band = vec3(0.0), about = vec3(0.0);
@@ -126,7 +126,7 @@ vec4 cathodePass(Image tex, vec2 coord)
 }
 
 #elif defined(WOVEN)
-extern highp Image waves;    /* WAVE's: its alpha */
+SIGNAL_IMAGE(waves);    /* WAVE's: its alpha */
 
 /* How surely each dot of a grid is of a dither: by how many of the same grid there are about it, on its own line and on six above
    and six below. A section is followed from line to line, however it leans, from a dot of it to one two along at most. Alpha: 0 none, 1 surely. */
@@ -134,12 +134,12 @@ vec4 cathodePass(Image tex, vec2 coord)
 {
     vec4 result;
     ivec2 p = ivec2(coord);
-    vec4 here = texelFetch(dots, p, 0);
+    vec4 here = signalFetch(dots, p, 0);
     result = vec4(0.0);
     if (here.a < 0.5)
         return result;
     vec3 other = partner(p, ivec2(0), here.a), across = here.rgb - other;
-    float step_ = dot(across, across), many = texelFetch(waves, p, 0).a;
+    float step_ = dot(across, across), many = signalFetch(waves, p, 0).a;
     for (int way = -1; way <= 1 && many < 10.0; way += 2) {
         int along = 0, missed = 0;
         for (int k = 1; k <= 6 && missed < 3 && many < 10.0; k++) {
@@ -147,8 +147,8 @@ vec4 cathodePass(Image tex, vec2 coord)
             for (int j = 0; j < 5; j++) {
                 ivec2 by = ivec2(along + ((j & 1) == 0 ? j / 2 : -(j + 1) / 2), k * way);
                 if (of_pair(p, by, at_dot(p, by), here.rgb, other, step_)) {
-                    ivec2 at = clamp(p + by * ivec2(dot_, 1), ivec2(0), textureSize(waves, 0) - 1);
-                    many += texelFetch(waves, at, 0).a;
+                    ivec2 at = clamp(p + by * ivec2(dot_, 1), ivec2(0), signalSize(waves, 0) - 1);
+                    many += signalFetch(waves, at, 0).a;
                     along = by.x;
                     missed = 0;
                     break;
@@ -160,8 +160,8 @@ vec4 cathodePass(Image tex, vec2 coord)
 }
 
 #elif defined(DOTS)
-extern highp Image waves;    /* the wave of every other dot about each (WAVE) */
-extern highp Image sure;     /* how surely a dot of a grid is of a dither (WOVEN) */
+SIGNAL_IMAGE(waves);    /* the wave of every other dot about each (WAVE) */
+SIGNAL_IMAGE(sure);     /* how surely a dot of a grid is of a dither (WOVEN) */
 
 /* What each dot drives the guns with: nothing is enlarged and nothing is blurred. The beam's shape comes after
    (cathode_gun.glsl, cathode_tube.glsl).
@@ -204,22 +204,22 @@ bool goes_on(ivec2 p, int down, vec3 out_)
 bool same(vec3 a, vec3 b) { a -= b; return dot(a, a) < 0.0000001; }
 vec3 trapped(ivec2 p, vec3 here, vec3 out_, inout float confidence)
 {
-    vec3 mine = texelFetch(waves, p, 0).rgb, taken = clamp(mine, min(out_, 0.0), max(out_, 0.0));
+    vec3 mine = signalFetch(waves, p, 0).rgb, taken = clamp(mine, min(out_, 0.0), max(out_, 0.0));
     if (dot(taken, taken) < 0.00000001)
         return here;
     // At high zoom a solid stripe just under two dots wide can straddle
     // both neighbours at a single sample. A real alternating dot spans
     // three samples. Require the contrast to persist on at least one side
     // before suppressing the HD edge at this sample.
-    ivec2 last = textureSize(dots, 0) - 1;
+    ivec2 last = signalSize(dots, 0) - 1;
     ivec2 left = max(p - ivec2(1, 0), ivec2(0)), right = min(p + ivec2(1, 0), last);
     if (!goes_on(left, 0, out_) && !goes_on(right, 0, out_))
         return here;
     float opposed = 0.0, own = max(dot(mine, mine), 0.00000001);
-    int lines = textureSize(waves, 0).y - 1;
+    int lines = signalSize(waves, 0).y - 1;
     for (int k = -2; k <= 2; k++)
         if (k != 0)
-            opposed = max(opposed, -dot(mine, texelFetch(waves, ivec2(p.x, clamp(p.y + k, 0, lines)), 0).rgb) / own);
+            opposed = max(opposed, -dot(mine, signalFetch(waves, ivec2(p.x, clamp(p.y + k, 0, lines)), 0).rgb) / own);
     float tall = 1.0;
     if (opposed < 0.85) {
         /* a column of every other line's dots is one as well */
@@ -235,7 +235,7 @@ vec3 trapped(ivec2 p, vec3 here, vec3 out_, inout float confidence)
     return here - combed(opposed, tall) * taken;
 }
 
-float sure_at(ivec2 p, ivec2 by) { return texelFetch(sure, clamp(p + by * ivec2(dot_, 1), ivec2(0), textureSize(sure, 0) - 1), 0).a; }
+float sure_at(ivec2 p, ivec2 by) { return signalFetch(sure, clamp(p + by * ivec2(dot_, 1), ivec2(0), signalSize(sure, 0) - 1), 0).a; }
 /* how surely a dither has a dot of these two colours in one place beside this one */
 float joins(ivec2 p, ivec2 by, float known, vec3 one, vec3 other, float step_)
 {
@@ -249,7 +249,7 @@ vec4 woven(ivec2 p, vec4 here, vec4 beside[4])
     vec4 near = vec4(sure_at(p, BESIDE[0]), sure_at(p, BESIDE[1]), sure_at(p, BESIDE[2]), sure_at(p, BESIDE[3]));
     vec4 next = vec4(sure_at(p, 2 * BESIDE[0]), sure_at(p, 2 * BESIDE[1]), sure_at(p, 2 * BESIDE[2]), sure_at(p, 2 * BESIDE[3]));
     vec4 corner = vec4(sure_at(p, ivec2(-1, -1)), sure_at(p, ivec2(1, -1)), sure_at(p, ivec2(-1, 1)), sure_at(p, ivec2(1, 1)));
-    float own = here.a > 0.5 ? texelFetch(sure, p, 0).a : 0.0;
+    float own = here.a > 0.5 ? signalFetch(sure, p, 0).a : 0.0;
     vec4 most = max(near, max(next, corner)), best = vec4(0.0);
     if (max(own, max(max(most.x, most.y), max(most.z, most.w))) <= 0.0)
         return best;
@@ -281,7 +281,7 @@ vec4 cathodePass(Image tex, vec2 coord)
 {
     vec4 result;
     ivec2 p = ivec2(coord);
-    vec4 self = texelFetch(dots, p, 0);
+    vec4 self = signalFetch(dots, p, 0);
     vec3 here = self.rgb;
     result = vec4(here, 0.0);
     vec4 beside[4];
@@ -307,9 +307,9 @@ vec4 cathodePass(Image tex, vec2 coord)
 }
 
 #elif defined(VIDEO)
-extern highp Image lines;        /* the lines' light, some samples to a dot */
-extern highp Image dots;         /* three of them to each dot (WEAVE), */
-extern highp Image ran;         /* and what the trap and the dithers made of them (DOTS) */
+SIGNAL_IMAGE(lines);        /* the lines' light, some samples to a dot */
+SIGNAL_IMAGE(dots);         /* three of them to each dot (WEAVE), */
+SIGNAL_IMAGE(ran);         /* and what the trap and the dithers made of them (DOTS) */
 
 /* For a scene with edges between dots: what DOTS did to its dots, laid on the raster's samples, whose edges stay where they
    are. A sample is of the one or the other of the two it lies between, or a mixture where an edge crosses it, and has as much of
@@ -318,13 +318,13 @@ vec4 cathodePass(Image tex, vec2 coord)
 {
     vec4 result;
     ivec2 p = ivec2(coord);
-    result = texelFetch(lines, p, 0);
+    result = signalFetch(lines, p, 0);
     vec3 here = result.rgb;
-    int last = textureSize(dots, 0).x - 1;
+    int last = signalSize(dots, 0).x - 1;
     float at = (float(p.x) + 0.5) * float(last + 1) / love_ScreenSize.x - 0.5;
     ivec2 l = ivec2(clamp(int(floor(at)), 0, last), p.y), r = ivec2(min(l.x + 1, last), p.y);
-    vec3 a = texelFetch(dots, l, 0).rgb, b = texelFetch(dots, r, 0).rgb;
-    vec4 ra = texelFetch(ran, l, 0), rb = texelFetch(ran, r, 0);
+    vec3 a = signalFetch(dots, l, 0).rgb, b = signalFetch(dots, r, 0).rgb;
+    vec4 ra = signalFetch(ran, l, 0), rb = signalFetch(ran, r, 0);
     vec3 done_a = ra.rgb - a, done_b = rb.rgb - b, d = b - a;
     float apart = dot(d, d), t = apart > 0.0000001 ? clamp(dot(here - a, d) / apart, 0.0, 1.0) : at - float(l.x) < 0.5 ? 0.0 : 1.0;
     vec3 done = mix(done_a, done_b, t), off = here - mix(a, b, t);
