@@ -805,31 +805,39 @@ void main() { gl_Position=position(mat4(1.),vec4(0.,0.,0.,1.)); }
 def check_cathode(folder):
     root = ROOT / "mods/papermon"
     common = (root / "cathode.glsl").read_text(encoding="utf-8")
+    output = (root / "cathode_output.glsl").read_text(encoding="utf-8")
+    store = (root / "cathode_store.glsl").read_text(encoding="utf-8")
     for stage, variants in {
         "signal": ("LINES", "WEAVE", "WAVE", "WOVEN", "DOTS", "VIDEO", "LAID"),
         "veil": ("BACKDROP", "COVER", "VEIL"),
-        "glass": ("GLASS",), "gun": ("GUN",), "tube": ("SCREEN", "BEAM", "SCAN"),
+        "glass": ("GLASS", "LOAD"), "gun": ("GUN",), "tube": ("SCREEN", "BEAM", "SCAN"),
     }.items():
         code = (root / f"cathode_{stage}.glsl").read_text(encoding="utf-8")
         for variant in variants:
             frag = folder / f"cathode_{variant}.frag"
-            for version in ("300 es", "330 core"):
+            for version, packed in (("300 es", False), ("330 core", False), ("300 es", True)):
+                if variant == "LOAD" and not packed:
+                    continue
+                pair = packed and variant not in ("BACKDROP", "COVER", "SCREEN", "SCAN")
                 prefix = header.replace("320 es", version) + f"#define {variant}\n"
                 # LÖVE declares effect at the ES stage's default precision
                 # before appending the mod's source. Check that boundary too.
                 if version == "300 es":
-                    prefix += pixel
+                    prefix += pixel if not pair else "precision mediump float;\nvoid effect();\nout vec4 love_Canvases[2];\n"
+                if packed:
+                    prefix += "#define CATHODE_PACKED\n"
                 prefix += """uniform highp vec4 love_ScreenSize;
 #define love_PixelCoord vec2(gl_FragCoord.x, gl_FragCoord.y * love_ScreenSize.z + love_ScreenSize.w)
 """
-                frag.write_text(prefix + common + code + """
+                main = "void main() { effect(); }" if pair else """
 uniform highp Image inputFrame;
 out vec4 outPixel;
 void main() { outPixel = effect(vec4(1.), inputFrame, vec2(.5), gl_FragCoord.xy); }
-""", encoding="utf-8")
+"""
+                frag.write_text(prefix + (store if pair else output) + common + code + main, encoding="utf-8")
                 result = subprocess.run([compiler, "-l", frag], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
                 if result.returncode:
-                    raise SystemExit(f"Cathode {variant} on {version}\n{result.stdout}")
+                    raise SystemExit(f"Cathode {variant} on {version} packed={packed}\n{result.stdout}")
 
 
 def check(folder, shader, variant=""):

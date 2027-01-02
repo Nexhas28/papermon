@@ -186,7 +186,7 @@ end)
 local function cathodeAvailable()
     if cathodeFailed or not active() then return false end
     local g=love.graphics
-    return g.getSupported and g.getSupported().glsl3==true and g.getCanvasFormats(true).rgba16f==true
+    return g.getSupported and g.getSupported().glsl3==true and (g.getCanvasFormats(true).rgba16f==true or g.getRendererInfo()=="OpenGL ES")
 end
 -- LÖVE opens a 1x window on macOS by default. Request its Retina backing
 -- at game startup only. Changing modes during play clears live canvases,
@@ -226,6 +226,13 @@ local function cathodePass(method,...)
     local ok,result=pcall(runCathode,method,...)
     g.pop()
     if ok then return result end
+    -- Replay once, after restoring the host canvas and graphics state.
+    if imports.cathode and imports.cathode.retry(method,result) then
+        g.push("all")
+        ok,result=pcall(runCathode,method,...)
+        g.pop()
+        if ok then return result end
+    end
     -- Never retire the field or lose a battle when an optional shader
     -- fails. Toggling off or invalidating the display permits another try.
     cathodeFailed=true

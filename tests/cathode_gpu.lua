@@ -7,7 +7,9 @@ function mod.read(_,name)
     file:close()
     return source
 end
-local function test()
+local function test(packedOnly)
+    local formats=G.getCanvasFormats
+    if packedOnly then G.getCanvasFormats=function() return {rgba16f=false} end end
     -- Check LÖVE's actual mobile shader declarations even on desktop.
     local newShader=G.newShader
     G.newShader=function(source)
@@ -23,12 +25,18 @@ local function test()
     local renderer={}
     package.loaded["src.render.Renderer"]=renderer
     local pipelines={}
-    mod.hooks,mod.exports={wrap=function() end},{}
+    local rows
+    mod.hooks,mod.exports={wrap=function(_,key,fn) if key=="ui.options.rows" then rows=fn end end},{}
     mod.content={render_pipelines={register=function(_,id,def) pipelines[id]=def end}}
     assert(loadfile("mods/papermon/main.lua"))(mod)
     local cathode=pipelines["papermon:cathode"]
     local layers=mod.exports.cathode
-    assert(cathode.available(),"Cathode requires GLSL 3 and RGBA16F")
+    package.loaded["src.ui.game3.option_rows"]={GROUPS={},ORDER={}}
+    local options=rows(function()
+        return {{id="pipeline:papermon:cathode",value=function() return level==1 and "ON" or "OFF" end}}
+    end)
+    local status=options[#options].value
+    assert(cathode.available(),"Cathode unavailable")
     local scale=6
     local input=G.newCanvas(240*scale,160*scale,{dpiscale=1})
     local function frame(warmup)
@@ -310,11 +318,158 @@ local function test()
     cathode.update(1/rate,level)
     assert(not layers.begin({ww=480,wh=320,dpiY=2}),"disabled shader captured a battle")
     cathode.invalidate()
-    print("Cathode GPU checks passed")
+    G.getCanvasFormats,G.newShader=formats,newShader
+    if packedOnly or G.getRendererInfo()~="OpenGL ES" then return end
+
+    -- Fail only the float implementation. Check the same frame traverses
+    -- the packed pipeline, including original sprite snapshots and HUD.
+    local reject,damage
+    local programs,seen={},{}
+    local rectangle=G.rectangle
+    G.newShader=function(source)
+        local stage=source:match("#define (%u+)")
+        local packed=source:find("#define CATHODE_PACKED",1,true)
+        if stage==reject and not packed then error("injected rejection of "..stage) end
+        local shader=newShader(source)
+        programs[shader]=stage
+        if packed then seen[stage]=true end
+        return shader
+    end
+    G.rectangle=function(...)
+        local stage=programs[G.getShader()]
+        if damage and (stage=="SCREEN" or stage=="SCAN") and not seen[stage] then
+            return damage(stage)
+        end
+        return rectangle(...)
+    end
+    local function restart()
+        level=0
+        cathode.update(0,level)
+        level,rate,reject,damage,seen=1,60,nil,nil,{}
+        assert(cathode.available() and status()=="ON")
+    end
+    local function recovered()
+        local result=frame()
+        local r,g,b=result:getPixel(260,544)
+        assert(r>.16 and g>.16 and b>.16 and status()=="ON","did not restore the field")
+        assert(seen.WEAVE and seen.WAVE and seen.WOVEN and seen.DOTS and seen.VIDEO)
+        assert(seen.GUN and seen.GLASS and seen.LOAD and seen.SCREEN,"incomplete Cathode retry")
+    end
+    input=G.newCanvas(192,400,{dpiscale=2.75})
+    input:renderTo(function() G.clear(.5,.6,.7,1) end)
+    restart()
+    local create=G.newCanvas
+    local probes=0
+    G.newCanvas=function(w,h,opts)
+        if w==16 and h==8 then
+            probes=probes+1
+            error("injected probe failure")
+        end
+        return create(w,h,opts)
+    end
+    frame(true)
+    frame(true)
+    assert(probes==1 and not next(seen) and status()=="ON","failed probe disabled healthy output")
+    G.newCanvas=create
+    restart()
+    reject="GUN"
+    recovered()
+    recovered()
+    restart()
+    reject="COVER"
+    layers.behind(input,{scale=scale})
+    layers.sprites(input)
+    recovered()
+    assert(seen.VEIL and seen.COVER,"sprite capture was skipped after retry")
+    restart()
+    for _=1,6 do frame(true) end
+    assert(not next(seen) and status()=="ON","unexpected fallback during healthy rendering")
+    now=now+1
+    damage=function()
+        G.clear(0,0,0,1)
+        G.setScissor(0,100,192,6)
+        G.clear(0,1,0,1)
+        G.setScissor()
+    end
+    frame(true)
+    assert(not next(seen) and status()=="ON","one black frame forced a fallback")
+    recovered()
+    restart()
+    for _=1,6 do frame(true) end
+    now=now+1
+    damage=function()
+        G.clear(.5,.6,.7,1)
+        G.setScissor(0,0,192,100)
+        G.clear(1,0,0,1)
+        G.setScissor()
+    end
+    frame(true)
+    assert(not next(seen) and status()=="ON","partial red forced a fallback")
+    damage=function() G.clear(1,0,0,1) end
+    recovered()
+    restart()
+    for _,v in ipairs({0,1}) do
+        input:renderTo(function() G.clear(v,0,0,1) end)
+        for _=1,4 do now=now+1;frame(true) end
+        assert(not next(seen) and status()=="ON","a fade or red game scene forced a fallback")
+    end
+    input:renderTo(function() G.clear(.5,.6,.7,1) end)
+    rate=120
+    damage=function(stage) if stage=="SCAN" then G.clear(1,0,0,1) else rectangle("fill",0,0,192,400) end end
+    for _=1,15 do frame(true) end
+    recovered()
+
+    for _=1,15 do frame(true) end
+    assert(seen.BEAM and seen.SCAN,"scan did not resume after recovery")
+
+    -- A battle retains its separate HUD on the retry and the next frame.
+    restart()
+    reject="LAID"
+    local compose=assert(loadfile("mods/papermon_battles/compose.lua"))({find=function() return mod end})
+    local target=G.newCanvas(480,320,{dpiscale=2})
+    for i=1,2 do
+        G.setCanvas(target)
+        compose(battle,function(ctx,api,arena)
+            G.clear(.5,.5,.5,1)
+            api.behind(arena,ctx)
+            G.setColor(1,0,0,1)
+            G.draw(sprite,124,224)
+            local cards=api.sprites(arena)
+            G.setCanvas(assert(cards))
+            G.setColor(0,1,0,1)
+            G.draw(sprite,64,64)
+            return cards
+        end)
+        G.setCanvas()
+        image=target:newImageData()
+        assert(light(70,120)>.6 and select(2,light(40,40))>.6 and grey(light(180,80)),"lost battle sprite, HUD or arena")
+        assert(status()=="ON" and seen.VEIL and seen.LAID and seen.SCREEN)
+    end
+    restart()
+    G.getCanvasFormats=function() return {rgba16f=false} end
+    G.newShader=function() error("injected packed shader failure") end
+    assert(cathode.present(input,{scale=scale})==input and status()=="FAILED")
+    G.getCanvasFormats,G.newShader,G.rectangle=formats,newShader,rectangle
+    restart()
+    frame(true)
+    assert(status()=="ON","full effect did not recover after cycling")
+    cathode.invalidate()
 end
 
 function love.load()
-    local ok,err=xpcall(test,debug.traceback)
+    local ok,err=xpcall(function()
+        local es=G.getRendererInfo()=="OpenGL ES"
+        if os.getenv("LOVE_GRAPHICS_USE_OPENGLES")=="1" then assert(es,"ES test needs an OpenGL ES context") end
+        test(false)
+        if es then
+            -- Repeat all the visual, zoom, persistence, scan and battle
+            -- checks from startup with no float render targets.
+            G.reset()
+            test(true)
+            print("Packed Cathode GPU checks passed")
+        end
+        print("Cathode GPU checks passed")
+    end,debug.traceback)
     if not ok then print(err) end
     love.event.quit(ok and 0 or 1)
 end

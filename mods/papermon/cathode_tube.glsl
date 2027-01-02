@@ -10,8 +10,8 @@ vec4 displayVoltage(vec3 light, vec2 coord)
 }
 
 #ifdef SCAN
-extern highp Image tube_was;
-extern highp Image tube_now;
+SIGNAL_IMAGE(tube_was);
+SIGNAL_IMAGE(tube_now);
 extern highp vec2 crossing;
 /* The beam crosses the screen from the top while the display shows several
    refreshes, so that what moves is seen for less long and stays sharp to an
@@ -36,20 +36,20 @@ vec4 cathodePass(Image tex, vec2 coord)
     float reached = coord.y / viewSize.y;
     vec3 sum = vec3(0.0);
     if (crossing.y > reached)
-        sum = burst(texelFetch(tube_now, ivec2(coord), 0).rgb, 1.0, reached);
+        sum = burst(signalFetch(tube_now, ivec2(coord), 0).rgb, 1.0, reached);
     if (crossing.x < reached) {
-        vec3 l = texelFetch(tube_was, ivec2(coord), 0).rgb;
+        vec3 l = signalFetch(tube_was, ivec2(coord), 0).rgb;
         sum += burst(l, 1.0, reached - 1.0) + burst(l, 1.0, reached - 2.0);
     }
     return displayVoltage(min(sum, 1.0), coord);
 }
 
 #else
-extern highp Image phosphor;     /* filtered: along the line only, read at a line's middle */
-extern highp Image glass;        /* filtered */
+SIGNAL_IMAGE(phosphor);     /* filtered: along the line only, read at a line's middle */
+SIGNAL_IMAGE(glass);        /* filtered */
 extern bool hasCards;
 extern highp Image cards;
-extern highp Image scene;
+SIGNAL_IMAGE(scene);
 extern highp Image surface;
 
 /* how much of a pattern of `freq` cycles a pixel these pixels can show: all of it to about four pixels a
@@ -101,20 +101,20 @@ vec3 slots(vec2 at, vec3 lit, float height, float row, float above)
    height in the second */
 vec3 beam_at(float along, int n)
 {
-    vec2 at = vec2(along, (float(n) + 0.5) / float(textureSize(phosphor, 0).y));
-    return textureLod(phosphor, at, 0.0).rgb;
+    vec2 at = vec2(along, (float(n) + 0.5) / float(signalSize(phosphor, 0).y));
+    return signalRow(phosphor, at).rgb;
 }
 
 /* the glass between its texels, smooth: a cubic B-spline, in four filtered reads */
 vec3 through_glass(vec2 uv)
 {
-    vec2 size = vec2(textureSize(glass, 0)), at = uv * size - 0.5, i = floor(at), f = at - i;
+    vec2 size = vec2(signalSize(glass, 0)), at = uv * size - 0.5, i = floor(at), f = at - i;
     vec2 w0 = (1.0 - f) * (1.0 - f) * (1.0 - f) / 6.0, w1 = 2.0 / 3.0 - 0.5 * f * f * (2.0 - f);
     vec2 w3 = f * f * f / 6.0, w2 = 1.0 - w0 - w1 - w3;
     vec2 a = w0 + w1, b = w2 + w3, low = 0.5 / size;
     vec2 p = clamp((i - 0.5 + w1 / a) / size, low, 1.0 - low), q = clamp((i + 1.5 + w3 / b) / size, low, 1.0 - low);
-    return a.y * (a.x * textureLod(glass, p, 0.0).rgb + b.x * textureLod(glass, vec2(q.x, p.y), 0.0).rgb)
-         + b.y * (a.x * textureLod(glass, vec2(p.x, q.y), 0.0).rgb + b.x * textureLod(glass, q, 0.0).rgb);
+    return a.y * (a.x * signalSample(glass, p, 0.0).rgb + b.x * signalSample(glass, vec2(q.x, p.y), 0.0).rgb)
+         + b.y * (a.x * signalSample(glass, vec2(p.x, q.y), 0.0).rgb + b.x * signalSample(glass, q, 0.0).rgb);
 }
 
 /* A line's light at d lines from its middle, for each of e, the line's own: a normal distribution of 1 / narrow. A bright line's
@@ -150,11 +150,11 @@ vec3 one_share(vec3 e, vec3 above, float cost)
 vec3 tube(const int reach, vec2 at, vec4 view, float above, vec3 glow)
 {
     /* the raster as large as the supply has it now; the slots are the mask's, and stay */
-    float out_ = supply_out(texelFetch(glass, ivec2(0, 0), 0).a);
+    float out_ = supply_out(signalFetch(glass, ivec2(0, 0), 0).a);
     vec2 on_mask = at;
     at = (at - 0.5 * view.zw) / (1.0 + RASTER_GROWS * out_) + 0.5 * view.zw;
     float count = pictureSize.y, pitch = view.w / count;     /* a scanline in pixels */
-    float along = clamp(at.x / view.z, 0.5 / float(textureSize(phosphor, 0).x), 1.0 - 0.5 / float(textureSize(phosphor, 0).x));
+    float along = clamp(at.x / view.z, 0.5 / float(signalSize(phosphor, 0).x), 1.0 - 0.5 / float(signalSize(phosphor, 0).x));
     float line = at.y / pitch, middle = floor(line), half_pixel = 0.5 / pitch;
     vec2 off = 2.0 * at / view.zw - 1.0;
     float focus = (1.0 + 0.07 * dot(off, off)) * (1.0 + SPOT_SWELLS * max(out_, -0.3));
@@ -180,7 +180,7 @@ vec3 tube(const int reach, vec2 at, vec4 view, float above, vec3 glow)
     /* Nothing lands here. In a picture that is all black it is worked out like any other: a GPU that saves power slows down for one
        that costs less, and takes half a second to speed up, so the busy picture a fade gives way to would be late. The load of the
        whole picture is in the glass's second texel (cathode_glass.glsl) */
-    if (max(all.r, max(all.g, all.b)) <= 0.0 && -texelFetch(glass, ivec2(1, 0), 0).a - 0.0625 > 0.0005)
+    if (max(all.r, max(all.g, all.b)) <= 0.0 && -signalFetch(glass, ivec2(1, 0), 0).a - 0.0625 > 0.0005)
         return vec3(0.0);
     for (int k = -reach; k <= reach; k++) {
         float n = middle + float(k), d = line - (n + 0.5), s = abs(d);
@@ -198,7 +198,7 @@ vec3 tube(const int reach, vec2 at, vec4 view, float above, vec3 glow)
     // Recover edges at the display pixel, except where the signal passes
     // identified a dither or a card already contributed to the beam.
     vec2 uv = at / view.zw;
-    vec4 signal = textureLod(scene, uv, 0.0);
+    vec4 signal = signalSample(scene, uv, 0.0);
     vec4 card = hasCards ? textureLod(cards, uv, 0.0) : vec4(0.0);
     float beam = clamp(luminance(lit) / max(luminance(landed[reach]), 0.005), 0.0, 2.0);
     if (signal.a > 0.0 && card.a == 0.0) {

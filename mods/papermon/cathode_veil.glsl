@@ -1,13 +1,24 @@
 // Cathode, adapted from nativeshvc by Jeffrey Wilbur, Strut B, LLC.
 // Modified 2026-12-30 for Papermon and LÖVE. AGPL-3.0, see CATHODE-LICENSE.
 extern highp Image behind;
+#if defined(COVER) || defined(BACKDROP)
+vec4 capturePixel(Image tex, vec2 coord)
+{
+    vec2 size = vec2(textureSize(tex, 0));
+    vec2 at = floor(coord * size / love_ScreenSize.xy);
+#ifdef CATHODE_PACKED
+    return textureLod(tex, (at + 0.5) / size, 0.0);
+#else
+    return texelFetch(tex, ivec2(at), 0);
+#endif
+}
+#endif
 #ifdef COVER
 // The same colour attachment, immediately before and after the sprite batch.
 // Compare at identical texel centres, before the lens, palette or HUD pass.
 vec4 cathodePass(Image tex, vec2 coord)
 {
-    ivec2 at = ivec2(coord * vec2(textureSize(tex, 0)) / love_ScreenSize.xy);
-    vec3 after = texelFetch(tex, at, 0).rgb;
+    vec3 after = capturePixel(tex, coord).rgb;
     vec3 delta = after - texelFetch(behind, ivec2(coord), 0).rgb;
     return vec4(after, step(0.00001, dot(delta, delta)));
 }
@@ -15,12 +26,11 @@ vec4 cathodePass(Image tex, vec2 coord)
 #elif defined(BACKDROP)
 vec4 cathodePass(Image tex, vec2 coord)
 {
-    ivec2 at = ivec2(coord * vec2(textureSize(tex, 0)) / love_ScreenSize.xy);
-    return texelFetch(tex, at, 0);
+    return capturePixel(tex, coord);
 }
 
 #else
-extern highp Image lines;
+SIGNAL_IMAGE(lines);
 extern highp Image shown;
 
 int layer(ivec2 p)
@@ -153,10 +163,10 @@ bool woven_cover(ivec2 at, float dot_, int of)
 vec4 cathodePass(Image tex, vec2 coord)
 {
     vec4 result;
-    ivec2 p = ivec2(coord), size = textureSize(lines, 0), grid = textureSize(shown, 0);
+    ivec2 p = ivec2(coord), size = signalSize(lines, 0), grid = textureSize(shown, 0);
     float dot_ = float(grid.x) / pictureSize.x;                  /* the grid's places to a dot */
     ivec2 at = ivec2(int((float(p.x) + 0.5) * float(grid.x) / float(size.x)), p.y), step_ = ivec2(int(dot_ + 0.5), 0);
-    vec3 here = texelFetch(lines, p, 0).rgb;
+    vec3 here = signalFetch(lines, p, 0).rgb;
     result = vec4(here, 1.0);
     // HUD elements drawn later and fully obscured sprites must stay intact.
     vec3 changed = abs(here - to_light(texelFetch(shown, at, 0).rgb));
@@ -186,7 +196,7 @@ vec4 cathodePass(Image tex, vec2 coord)
             for (int j = 0; j < 4; j++) {
                 ivec2 by = j == 0 ? ivec2(-1, 0) : j == 1 ? ivec2(1, 0) : j == 2 ? ivec2(0, -1) : ivec2(0, 1);
                 if (covers(in_, dot_, by.x, by.y, of) > 0.5) {
-                    cover += texelFetch(lines, clamp(p + by * ivec2(dot_wide, 1), ivec2(0), size - 1), 0).rgb;
+                    cover += signalFetch(lines, clamp(p + by * ivec2(dot_wide, 1), ivec2(0), size - 1), 0).rgb;
                     n += 1.0;
                 }
             }
@@ -223,7 +233,7 @@ vec4 cathodePass(Image tex, vec2 coord)
            not, however bright the stroke past it, and stays dark. */
         float dot_wide = float(size.x) / pictureSize.x;
         int l = clamp(int(float(p.x) + 0.5 - dot_wide), 0, size.x - 1), r = clamp(int(float(p.x) + 0.5 + dot_wide), 0, size.x - 1);
-        vec3 left_ = here - texelFetch(lines, ivec2(l, p.y), 0).rgb, right_ = here - texelFetch(lines, ivec2(r, p.y), 0).rgb;
+        vec3 left_ = here - signalFetch(lines, ivec2(l, p.y), 0).rgb, right_ = here - signalFetch(lines, ivec2(r, p.y), 0).rgb;
         result.rgb = here - evens * (max(min(left_, right_), 0.0) + min(max(left_, right_), 0.0));
     } else {
         result.rgb = mix(here, to_light(texelFetch(behind, at, 0).rgb), evens);

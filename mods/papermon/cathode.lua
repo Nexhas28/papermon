@@ -3,29 +3,40 @@
 -- https://github.com/jeff-strutb/nativeshvc/tree/e83289edccebc9823e2afd727c2d7a30552e1dec
 local mod=...
 local G=love.graphics
+local es=G.getRendererInfo()=="OpenGL ES"
+local checks,probeEnabled={},es
 local hasRate,Rate=pcall(require,"src.core.RefreshRate")
 local hasRenderer,Renderer=pcall(require,"src.render.Renderer")
 local C={}
+local packed=es and not G.getCanvasFormats(true).rgba16f
+local low={}
+local single={SCREEN=true,SCAN=true,BACKDROP=true,COVER=true}
 local floor,min,max=math.floor,math.min,math.max
-local common,code
+local common,code,outputHeader,storeHeader
 local shaders,targets={},{}
 local picture,view={0,0},{0,0}
 local previous,turn,last,layer,background,layerSource
 local scan={over=0,stable=0,interval={0,0}}
 
 local function program(name)
+    C.stage=name
     local shader=shaders[name]
     if shader then return shader end
     if not common then
         common=assert(mod:read("cathode.glsl"))
+        outputHeader=assert(mod:read("cathode_output.glsl"))
+        storeHeader=assert(mod:read("cathode_store.glsl"))
         local signal=assert(mod:read("cathode_signal.glsl"))
         local veil=assert(mod:read("cathode_veil.glsl"))
         local tube=assert(mod:read("cathode_tube.glsl"))
         code={LINES=signal,WEAVE=signal,WAVE=signal,WOVEN=signal,DOTS=signal,VIDEO=signal,LAID=signal,
             BACKDROP=veil,COVER=veil,VEIL=veil,SCREEN=tube,BEAM=tube,SCAN=tube,
             GUN=assert(mod:read("cathode_gun.glsl")),GLASS=assert(mod:read("cathode_glass.glsl"))}
+        code.LOAD=code.GLASS
     end
-    shader=G.newShader("#pragma language glsl3\n#define "..name.."\n"..common.."\n"..code[name])
+    local header=packed and not single[name] and storeHeader or outputHeader
+    local flags=packed and "#define CATHODE_PACKED\n" or ""
+    shader=G.newShader("#pragma language glsl3\n#define "..name.."\n"..flags..header..common.."\n"..code[name])
     shaders[name]=shader
     return shader
 end
@@ -35,9 +46,16 @@ end
 local function target(key,w,h,format,dpi)
     local t=targets[key]
     if t and t:getWidth()==w and t:getHeight()==h and math.abs(t:getDPIScale()-(dpi or 1))<.00001 then return t end
-    local fresh=G.newCanvas(w,h,{dpiscale=dpi or 1,format=format or "rgba16f"})
+    C.stage=key
+    local pair=packed and not format
+    local options={dpiscale=dpi or 1,format=format or (pair and "rgba8" or "rgba16f")}
+    local fresh=G.newCanvas(w,h,options)
+    if pair then low[fresh]=G.newCanvas(w,h,options) end
     targets[key]=fresh
-    if t then t:release() end
+    if t then
+        if low[t] then low[t]:release();low[t]=nil end
+        t:release()
+    end
     fresh:setFilter("linear","linear")
     return fresh
 end
@@ -56,12 +74,16 @@ end
 local function pass(name,out,...)
     local shader=program(name)
     G.setShader()
-    G.setCanvas(out)
+    if low[out] then G.setCanvas(out,low[out]) else G.setCanvas(out) end
+    -- As with field lighting, start mobile float targets with finite
+    -- values. BEAM can be filling just the bottom half of a saved frame.
+    if es and out:getFormat()=="rgba16f" and name~="BEAM" then G.clear(0,0,0,0) end
     if shader:hasUniform("pictureSize") then shader:send("pictureSize",picture) end
     if shader:hasUniform("viewSize") then shader:send("viewSize",view) end
     for i=1,select("#",...),2 do
         local key,value=select(i,...)
-        shader:send(key,value)
+        if low[value] then shader:send(key,value,low[value])
+        else shader:send(key,value) end
     end
     G.setShader(shader)
     G.rectangle("fill",0,0,out:getDimensions())
@@ -222,6 +244,11 @@ local function excite(input,wide,dots,lines,elapsed,overlay)
     pass("GUN",phosphor,"drive",drive,"before",was,"elapsed",elapsed)
 
     local function spread(out,from,step,near)
+        if packed then
+            local rows=step==total and pass("LOAD",target("rowLoads",1,48),"from",from) or from
+            return pass("GLASS",target(out,dots,lines),"from",from,"glassPass",step,
+                "elapsed",elapsed,"near",near or from,"before",old,"rowLoads",rows)
+        end
         return pass("GLASS",target(out,dots,lines),"from",from,"glassPass",step,
             "elapsed",elapsed,"near",near or from,"before",old)
     end
@@ -234,7 +261,7 @@ end
 
 local function tube(name,out,phosphor,glass,overlay,input)
     return pass(name,out,"phosphor",phosphor,"glass",glass,"hasCards",overlay~=nil,
-        "cards",overlay or glass,"scene",targets.drive,"surface",input)
+        "cards",overlay or input,"scene",targets.drive,"surface",input)
 end
 -- The host can redraw both canvases between refreshes. Hold the lower
 -- half (plus one row for filtering) with the phosphor it belongs to.
@@ -257,7 +284,7 @@ local function display(output,fresh,phosphor,glass,overlay,input)
     -- Set scissors in the tube's physical pixels, never the output
     -- window's logical units on a high-DPI screen.
     G.setShader()
-    G.setCanvas(now)
+    if low[now] then G.setCanvas(now,low[now]) else G.setCanvas(now) end
     if fresh then
         scan.was=scan.current or now
         scan.partial=scan.current and scan.finish<=.5
@@ -277,6 +304,69 @@ local function display(output,fresh,phosphor,glass,overlay,input)
     return pass("SCAN",output,"tube_now",now,"tube_was",scan.was,"crossing",scan.interval)
 end
 
+-- Retry the same frame once with byte-backed intermediate buffers.
+-- Snapshots and battle cards belong to this frame, keep them for replay.
+function C.retry(method,reason)
+    if not es or packed or method=="begin" then return false end
+    packed=true
+    print("[papermon] Cathode retry with packed buffers",method,C.stage,reason,G.getRendererInfo())
+    for _,shader in pairs(shaders) do shader:release() end
+    shaders,checks={},{}
+    for key,t in pairs(targets) do
+        if t:getFormat()=="rgba16f" then
+            t:release()
+            targets[key]=nil
+        end
+    end
+    previous,last,turn=nil,nil,nil
+    scan.over,scan.stable,scan.current,scan.was,scan.cards=0,0,nil,nil,nil
+    return true
+end
+
+-- Some ES drivers accept the programs but return a red or nearly black
+-- picture. Compare with the source so fades and red flashes stay intact.
+-- Options may obscure the first good frames. Keep checking at 2 Hz per
+-- mode, with a short burst when only part of the picture turns red.
+local function corruption(input,output,mode,now)
+    local check=checks[mode]
+    if not check then
+        check={remaining=3,nextAt=now}
+        checks[mode]=check
+    end
+    if check.remaining>0 then check.remaining=check.remaining-1
+    elseif now<check.nextAt then return end
+    check.nextAt=now+.5
+    local probe=target("probe",16,8,"normal")
+    G.setShader()
+    G.setCanvas(probe)
+    G.draw(input,0,0,0,8/input:getWidth(),8/input:getHeight())
+    G.draw(output,8,0,0,8/output:getWidth(),8/output:getHeight())
+    G.setCanvas()
+    local data=probe:newImageData()
+    local red,bright,lost=0,0,0
+    for y=0,7 do
+        for x=0,7 do
+            local r,g,b=data:getPixel(x+8,y)
+            local ir,ig,ib=data:getPixel(x,y)
+            if r>.95 and max(g,b)<.06 and ir-max(ig,ib)<.55 then red=red+1 end
+            if max(ir,ig,ib)>.35 then
+                bright=bright+1
+                if max(r,g,b)<.04 then lost=lost+1 end
+            end
+        end
+    end
+    data:release()
+    if red>=48 then return "red output "..red.."/64" end
+    -- A scanning beam can legitimately leave half the screen dark.
+    -- Confirm the loss across successive frames before switching modes.
+    local dark=bright>=16 and lost>=.8*bright
+    if dark and check.dark then return "black output "..lost.."/"..bright end
+    check.dark=dark
+    if (red>=8 or dark) and now>=(check.retryAt or 0) then
+        check.remaining,check.retryAt=2,now+2
+    end
+end
+
 function C.present(input,ctx,overlay)
     if targets.battle and input~=targets.battle then
         targets.battle:release()
@@ -288,6 +378,7 @@ function C.present(input,ctx,overlay)
     local dots,lines=presentRaster(input,w,h,ctx,dpi)
     if view[1]~=w or view[2]~=h or picture[1]~=dots or picture[2]~=lines then
         previous,last=nil,nil
+        if view[1]~=w or view[2]~=h then checks={} end
         view[1],view[2],picture[1],picture[2]=w,h,dots,lines
     end
     reset()
@@ -305,15 +396,28 @@ function C.present(input,ctx,overlay)
     else
         phosphor,glass=targets["phosphor"..turn],targets["glass"..turn]
     end
+    local mode=scan.over>0 and "scan" or layer and "layers" or "screen"
+    display(output,fresh,phosphor,glass,overlay,input)
+    if probeEnabled then
+        local ok,reason=pcall(corruption,input,output,mode,now)
+        if not ok then
+            -- Drawing may work even when a driver refuses readback.
+            probeEnabled=false
+            print("[papermon] Cathode output check unavailable",reason)
+        elseif reason then error(reason,0) end
+    end
     C.clearLayers()
-    return display(output,fresh,phosphor,glass,overlay,input)
+    return output
 end
 
 function C.disposeField(release)
     for _,obj in pairs(shaders) do release(obj) end
     for _,obj in pairs(targets) do release(obj) end
+    for _,obj in pairs(low) do release(obj) end
+    low={}
     previous,last,turn,layerSource=nil,nil,nil,nil
     shaders,targets={},{}
+    checks={}
     scan.over,scan.stable,scan.current,scan.was,scan.cards=0,0,nil,nil,nil
     C.clearLayers()
 end

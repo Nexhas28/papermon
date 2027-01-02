@@ -41,7 +41,9 @@ On a 120 Hz or faster display, the beam scans from top to bottom when the game k
 
 On a Mac, start the game with Cathode already **ON** to get Retina resolution. If you just enabled it, close and reopen the game once. The window keeps its size, and the extra pixels let Cathode show finer detail in fullscreen. Changing resolution during play can clear the game's map textures, so Retina mode stays in effect for the session even if you toggle Cathode off.
 
-Gen1Recomp outputs SDR. **N/A** means the device lacks GLSL 3 or RGBA16F render targets. If you see **FAILED**, the game continues without the effect. Switch Cathode off and back on to retry.
+Gen1Recomp outputs SDR. On OpenGL ES, Cathode can store the same 16-bit values in pairs of 8-bit textures if floating-point buffers are unavailable or produce a corrupt picture. All effects remain active. This can take more GPU time.
+
+**N/A** means the device lacks GLSL 3 or required render targets. If you see **FAILED**, the game continues without the effect. Switch Cathode off and back on to retry.
 
 ### Standing grass
 

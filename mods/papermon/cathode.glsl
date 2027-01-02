@@ -2,19 +2,54 @@
 // Modified 2026-12-30 for Papermon and LÖVE. AGPL-3.0, see CATHODE-LICENSE.
 // Shared by the signal, gun, glass and display passes.
 
-// LÖVE declares effect with mediump floats on ES. Match that declaration
-// before switching precision. Read the original fragment coordinates so
-// adjacent texels remain distinct even on wide, high-DPI displays.
-highp vec4 cathodePass(Image tex, highp vec2 coord);
-vec4 effect(vec4 tint, Image tex, vec2 uv, vec2 pixel)
-{
-    return cathodePass(tex, love_PixelCoord);
-}
-
 #ifdef GL_ES
 precision highp float;
 precision highp int;
 #endif
+// The ES retry uses two RGBA8 attachments for the same four signed
+// binary16 values. Decode before interpolation, including between rows
+// of the glass image. Scene, HUD and sprite snapshots stay ordinary SDR.
+#ifdef CATHODE_PACKED
+#define SIGNAL_IMAGE(name) extern highp Image name[2]
+#define signalSize(t,lod) textureSize(t[0],lod)
+#define signalFetch(t,p,lod) unpackSignal(t[0],t[1],p)
+#define signalRow(t,uv) filterRow(t[0],t[1],uv)
+#define signalSample(t,uv,lod) filterSignal(t[0],t[1],uv)
+vec4 unpackSignal(highp Image hi, highp Image lo, ivec2 at)
+{
+    uvec4 h = uvec4(texelFetch(hi, at, 0) * 255.0 + 0.5);
+    uvec4 l = uvec4(texelFetch(lo, at, 0) * 255.0 + 0.5);
+    uvec4 bits = (h << 8u) | l;
+    return vec4(unpackHalf2x16(bits.x | (bits.y << 16u)),
+                unpackHalf2x16(bits.z | (bits.w << 16u)));
+}
+// Drive and phosphor reads are always centred vertically on one row.
+vec4 filterRow(highp Image hi, highp Image lo, vec2 uv)
+{
+    ivec2 size = textureSize(hi, 0);
+    float x = clamp(uv.x * float(size.x) - 0.5, 0.0, float(size.x - 1));
+    ivec2 p = ivec2(x, uv.y * float(size.y));
+    ivec2 q = ivec2(min(p.x + 1, size.x - 1), p.y);
+    return mix(unpackSignal(hi, lo, p), unpackSignal(hi, lo, q), fract(x));
+}
+vec4 filterSignal(highp Image hi, highp Image lo, vec2 uv)
+{
+    vec2 size = vec2(textureSize(hi, 0));
+    vec2 at = clamp(uv * size - 0.5, vec2(0.0), size - 1.0);
+    ivec2 p = ivec2(at), q = min(p + 1, ivec2(size) - 1);
+    vec2 f = fract(at);
+    vec4 top = mix(unpackSignal(hi, lo, p), unpackSignal(hi, lo, ivec2(q.x,p.y)), f.x);
+    vec4 bottom = mix(unpackSignal(hi, lo, ivec2(p.x,q.y)), unpackSignal(hi, lo, q), f.x);
+    return mix(top, bottom, f.y);
+}
+#else
+#define SIGNAL_IMAGE(name) extern highp Image name
+#define signalSize textureSize
+#define signalFetch texelFetch
+#define signalRow(t,uv) textureLod(t,uv,0.0)
+#define signalSample textureLod
+#endif
+
 extern highp vec2 pictureSize; // logical dots and scanlines, including the widescreen field
 extern highp vec2 viewSize;    // physical output pixels
 extern highp float elapsed;    // seconds since the previous crossing, negative on reset
@@ -98,9 +133,9 @@ const ivec2 BESIDE[4] = ivec2[4](ivec2(-1, 0), ivec2(1, 0), ivec2(0, -1), ivec2(
 bool alike(vec3 a, vec3 b, float step_) { a -= b; return dot(a, a) < 0.25 * step_; }
 /* what the passes after weave.frag read of a dot: its light, and in alpha 0 or which beside it is the grid's other colour */
 #if defined(WAVE) || defined(WOVEN) || defined(DOTS)
-extern highp Image dots;
+SIGNAL_IMAGE(dots);
 const int dot_ = 3;
-vec4 at_dot(ivec2 p, ivec2 by) { return texelFetch(dots, clamp(p + by * ivec2(dot_, 1), ivec2(0), textureSize(dots, 0) - 1), 0); }
+vec4 at_dot(ivec2 p, ivec2 by) { return signalFetch(dots, clamp(p + by * ivec2(dot_, 1), ivec2(0), signalSize(dots, 0) - 1), 0); }
 vec3 partner(ivec2 p, ivec2 by, float which) { return at_dot(p, by + ivec2(which < 1.5 ? -1 : which < 2.5 ? 1 : 0, which < 2.5 ? 0 : which < 3.5 ? -1 : 1)).rgb; }
 /* whether dot e, so many along and lines down, is one of the grid of these two colours, either of them */
 bool of_pair(ivec2 p, ivec2 by, vec4 e, vec3 one, vec3 other, float step_)
